@@ -30,6 +30,7 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   pullRequestMergeMethod?: string;
   arrangedFolderKeys?: string[];
+  threadChildrenExpandedById?: Record<string, boolean>;
 }
 
 export interface UiProjectState {
@@ -38,6 +39,11 @@ export interface UiProjectState {
   sidebarProjectScopeKeys: string[];
   /** Boring-sidebar folders the user arranged by hand; they list threads by saved order. */
   arrangedFolderKeys: string[];
+}
+
+export interface UiThreadChildrenState {
+  /** Sidebar rows the user opened or closed the subagents of; open ones list them below. */
+  threadChildrenExpandedById: Record<string, boolean>;
 }
 
 export interface UiThreadState {
@@ -53,13 +59,19 @@ export interface UiPullRequestState {
 }
 
 export interface UiState
-  extends UiProjectState, UiThreadState, UiEndpointState, UiPullRequestState {}
+  extends
+    UiProjectState,
+    UiThreadState,
+    UiEndpointState,
+    UiPullRequestState,
+    UiThreadChildrenState {}
 
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
   arrangedFolderKeys: [],
+  threadChildrenExpandedById: {},
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -152,6 +164,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
     arrangedFolderKeys: sanitizeStringArray(parsed.arrangedFolderKeys),
+    threadChildrenExpandedById: sanitizeBooleanRecord(parsed.threadChildrenExpandedById),
   };
 }
 
@@ -197,6 +210,7 @@ export function persistState(state: UiState): void {
             : null,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
         arrangedFolderKeys: state.arrangedFolderKeys,
+        threadChildrenExpandedById: state.threadChildrenExpandedById,
       } satisfies PersistedUiState),
     );
     if (!legacyKeysCleanedUp) {
@@ -380,6 +394,18 @@ export function setFolderArranged(state: UiState, folderKey: string, arranged: b
   };
 }
 
+export function setThreadChildrenExpanded(
+  state: UiState,
+  threadKey: string,
+  expanded: boolean,
+): UiState {
+  if (state.threadChildrenExpandedById[threadKey] === expanded) return state;
+  return {
+    ...state,
+    threadChildrenExpandedById: { ...state.threadChildrenExpandedById, [threadKey]: expanded },
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -393,6 +419,7 @@ interface UiStateStore extends UiState {
     targetProjectIds: readonly string[],
   ) => void;
   setFolderArranged: (folderKey: string, arranged: boolean) => void;
+  setThreadChildrenExpanded: (threadKey: string, expanded: boolean) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -414,6 +441,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     ),
   setFolderArranged: (folderKey, arranged) =>
     set((state) => setFolderArranged(state, folderKey, arranged)),
+  setThreadChildrenExpanded: (threadKey, expanded) =>
+    set((state) => setThreadChildrenExpanded(state, threadKey, expanded)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

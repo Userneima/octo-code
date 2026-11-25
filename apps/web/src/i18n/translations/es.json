@@ -12971,5 +12971,10 @@
   "99451a5d2d40440f": "Retirada por {by}.",
   "3ee30a50b70fffab": "Retirada por {by}: {reason}",
   "92e129bf413a1220": "retirada",
-  "a33e0a94326cb4cc": "Sort threads by latest message"
+  "a33e0a94326cb4cc": "Sort threads by latest message",
+  "228db3acc2a82d95": ", needs you",
+  "df85f51d0c30d361": ", failed",
+  "9dd3828d9f26e6f7": ", done",
+  "82819e8437519571": ", working",
+  "e8e7b6206aa41761": "Subagents of {title}"
 }

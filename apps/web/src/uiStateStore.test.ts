@@ -11,6 +11,7 @@ import {
   persistState,
   reorderProjects,
   setFolderArranged,
+  setThreadChildrenExpanded,
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
@@ -25,6 +26,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     arrangedFolderKeys: [],
+    threadChildrenExpandedById: {},
     ...overrides,
   };
 }
@@ -113,6 +115,18 @@ describe("setFolderArranged", () => {
   });
 });
 
+describe("setThreadChildrenExpanded", () => {
+  it("opens and closes a row's subagents, keeping state when nothing changes", () => {
+    const open = setThreadChildrenExpanded(makeUiState(), "env:thread", true);
+    expect(open.threadChildrenExpandedById).toEqual({ "env:thread": true });
+    expect(setThreadChildrenExpanded(open, "env:thread", true)).toBe(open);
+    // Closing keeps the entry, so the row keeps reading its finished subagents.
+    expect(setThreadChildrenExpanded(open, "env:thread", false).threadChildrenExpandedById).toEqual(
+      { "env:thread": false },
+    );
+  });
+});
+
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
@@ -140,6 +154,7 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
       arrangedFolderKeys: [],
+      threadChildrenExpandedById: {},
     });
   });
 
@@ -228,6 +243,7 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKey: null,
       pullRequestMergeMethod: "merge",
       arrangedFolderKeys: [],
+      threadChildrenExpandedById: {},
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,

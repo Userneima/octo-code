@@ -1595,3 +1595,38 @@ export function planFolderThreadReorder(input: {
     assignments: order.map((id, index) => ({ id, orderKey: keys[index]! })),
   };
 }
+
+/**
+ * Subagent threads (a provider's own or a `delegate_task` child) by the sidebar key of the
+ * thread that started them, oldest first. Archived children are left out.
+ */
+export function groupChildThreadsByParent<
+  TThread extends Pick<
+    SidebarThreadSummary,
+    "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
+  >,
+>(threads: readonly TThread[]): ReadonlyMap<string, readonly TThread[]> {
+  const byParent = new Map<string, TThread[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const parentRef =
+      thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId !== null
+        ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+        : thread.delegatedFrom != null
+          ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
+          : null;
+    if (parentRef === null) continue;
+    const key = scopedThreadKey(parentRef);
+    const children = byParent.get(key);
+    if (children) children.push(thread);
+    else byParent.set(key, [thread]);
+  }
+  for (const children of byParent.values()) {
+    children.sort(
+      (left, right) =>
+        firstValidTimestampMs(left.createdAt) - firstValidTimestampMs(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+  }
+  return byParent;
+}

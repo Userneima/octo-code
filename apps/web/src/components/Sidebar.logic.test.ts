@@ -16,6 +16,7 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
   resolveSidebarSweepKeys,
@@ -1942,5 +1943,49 @@ describe("planFolderThreadReorder", () => {
     expect(
       planFolderThreadReorder({ ...input, folderOrder: ["a", "b"], activeKey: "a", overKey: "c" }),
     ).toBeNull();
+  });
+});
+
+describe("groupChildThreadsByParent", () => {
+  const thread = (
+    id: string,
+    createdAt: string,
+    parent: { id: string; delegated?: boolean } | null,
+    archivedAt: string | null = null,
+  ) => ({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make(id),
+    createdAt,
+    archivedAt,
+    lineage: {
+      parentThreadId: parent && !parent.delegated ? ThreadId.make(parent.id) : null,
+      relationshipToParent: parent && !parent.delegated ? ("subagent" as const) : null,
+      rootThreadId: ThreadId.make(parent?.id ?? id),
+    },
+    delegatedFrom: parent?.delegated
+      ? {
+          environmentId: EnvironmentId.make("environment-remote"),
+          threadId: ThreadId.make(parent.id),
+          title: "Parent",
+        }
+      : undefined,
+  });
+
+  it("lists live subagents under their parent, oldest first, and leaves out archived ones", () => {
+    const groups = groupChildThreadsByParent([
+      thread("parent", "2026-01-01T00:00:00.000Z", null),
+      thread("late", "2026-01-01T00:02:00.000Z", { id: "parent" }),
+      thread("early", "2026-01-01T00:01:00.000Z", { id: "parent" }),
+      thread("gone", "2026-01-01T00:03:00.000Z", { id: "parent" }, "2026-01-02T00:00:00.000Z"),
+      thread("remote-task", "2026-01-01T00:04:00.000Z", { id: "remote-parent", delegated: true }),
+    ]);
+    expect(groups.get("environment-local:parent")?.map((child) => child.id)).toEqual([
+      "early",
+      "late",
+    ]);
+    expect(groups.get("environment-remote:remote-parent")?.map((child) => child.id)).toEqual([
+      "remote-task",
+    ]);
+    expect(groups.has("environment-local:early")).toBe(false);
   });
 });

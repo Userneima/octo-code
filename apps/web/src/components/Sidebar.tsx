@@ -196,6 +196,7 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
+  groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
   planSidebarThreadDrop,
@@ -287,6 +288,12 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import {
+  SidebarChildThreadRow,
+  SidebarChildThreadsLine,
+  SidebarChildThreadsToggle,
+  SidebarThreadFamilyMount,
+} from "./sidebar/SidebarChildThreads";
 import {
   SidebarDragBoundary,
   SidebarSectionHeader,
@@ -1098,6 +1105,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [folderDropOverKey, setFolderDropOverKey] = useState<string | null>(null);
   const setFolderArranged = useUiStateStore((store) => store.setFolderArranged);
   const arrangedFolderKeys = useUiStateStore((store) => store.arrangedFolderKeys);
+  const threadChildrenExpandedById = useUiStateStore((store) => store.threadChildrenExpandedById);
+  const setThreadChildrenExpanded = useUiStateStore((store) => store.setThreadChildrenExpanded);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
@@ -1193,6 +1202,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const childThreadsByParentKey = groupChildThreadsByParent(threads);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1582,6 +1592,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
+  // Open while the user opened it, or while one of them is the thread on screen.
+  const threadChildrenExpanded = (
+    threadKey: string,
+    childThreads: readonly EnvironmentThreadShell[],
+  ) =>
+    threadChildrenExpandedById[threadKey] === true ||
+    childThreads.some((child) => threadShellKey(child) === routeThreadKey);
   const navigateToThread = (threadRef: ScopedThreadRef) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
@@ -3669,6 +3686,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               closeDelay={0}
               timeout={400}
             >
+              {Object.keys(threadChildrenExpandedById)
+                .filter((key) => threadByKey.has(key))
+                .map((key) => (
+                  <SidebarThreadFamilyMount key={key} threadKey={key} />
+                ))}
               <DndContext
                 sensors={dndSensors}
                 autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -3704,6 +3726,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
+                        const childThreads = childThreadsByParentKey.get(threadKey);
+                        const childrenExpanded =
+                          childThreads !== undefined &&
+                          threadChildrenExpanded(threadKey, childThreads);
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
                         const rowVariant = folderRow
@@ -3811,8 +3837,59 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnpin={attemptUnpin}
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
+                            leadingAccessory={
+                              childThreads && folderRow ? (
+                                <SidebarChildThreadsToggle
+                                  parentKey={threadKey}
+                                  title={thread.title}
+                                  childThreads={childThreads}
+                                  expanded={childrenExpanded}
+                                  onToggle={setThreadChildrenExpanded}
+                                />
+                              ) : undefined
+                            }
                           />
                         );
+                      };
+                      // A row, then the subagents it started, one level in, while they are open.
+                      const renderThreadWithChildren = (
+                        thread: EnvironmentThreadShell,
+                        section: SidebarSection,
+                        folderRow?: string,
+                      ): ReactNode[] => {
+                        const threadKey = threadShellKey(thread);
+                        const childThreads = childThreadsByParentKey.get(threadKey);
+                        const row = renderThreadRow(thread, section, folderRow);
+                        if (childThreads === undefined) return [row];
+                        const expanded = threadChildrenExpanded(threadKey, childThreads);
+                        return [
+                          row,
+                          ...(folderRow
+                            ? []
+                            : [
+                                <SidebarChildThreadsLine
+                                  key={`children-line:${threadKey}`}
+                                  parentKey={threadKey}
+                                  childThreads={childThreads}
+                                  expanded={expanded}
+                                  onToggle={setThreadChildrenExpanded}
+                                />,
+                              ]),
+                          ...(expanded
+                            ? childThreads.map((child) => {
+                                const childKey = threadShellKey(child);
+                                return (
+                                  <SidebarChildThreadRow
+                                    key={`child:${childKey}`}
+                                    thread={child}
+                                    parentKey={threadKey}
+                                    isActive={routeThreadKey === childKey}
+                                    onActivate={navigateToThread}
+                                  />
+                                );
+                              })
+                            : []),
+                        ];
                       };
                       const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                       const items: ReactNode[] = [
@@ -3833,7 +3910,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
                           if (projectFolders !== null && item.section === "active") continue;
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                          items.push(
+                            ...renderThreadWithChildren(threadByKey.get(item.key)!, item.section),
+                          );
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -3871,7 +3950,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 items.push(<SidebarFolderDropLine key="folder-drop-line" />);
                               }
                               items.push(
-                                renderThreadRow(
+                                ...renderThreadWithChildren(
                                   thread,
                                   "active",
                                   sidebarFolderRowId(folder.group.projectKey),
