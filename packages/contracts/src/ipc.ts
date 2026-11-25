@@ -576,6 +576,13 @@ export interface DesktopWslState {
   preflightError: string | null;
 }
 
+export const DesktopOpenAtLoginStateSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** False outside the installed macOS and Windows apps, where Electron cannot register login items. */
+  available: Schema.Boolean,
+});
+export type DesktopOpenAtLoginState = typeof DesktopOpenAtLoginStateSchema.Type;
+
 export const DesktopWslStateSchema = Schema.Struct({
   enabled: Schema.Boolean,
   distro: Schema.NullOr(Schema.String),
@@ -1193,6 +1200,9 @@ export interface DesktopBridge {
   setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
   setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
+  /** Optional while older desktop shells can host a newer web client. */
+  getOpenAtLoginState?: () => Promise<DesktopOpenAtLoginState>;
+  setOpenAtLogin?: (enabled: boolean) => Promise<DesktopOpenAtLoginState>;
   pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
   /** Maps a Windows path to the one a local backend (`primary` or `wsl:…`) sees; null when it cannot. */
   toLocalBackendPath: (backendId: string, windowsPath: string) => Promise<string | null>;

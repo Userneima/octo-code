@@ -12909,5 +12909,11 @@
   "99451a5d2d40440f": "{by}에서 철회했습니다.",
   "3ee30a50b70fffab": "{by}에서 철회했습니다: {reason}",
   "92e129bf413a1220": "철회됨",
-  "f23379eca5b2d7c5": "Default app"
+  "f23379eca5b2d7c5": "Default app",
+  "054ffbd3e54c2359": "Could not change open at login",
+  "ea7bfb97984716df": "Update the desktop app to use this setting.",
+  "5658bdf823783c67": "Works only in the installed macOS and Windows app.",
+  "5ec426b5da75b75a": "Start T3 Code when you sign in to this computer.",
+  "3cd7b7e1105b6bcc": "Open at login",
+  "840e24e9b26545a1": "launch start startup boot sign in login item autostart"
 }

@@ -86,6 +86,7 @@ import {
   completeLegacyLocalStorage,
   takeLegacyLocalStorage,
 } from "./methods/legacyLocalStorage.ts";
+import { getOpenAtLoginState, setOpenAtLogin } from "./methods/openAtLogin.ts";
 import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./methods/wsl.ts";
 import {
   getCliCommandState,
@@ -155,6 +156,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setWslBackendEnabled);
   yield* ipc.handle(setWslDistro);
   yield* ipc.handle(setWslOnly);
+
+  yield* ipc.handle(getOpenAtLoginState);
+  yield* ipc.handle(setOpenAtLogin);
 
   yield* ipc.handle(pickFolder);
   yield* ipc.handle(toLocalBackendPath);
