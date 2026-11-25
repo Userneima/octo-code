@@ -805,6 +805,10 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(keyFor("/repos/api"), initialKey);
     assert.notEqual(keyFor("/repos/api"), keyFor("/repos/api-moved"));
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
+    const cwdKey = (cwd: string) =>
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, cwd);
+    assert.notEqual(cwdKey("/repos/api"), cwdKey("/repos/web"));
+    assert.equal(cwdKey("/repos/api"), cwdKey("/repos/api"));
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
@@ -11567,7 +11571,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect("reports the settings directory of a reused Claude query", () =>
+  it.effect("starts a new Claude query in a turn's new cwd and reports its settings", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -11586,6 +11590,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }
       const harness = yield* makeWakeHarnessWithOptions({
         settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
       });
       let firstOptions: ReturnType<typeof harness.getOpenedOptions>;
       for (const [ordinal, cwd] of [
@@ -11607,10 +11613,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             }),
           }),
         );
+        // A thread moved to another folder must not keep working in the old one.
         if (ordinal === 1) firstOptions = harness.getOpenedOptions();
-        else assert.strictEqual(harness.getOpenedOptions(), firstOptions);
-        yield* Queue.offer(
-          harness.sdkMessages,
+        else assert.notStrictEqual(harness.getOpenedOptions(), firstOptions);
+        yield* harness.offerAndWait(
           usageSnapshotFrame(
             `msg_cwd_${ordinal}`,
             `00000000-0000-4000-8000-00000000080${ordinal}`,
@@ -11621,8 +11627,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             },
           ),
         );
-        yield* Queue.offer(
-          harness.sdkMessages,
+        yield* harness.offerAndWait(
           makeResultFrame({
             uuid: `00000000-0000-4000-8000-00000000081${ordinal}`,
             result: "Done.",
@@ -11636,7 +11641,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             ? [event.providerTurn.tokenUsage.autoCompactThreshold]
             : [],
         ),
-        [117_000, 117_000],
+        [117_000, 147_000],
       );
     }).pipe(
       Effect.provide(

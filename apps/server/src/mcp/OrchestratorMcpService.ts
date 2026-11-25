@@ -2928,13 +2928,16 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
+      // Fork: a local task may run in another project; the child stays under this thread.
+      const otherProject =
+        input.target?.projectId !== undefined && input.target.projectId !== parent.thread.projectId
+          ? yield* requireProject(input.target.projectId)
+          : undefined;
+      // Work a linked environment started here stays in the project it was given.
+      if (otherProject !== undefined && parent.thread.linkOrigin !== undefined) {
         return yield* failure(
           "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
+          "A thread started from a linked environment cannot delegate into another project.",
         );
       }
       const parentRun =
@@ -2959,10 +2962,17 @@ const make = Effect.gen(function* () {
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
-        parent,
+        // The child's project decides which providers it may use.
+        parent:
+          otherProject === undefined
+            ? parent
+            : { ...parent, thread: { ...parent.thread, projectId: otherProject.id } },
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd:
+          otherProject === undefined
+            ? yield* parentWorkspaceCwd(parent)
+            : otherProject.workspaceRoot,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
       });
       const runtimeMode = yield* resolveRuntimeMode(
@@ -2975,7 +2985,10 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-      if (
+      if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation && otherProject) {
+        // The parent's checkout is another repository; start from the target project's HEAD.
+        workspaceStrategy = { type: "worktree", baseRef: "HEAD" };
+      } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
@@ -3049,6 +3062,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(otherProject === undefined ? {} : { projectId: otherProject.id }),
               // Async delegations wake the parent on every child terminal; wait
               // delegations deliver through the blocking tool call until `awaitTask`
               // gives up the wait (timeout, cancelled call) and upgrades the wake.
