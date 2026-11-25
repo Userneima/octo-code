@@ -4,6 +4,8 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
+import { currentCnHolidays, isCnWorkday, type CnHolidays } from "./CnWorkdays.ts";
+
 const MINUTE_MS = 60_000;
 
 export function parseTimeOfDay(value: string): { hour: number; minute: number } | null {
@@ -15,6 +17,7 @@ export function parseTimeOfDay(value: string): { hour: number; minute: number } 
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
+  cnHolidays: CnHolidays = currentCnHolidays(),
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
   if (schedule.type === "once") {
@@ -38,9 +41,13 @@ export function nextScheduledRunAt(
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
+  const cnWorkdays = schedule.calendar === "cn_workdays";
   const weekdays =
-    schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  for (let offset = 0; offset <= 7; offset += 1) {
+    !cnWorkdays && schedule.weekdays && schedule.weekdays.length > 0
+      ? new Set(schedule.weekdays)
+      : null;
+  // The longest run of days off (Spring Festival) is about nine days.
+  for (let offset = 0; offset <= (cnWorkdays ? 31 : 7); offset += 1) {
     const candidate = DateTime.setParts(DateTime.add(from, { days: offset }), {
       hour: time.hour,
       minute: time.minute,
@@ -49,6 +56,7 @@ export function nextScheduledRunAt(
     });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
     if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
+    if (cnWorkdays && !isCnWorkday(DateTime.toParts(candidate), cnHolidays)) continue;
     return candidate;
   }
   return null;
@@ -79,7 +87,8 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
     bTime !== null &&
     aTime.hour === bTime.hour &&
     aTime.minute === bTime.minute &&
-    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+    a.calendar === b.calendar &&
+    (a.calendar === "cn_workdays" || weekdayKey(a.weekdays) === weekdayKey(b.weekdays))
   );
 }
 

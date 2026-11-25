@@ -12998,5 +12998,9 @@
   "478649992c233cc9": "Runs in the project folder before each run, without starting an agent. Exit 0 runs the task and adds the command's output to the prompt; exit 1 skips this time.",
   "7a41e8bd07f74042": "Ran",
   "4c0c02ac5f576132": "Skipped",
-  "85f63fdc66c617bc": "Check failed"
+  "85f63fdc66c617bc": "Check failed",
+  "469edbe7e3ec0493": "The {year} holiday schedule is not available yet, so {year} runs Monday to Friday until it is.",
+  "a5fa447649ab6011": "Only on China statutory workdays, make-up days included",
+  "dc434cfb09584eaf": "China workdays at {time}",
+  "a7807005a90c330b": "China workdays at {time} {zone}"
 }

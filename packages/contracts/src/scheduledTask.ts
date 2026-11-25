@@ -45,6 +45,11 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
       description: "Default: every day.",
     }),
   ),
+  // Fork addition.
+  calendar: Schema.optional(Schema.Literal("cn_workdays")).annotate({
+    description:
+      "cn_workdays: mainland China statutory workdays incl. make-up days; ignores weekdays.",
+  }),
 });
 
 /** Five fields (minute hour day-of-month month weekday); seconds are not allowed. */
@@ -314,6 +319,8 @@ export const ScheduledTaskListResult = Schema.Struct({
   tasks: ForwardCompatibleArray(ScheduledTask),
   /** The server's IANA zone for fixed-time schedules. Absent from older servers. */
   timeZone: Schema.optional(TrimmedNonEmptyString),
+  /** Years with published China holiday data, for the `cn_workdays` calendar. */
+  cnHolidayYears: Schema.optional(Schema.Array(Schema.Int)),
 });
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 

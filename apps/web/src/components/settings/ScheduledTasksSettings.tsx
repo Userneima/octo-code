@@ -99,6 +99,7 @@ import {
   checkRecordLabel,
   cronScheduleLabel,
   cronUpcomingRuns,
+  missingCnHolidayYear,
   moveDraftToThread,
   scheduleDraftErrors,
   scheduledTaskDestinationThreads,
@@ -196,6 +197,7 @@ const EMPTY_DRAFT: DraftState = {
   runAt: "",
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
+  cnWorkdays: false,
   cronExpression: "0 9 * * 1-5",
   checkCommand: "",
   projectId: "",
@@ -1543,6 +1545,10 @@ function ScheduledTaskEditorForm({
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const nowMinute = useNowMinute();
+  const cnMissingYear = missingCnHolidayYear(
+    tasksQuery.data?.cnHolidayYears,
+    new Date(`${nowMinute}Z`),
+  );
   const cronUpcoming =
     draft.scheduleMode === "cron"
       ? cronUpcomingRuns(
@@ -2418,6 +2424,7 @@ function ScheduledTaskEditorForm({
                   multiple
                   variant="outline"
                   size="sm"
+                  disabled={draft.cnWorkdays}
                   aria-label={gt("Days to run")}
                   value={[...draft.weekdays].map(String)}
                   onValueChange={(values) => {
@@ -2438,6 +2445,26 @@ function ScheduledTaskEditorForm({
                     </Toggle>
                   ))}
                 </ToggleGroup>
+                <div className="flex w-full items-center gap-2">
+                  <Switch
+                    id="scheduled-task-cn-workdays"
+                    checked={draft.cnWorkdays}
+                    onCheckedChange={(cnWorkdays) =>
+                      setDraft((current) => ({ ...current, cnWorkdays }))
+                    }
+                  />
+                  <Label htmlFor="scheduled-task-cn-workdays">
+                    <T>Only on China statutory workdays, make-up days included</T>
+                  </Label>
+                </div>
+                {draft.cnWorkdays && cnMissingYear !== null ? (
+                  <p className="w-full text-xs text-muted-foreground">
+                    {gt(
+                      "The {year} holiday schedule is not available yet, so {year} runs Monday to Friday until it is.",
+                      { year: cnMissingYear },
+                    )}
+                  </p>
+                ) : null}
               </div>
             ) : (
               <div className="flex items-center gap-2">

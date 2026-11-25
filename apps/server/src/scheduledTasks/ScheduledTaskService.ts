@@ -49,6 +49,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -67,6 +69,9 @@ import { currentLocalZone, localNow } from "../scheduling/LocalZone.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import * as Checks from "./CheckCommand.ts";
+import * as CnWorkdays from "./CnWorkdays.ts";
+import { ServerConfig } from "../config.ts";
+import { forkParked } from "../serverActivation.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -508,6 +513,9 @@ export const layer = Layer.effect(
     const checkProjects = yield* Effect.serviceOption(ProjectService.ProjectService);
     const checkPlatform = yield* HostProcess.Platform;
     yield* Checks.ensureCheckTables(sql);
+    const holidayFs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const holidayPath = yield* Effect.serviceOption(Path.Path);
+    const holidayConfig = yield* Effect.serviceOption(ServerConfig);
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -1424,6 +1432,32 @@ export const layer = Layer.effect(
       if (changed) yield* notifyChanged;
     });
 
+    // China holiday data: cached under the state dir, refreshed daily while a task uses it.
+    // New data re-runs the zone alignment, which recomputes pending clock-time runs.
+    if (Option.isSome(holidayFs) && Option.isSome(holidayPath) && Option.isSome(holidayConfig)) {
+      const refreshHolidays = Effect.gen(function* () {
+        const usesCalendar = (yield* listRows()).some(
+          (task) => task.schedule.type === "fixed_time" && task.schedule.calendar === "cn_workdays",
+        );
+        const before = CnWorkdays.currentCnHolidays();
+        yield* CnWorkdays.refreshCnHolidays({
+          dir: holidayPath.value.join(holidayConfig.value.stateDir, "holiday-cn"),
+          now: yield* localNow,
+          download: usesCalendar,
+        });
+        if (CnWorkdays.currentCnHolidays() !== before) yield* Ref.set(alignedZone, null);
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, holidayFs.value),
+        Effect.provideService(Path.Path, holidayPath.value),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not refresh China holiday data", cause),
+        ),
+      );
+      yield* forkParked(
+        refreshHolidays.pipe(Effect.andThen(Effect.sleep("1 day")), Effect.forever),
+      );
+    }
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks")(function* () {
       const now = yield* localNow;
       yield* realignToCurrentZone(now).pipe(
@@ -1540,6 +1574,7 @@ export const layer = Layer.effect(
         Effect.map((tasks) => ({
           tasks,
           timeZone: DateTime.zoneToString(currentLocalZone()),
+          cnHolidayYears: [...CnWorkdays.currentCnHolidays().keys()].toSorted((a, b) => a - b),
         })),
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       );

@@ -141,9 +141,12 @@ function describeSchedule(
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
   if (task.schedule.type === "cron")
     return resolve(msg("Custom rule {rule}", { rule: task.schedule.expression }));
-  const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
-    : resolve(msg("Every day"));
+  const days =
+    task.schedule.calendar === "cn_workdays"
+      ? resolve(msg("China workdays"))
+      : task.schedule.weekdays?.length
+        ? repeatLabel(task.schedule.weekdays, resolve, locale)
+        : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined

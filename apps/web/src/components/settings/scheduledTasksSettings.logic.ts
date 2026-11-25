@@ -82,6 +82,13 @@ export function scheduleLabel(
       locale,
     );
   }
+  if (schedule.calendar === "cn_workdays") {
+    const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
+    const zone = scheduleTimeZoneLabel(timeZone, runAt);
+    return zone === undefined
+      ? resolve(msg("China workdays at {time}", { time }))
+      : resolve(msg("China workdays at {time} {zone}", { time, zone }));
+  }
   return dailyScheduleLabel(
     schedule.weekdays ?? [],
     formatTimeOfDay(schedule.timeOfDay, timestampFormat),
@@ -222,6 +229,8 @@ export interface DraftState {
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
   readonly savedRunAt: string;
   readonly weekdays: ReadonlySet<number>;
+  /** Mainland China statutory workdays, make-up days included, instead of `weekdays`. */
+  readonly cnWorkdays: boolean;
   readonly cronExpression: string;
   /** Empty: no check, the task always runs. */
   readonly checkCommand: string;
@@ -408,6 +417,8 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     return { type: "interval", everyMs };
   }
+  if (draft.cnWorkdays)
+    return { type: "fixed_time", timeOfDay: draft.timeOfDay, calendar: "cn_workdays" };
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
     type: "fixed_time",
@@ -436,6 +447,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
+    cnWorkdays: schedule.type === "fixed_time" && schedule.calendar === "cn_workdays",
     cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 * * 1-5",
     checkCommand: task.checkCommand ?? "",
     projectId: task.projectId,
@@ -611,4 +623,14 @@ export function checkRecordLabel(
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** A year the next month of runs needs but the server has no holiday notice for yet. */
+export function missingCnHolidayYear(
+  years: ReadonlyArray<number> | undefined,
+  now: Date,
+): number | null {
+  if (years === undefined) return null;
+  const soon = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  return [now.getFullYear(), soon.getFullYear()].find((year) => !years.includes(year)) ?? null;
 }

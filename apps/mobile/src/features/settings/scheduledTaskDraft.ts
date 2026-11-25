@@ -60,6 +60,8 @@ export type ScheduleDraft = {
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
+  /** Set on desktop and web; mobile keeps it so a save does not drop the calendar. */
+  readonly cnWorkdays: boolean;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
   readonly maxDeliveryAgeMinutes: string;
@@ -77,6 +79,7 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   cronExpression: "",
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
+  cnWorkdays: false,
   intervalMinutes: "15",
   signature: null,
   maxDeliveryAgeMinutes: "",
@@ -93,6 +96,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         timeOfDay: task.schedule.timeOfDay,
+        cnWorkdays: task.schedule.calendar === "cn_workdays",
         weekdays: task.schedule.weekdays?.length
           ? [...new Set(task.schedule.weekdays)].sort((a, b) => a - b)
           : [0, 1, 2, 3, 4, 5, 6],
@@ -200,6 +204,7 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
     ...(weekdays.length === 7 ? {} : { weekdays }),
+    ...(draft.cnWorkdays ? { calendar: "cn_workdays" as const } : {}),
   };
 }
 
