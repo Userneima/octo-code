@@ -591,6 +591,17 @@ export const ProjectCreateFromThreadResult = Schema.Struct({
 });
 export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult.Type;
 
+export const ThreadMoveToProjectInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+});
+export type ThreadMoveToProjectInput = typeof ThreadMoveToProjectInput.Type;
+
+export const ThreadMoveToProjectResult = Schema.Struct({
+  movedThreadIds: Schema.Array(ThreadId),
+});
+export type ThreadMoveToProjectResult = typeof ThreadMoveToProjectResult.Type;
+
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
   "ProjectWriteFileError",
   {

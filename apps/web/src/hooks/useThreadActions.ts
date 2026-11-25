@@ -13,6 +13,8 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  isListedThreadLineage,
+  type ProjectId,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -46,6 +48,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjects,
   readThreadShell,
   readThreadShells,
 } from "../state/entities";
@@ -287,6 +290,35 @@ export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   return project !== null && isScratchProject(project, config.scratchWorkspaceRoot);
 }
 
+/** Fork: the projects an idle listed thread can move into, pinned first, then by title. */
+export function threadMoveToProjectTargets(
+  threadRef: ScopedThreadRef,
+): ReadonlyArray<{ readonly id: string; readonly label: string }> {
+  const thread = readThreadShell(threadRef);
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
+  if (
+    !thread ||
+    !isListedThreadLineage(thread.lineage) ||
+    config?.environment.capabilities.threadProjectMove !== true
+  ) {
+    return [];
+  }
+  return readProjects()
+    .filter(
+      (project) =>
+        project.environmentId === threadRef.environmentId &&
+        project.id !== thread.projectId &&
+        project.archivedAt == null &&
+        !isScratchProject(project, config.scratchWorkspaceRoot),
+    )
+    .toSorted(
+      (left, right) =>
+        Number(right.pinnedAt != null) - Number(left.pinnedAt != null) ||
+        left.title.localeCompare(right.title),
+    )
+    .map((project) => ({ id: project.id, label: project.title }));
+}
+
 function threadOperationFailure(target: ScopedThreadRef) {
   return readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)
     ? null
@@ -347,6 +379,9 @@ export function useThreadActions() {
   );
   const markThreadUnread = useMarkThreadUnread();
   const createProjectFromThread = useAtomCommand(projectEnvironment.createFromThread, {
+    reportFailure: false,
+  });
+  const moveThreadToProject = useAtomCommand(projectEnvironment.moveThread, {
     reportFailure: false,
   });
   const stopThreadSession = useOrchestrationCommand(threadEnvironment.stopSession);
@@ -1078,6 +1113,11 @@ export function useThreadActions() {
       createProjectFromThread({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
+      }),
+    moveThreadToProject: (target: ScopedThreadRef, projectId: ProjectId) =>
+      moveThreadToProject({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, projectId },
       }),
   };
 }

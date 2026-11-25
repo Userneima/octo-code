@@ -11,6 +11,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  ProjectId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -22,6 +23,7 @@ import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.sn
 import {
   buildThreadActionMenuItems,
   isThreadTriageAction,
+  MOVE_TO_PROJECT_PREFIX,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
@@ -36,6 +38,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readProject,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -52,7 +55,11 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import {
+  canTurnThreadIntoProject,
+  threadMoveToProjectTargets,
+  useThreadActions,
+} from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -94,6 +101,7 @@ export function useThreadActionMenu(input: {
     deleteThread,
     markThreadUnread,
     turnThreadIntoProject,
+    moveThreadToProject,
   } = useThreadActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -152,6 +160,7 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      moveToProjectTargets: threadMoveToProjectTargets(threadRef),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -182,6 +191,22 @@ export function useThreadActionMenu(input: {
         const result = await snoozeThread(threadRef, preset.snoozedUntil);
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result));
+        }
+        return;
+      }
+      if (action.startsWith(MOVE_TO_PROJECT_PREFIX)) {
+        const projectId = ProjectId.make(action.slice(MOVE_TO_PROJECT_PREFIX.length));
+        const result = await moveThreadToProject(threadRef, projectId);
+        if (result._tag === "Success") {
+          toastManager.add({
+            type: "success",
+            title: m(msg("Thread moved")),
+            description:
+              readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
+              thread.title,
+          });
+        } else if (!isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Could not move thread")), squashAtomCommandFailure(result));
         }
         return;
       }

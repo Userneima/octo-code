@@ -13,8 +13,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
 
@@ -62,7 +64,9 @@ function commandId(input: {
 function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
-  readonly update: ThreadMetadataMcpUpdateInput;
+  readonly update: ThreadMetadataMcpUpdateInput & {
+    readonly action: Exclude<ThreadMetadataMcpAction, "move_to_project">;
+  };
 }): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
   switch (input.update.action) {
     case "rename":
@@ -112,6 +116,8 @@ function resultFromThread(input: {
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  // Optional so MCP layers built without the project services (tests) need not provide it.
+  const threadProjectMove = yield* Effect.serviceOption(ThreadProjectMove.ThreadProjectMove);
 
   const update = Effect.fn("ThreadMetadataMcpService.update")(function* (
     scope: McpInvocationScope,
@@ -149,6 +155,33 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    if (input.action === "move_to_project") {
+      if (Option.isNone(threadProjectMove)) {
+        return yield* failure("invalid_request", "This server cannot move threads.");
+      }
+      const moved = yield* threadProjectMove.value
+        .move({ threadId, projectId: input.projectId! })
+        .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      const thread = yield* threadManagement
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      if (thread === null) {
+        return yield* failure(
+          "orchestration_error",
+          `Thread ${threadId} was not found after the move.`,
+        );
+      }
+      return {
+        ...resultFromThread({
+          action: input.action,
+          commandId: moved.commandId,
+          sequence: moved.sequence,
+          thread,
+        }),
+        projectId: thread.projectId,
+        movedThreadIds: moved.movedThreadIds,
+      };
+    }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
@@ -162,7 +195,7 @@ const make = Effect.gen(function* () {
         metadataCommand({
           commandId: updateCommandId,
           threadId,
-          update: input,
+          update: { ...input, action: input.action },
         }),
       )
       .pipe(

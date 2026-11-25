@@ -84,6 +84,28 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
+  it("lists the other projects as move targets, and disables moving while running", () => {
+    const targets = [
+      { id: "project-a", label: "Alpha" },
+      { id: "project-b", label: "Beta" },
+    ];
+    const idle = buildThreadActionMenuItems({ ...baseState, moveToProjectTargets: targets });
+    const move = idle.find((item) => item.id === "move-to-project");
+    expect(move?.disabled).toBe(false);
+    expect(move?.children?.map((child) => [child.id, child.label])).toEqual([
+      ["move-to-project:project-a", "Alpha"],
+      ["move-to-project:project-b", "Beta"],
+    ]);
+    const running = buildThreadActionMenuItems({
+      ...baseState,
+      isRunning: true,
+      moveToProjectTargets: targets,
+    });
+    expect(running.find((item) => item.id === "move-to-project")?.disabled).toBe(true);
+    const nowhere = buildThreadActionMenuItems({ ...baseState, moveToProjectTargets: [] });
+    expect(nowhere.map((item) => item.id)).not.toContain("move-to-project");
+  });
+
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);

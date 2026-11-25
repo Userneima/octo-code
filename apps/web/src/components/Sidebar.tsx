@@ -127,6 +127,7 @@ import {
 } from "../threadSelectionStore";
 import {
   canTurnThreadIntoProject,
+  threadMoveToProjectTargets,
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
@@ -148,6 +149,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
+  readProject,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -179,6 +181,7 @@ import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
   isThreadTriageAction,
+  MOVE_TO_PROJECT_PREFIX,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
@@ -958,6 +961,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     confirmAndUnpinThread,
     setThreadAutoSettle,
     turnThreadIntoProject,
+    moveThreadToProject,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
@@ -2745,6 +2749,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              moveToProjectTargets: threadMoveToProjectTargets(threadRef),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -2776,6 +2781,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        if (clicked.value.startsWith(MOVE_TO_PROJECT_PREFIX)) {
+          const projectId = ProjectId.make(clicked.value.slice(MOVE_TO_PROJECT_PREFIX.length));
+          const result = await moveThreadToProject(threadRef, projectId);
+          if (result._tag === "Success") {
+            toastManager.add({
+              type: "success",
+              title: gt("Thread moved"),
+              description:
+                readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
+                thread.title,
+            });
+          } else if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt("Could not move thread"),
+                description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+              }),
+            );
+          }
           return;
         }
         switch (clicked.value) {

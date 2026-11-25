@@ -121,6 +121,7 @@ vi.mock("./useSettings", () => ({
 }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
+  threadMoveToProjectTargets: () => [],
   useThreadActions: () =>
     Object.fromEntries(
       [

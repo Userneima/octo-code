@@ -9,6 +9,8 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | "move-to-project"
+  | `move-to-project:${string}`
   | "project-settings"
   | "pin"
   | "unpin"
@@ -127,7 +129,11 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Fork: the other projects this listed thread can move into, on a server that can move it. */
+  readonly moveToProjectTargets?: ReadonlyArray<{ readonly id: string; readonly label: string }>;
 }
+
+export const MOVE_TO_PROJECT_PREFIX = "move-to-project:";
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
@@ -257,6 +263,20 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("Turn into project")),
             icon: "folder-plus",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.moveToProjectTargets && state.moveToProjectTargets.length > 0
+      ? [
+          {
+            id: "move-to-project" as const,
+            label: resolve(msg("Move to project")),
+            icon: "folder",
+            disabled: state.isRunning,
+            children: state.moveToProjectTargets.map((target) => ({
+              id: `${MOVE_TO_PROJECT_PREFIX}${target.id}` as const,
+              label: target.label,
+            })),
           },
         ]
       : []),

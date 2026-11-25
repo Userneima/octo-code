@@ -95,6 +95,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadProjectMove from "../project/ThreadProjectMove.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -14816,3 +14817,205 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+const MOVE_SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-move-scratch");
+const layerThreadProjectMoveTest = ThreadProjectMove.layer.pipe(
+  Layer.provide(
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      isScratchProject: (projectId) => Effect.succeed(projectId === MOVE_SCRATCH_PROJECT_ID),
+      namedProjectsRoot: "/projects",
+    }),
+  ),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(layerProjectDeletionTest),
+);
+
+it.layer(layerThreadProjectMoveTest)("moving a thread to another project", (it) => {
+  const setup = Effect.fn(function* (name: string) {
+    const projects = yield* ProjectService.ProjectService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const project = (suffix: string, workspaceRoot: string) =>
+      projects
+        .create({
+          commandId: CommandId.make(`move-${name}-${suffix}-project`),
+          projectId: ProjectId.make(`move-${name}-${suffix}`),
+          title: `${name} ${suffix}`,
+          workspaceRoot,
+        })
+        .pipe(Effect.map((created) => created.id));
+    const source = yield* project("source", `/tmp/runtime-layer-move-${name}-source`);
+    const target = yield* project("target", `/tmp/runtime-layer-move-${name}-target`);
+    const threadId = ThreadId.make(`move-${name}-thread`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make(`move-${name}-thread-create`),
+      threadId,
+      projectId: source,
+      title: `${name} thread`,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feature/old-repo",
+      worktreePath: `/tmp/runtime-layer-move-${name}-source-worktree`,
+    });
+    const fork = (suffix: string, sideChat: boolean) =>
+      orchestrator
+        .dispatch({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`move-${name}-${suffix}-fork`),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make(`move-${name}-${suffix}`),
+          sourcePoint: { type: "latest_stable" },
+          ...(sideChat ? { sideChat: true } : {}),
+        })
+        .pipe(Effect.as(ThreadId.make(`move-${name}-${suffix}`)));
+    return { source, target, threadId, fork };
+  });
+  const shellOf = (threadId: ThreadId) =>
+    Orchestrator.OrchestratorV2.pipe(
+      Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
+    );
+
+  it.effect("moves the thread and its side chat into the target project's root", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const { source, target, threadId, fork } = yield* setup("moves");
+      const sideChatId = yield* fork("side", true);
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("move-moves-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: source,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const result = yield* move.move({ threadId, projectId: target });
+
+      assert.sameMembers([...result.movedThreadIds], [threadId, sideChatId]);
+      for (const id of [threadId, sideChatId]) {
+        const shell = yield* shellOf(id);
+        assert.equal(shell?.projectId, target);
+        assert.isNull(shell?.worktreePath, "the next turn runs in the target project's root");
+        assert.isNull(shell?.branch, "the old branch belongs to the folder the thread left");
+      }
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, target);
+    }),
+  );
+
+  it.effect("takes subagents in the thread's project, leaving forks and other projects", () =>
+    Effect.gen(function* () {
+      const { source, target, threadId } = yield* setup("family");
+      const parent = (yield* shellOf(threadId))!;
+      const child = (
+        id: string,
+        parentThreadId: ThreadId,
+        relationshipToParent: "fork" | "subagent",
+        projectId = source,
+      ) => ({
+        ...parent,
+        id: ThreadId.make(id),
+        projectId,
+        lineage: { parentThreadId, relationshipToParent, rootThreadId: threadId },
+      });
+      const subagent = child("family-subagent", threadId, "subagent");
+      const nested = child("family-nested", subagent.id, "subagent");
+      const listedFork = child("family-fork", threadId, "fork");
+      const forkSubagent = child("family-fork-subagent", listedFork.id, "subagent");
+      const elsewhere = child("family-elsewhere", threadId, "subagent", target);
+
+      const moving = ThreadProjectMove.threadProjectMoveSet(parent, [
+        parent,
+        forkSubagent,
+        nested,
+        listedFork,
+        elsewhere,
+        subagent,
+      ]);
+
+      assert.deepEqual(
+        moving.map((thread) => thread.id),
+        [nested.id, subagent.id, threadId],
+        "deepest first, so the parent moves last",
+      );
+    }),
+  );
+
+  it.effect("refuses to move a side chat on its own", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const { source, target, fork } = yield* setup("child");
+      const sideChatId = yield* fork("side", true);
+
+      const error = yield* move.move({ threadId: sideChatId, projectId: target }).pipe(Effect.flip);
+
+      assert.equal(
+        error.message,
+        "This thread belongs to its parent thread. Move the parent instead.",
+      );
+      assert.equal((yield* shellOf(sideChatId))?.projectId, source);
+    }),
+  );
+
+  it.effect("changes nothing while the thread is working", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { source, target, threadId } = yield* setup("busy");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-busy-message"),
+        threadId,
+        messageId: MessageId.make("move-busy-message"),
+        text: "Keep this run active.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      const error = yield* move.move({ threadId, projectId: target }).pipe(Effect.flip);
+
+      assert.equal(
+        error.message,
+        '"busy thread" is still working. Stop it first, then move the thread.',
+      );
+      assert.equal((yield* shellOf(threadId))?.projectId, source);
+    }),
+  );
+
+  it.effect("refuses No project as the target", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const projects = yield* ProjectService.ProjectService;
+      const { source, threadId } = yield* setup("scratch");
+      yield* projects.create({
+        commandId: CommandId.make("move-scratch-project"),
+        projectId: MOVE_SCRATCH_PROJECT_ID,
+        title: "No project",
+        workspaceRoot: "/tmp/runtime-layer-move-scratch",
+      });
+
+      const error = yield* move
+        .move({ threadId, projectId: MOVE_SCRATCH_PROJECT_ID })
+        .pipe(Effect.flip);
+
+      assert.equal(error.message, "A thread can only move into a project, not into No project.");
+      assert.equal((yield* shellOf(threadId))?.projectId, source);
+    }),
+  );
+});
