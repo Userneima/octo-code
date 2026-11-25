@@ -18,6 +18,7 @@ import {
   pinOrderKeyBetween,
   arrangeFoldersInProjectGroups,
   shownProjectGroupFolders,
+  resolveContextDragThreadKeys,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -2061,5 +2062,63 @@ describe("shownProjectGroupFolders", () => {
       key("a2"),
       key("b1"),
     ]);
+  });
+});
+
+describe("resolveContextDragThreadKeys", () => {
+  const environmentId = EnvironmentId.make("env");
+  const key = (id: string) => scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
+  const folders = [
+    { group: { projectKey: "a" }, threads: [{ environmentId, id: ThreadId.make("a1") }] },
+    { group: { projectKey: "b" }, threads: [{ environmentId, id: ThreadId.make("b1") }] },
+  ];
+  const shownKeys = (collapsed: boolean) =>
+    new Set(
+      arrangeFoldersInProjectGroups(folders, [{ id: "work", projectKeys: ["b"], collapsed }])
+        .flatMap((section) => shownProjectGroupFolders(section, null))
+        .flatMap((folder) =>
+          folder.threads.map((row) => scopedThreadKey(scopeThreadRef(row.environmentId, row.id))),
+        ),
+    );
+
+  it("leaves selected threads behind once their group is collapsed", () => {
+    const selectedKeys = new Set([key("a1"), key("b1")]);
+    expect(
+      resolveContextDragThreadKeys({
+        draggedKey: key("a1"),
+        selectedKeys,
+        shownKeys: shownKeys(false),
+        fromSearch: false,
+      }),
+    ).toEqual([key("a1"), key("b1")]);
+    expect(
+      resolveContextDragThreadKeys({
+        draggedKey: key("a1"),
+        selectedKeys,
+        shownKeys: shownKeys(true),
+        fromSearch: false,
+      }),
+    ).toEqual([key("a1")]);
+  });
+
+  it("carries only the dragged row when it is outside the selection or a search result", () => {
+    const selectedKeys = new Set([key("a1"), key("b1")]);
+    const shown = shownKeys(false);
+    expect(
+      resolveContextDragThreadKeys({
+        draggedKey: key("c1"),
+        selectedKeys,
+        shownKeys: shown,
+        fromSearch: false,
+      }),
+    ).toEqual([key("c1")]);
+    expect(
+      resolveContextDragThreadKeys({
+        draggedKey: key("a1"),
+        selectedKeys,
+        shownKeys: shown,
+        fromSearch: true,
+      }),
+    ).toEqual([key("a1")]);
   });
 });

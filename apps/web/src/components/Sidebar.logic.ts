@@ -1676,3 +1676,19 @@ export function shownProjectGroupFolders<
     ),
   );
 }
+
+/**
+ * The threads a context drag carries: the selection when the dragged row is in it, else that
+ * row. Selected rows hidden since (a collapsed group or folder) stay behind, and search results
+ * are not selectable rows, so they carry only themselves.
+ */
+export function resolveContextDragThreadKeys(input: {
+  readonly draggedKey: string;
+  readonly selectedKeys: ReadonlySet<string>;
+  readonly shownKeys: { has(key: string): boolean };
+  readonly fromSearch: boolean;
+}): string[] {
+  const { draggedKey, selectedKeys, shownKeys } = input;
+  if (input.fromSearch || !selectedKeys.has(draggedKey)) return [draggedKey];
+  return [...selectedKeys].filter((key) => key === draggedKey || shownKeys.has(key));
+}

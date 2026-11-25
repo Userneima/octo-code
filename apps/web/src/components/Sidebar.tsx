@@ -201,6 +201,7 @@ import {
   orderItemsByPreferredIds,
   arrangeFoldersInProjectGroups,
   shownProjectGroupFolders,
+  resolveContextDragThreadKeys,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -1995,8 +1996,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
     const key = contextDragKeyRef.current;
     if (key === null) return [];
-    const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-    const keys = selected.has(key) ? [...selected] : [key];
+    const keys = resolveContextDragThreadKeys({
+      draggedKey: key,
+      selectedKeys: useThreadSelectionStore.getState().selectedThreadKeys,
+      shownKeys: threadByKeyRef.current,
+      fromSearch: searchResultsListRef.current !== null,
+    });
     return keys.flatMap((candidate) => {
       const ref = parseScopedThreadKey(candidate);
       return ref ? [ref] : [];
