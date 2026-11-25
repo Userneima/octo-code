@@ -29,6 +29,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 
 import "~/index.css";
 
@@ -224,6 +226,10 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
 }
+
+// Fork: these tests cover upstream's folds, which the fork turns on with autoCollapseTimeline.
+const UPSTREAM_FOLD_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, autoCollapseTimeline: true };
+__setClientSettingsForTests(UPSTREAM_FOLD_SETTINGS);
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
@@ -542,6 +548,21 @@ describe("MessagesTimeline messages", () => {
     const foldedHeight = long!.offsetHeight;
     await click(screen.button("Show full message"));
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
+  });
+
+  it("keeps long messages open by default and still folds them by hand", async () => {
+    setup();
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _restore = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(UPSTREAM_FOLD_SETTINGS),
+    };
+    const lines = Array.from({ length: 60 }, (_, index) => `Line ${index}`).join("\n");
+    await using screen = await renderTimeline([message(lines, {}, "long")]);
+    await vi.waitFor(() => expect(screen.buttons("Show less")).toHaveLength(1));
+    const body = screen.container.querySelector<HTMLElement>("[data-user-message-body]")!;
+    expect(body.dataset.userMessageCollapsed).toBe("false");
+    await click(screen.button("Show less"));
+    expect(body.dataset.userMessageCollapsed).toBe("true");
   });
 
   it("keeps the first and last message headings reachable from either end", async () => {
