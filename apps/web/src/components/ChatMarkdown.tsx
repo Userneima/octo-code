@@ -124,7 +124,7 @@ import {
   useOpenInPreferredEditor,
   usePreferredEditor,
 } from "../editorPreferences";
-import { openInEditorMenuLabel } from "../editorLabels";
+import { editorLabelForPlatform, openInEditorMenuLabel } from "../editorLabels";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
@@ -1059,6 +1059,33 @@ function useChatMarkdownState(
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
+            : undefined
+        }
+        openWith={
+          canUseShellActions && !isAppBundle && environmentId !== null
+            ? {
+                apps: [
+                  ...(availableEditors.includes("file-manager")
+                    ? [{ id: "file-manager" as const, label: gt("Default app") }]
+                    : []),
+                  ...availableEditors
+                    .filter((id) => id !== "file-manager")
+                    .map((id) => ({ id, label: editorLabelForPlatform(id, "", messages) })),
+                ],
+                open: async (editor) => {
+                  const hostPath = await resolveHostPath();
+                  return openInEditor({
+                    environmentId,
+                    input: {
+                      cwd:
+                        editor === "file-manager"
+                          ? hostPath.absolutePath
+                          : markdownFileEditorTarget(fileLinkMeta, hostPath),
+                      editor,
+                    },
+                  });
+                },
+              }
             : undefined
         }
         openInEditorMenuLabel={canOpenApp ? gt("Open app") : preferredEditorMenuLabel}

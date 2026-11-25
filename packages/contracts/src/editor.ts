@@ -145,6 +145,8 @@ export const EDITORS = [
     launchStyle: "line-column",
     jetbrainsProductCode: "WS",
   },
+  // Opened through its obsidian:// URL handler, which finds the vault containing the path.
+  { id: "obsidian", label: "Obsidian", commands: null, launchStyle: "direct-path" },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 

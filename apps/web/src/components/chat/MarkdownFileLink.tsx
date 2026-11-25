@@ -6,7 +6,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  ContextMenuItem,
+  ContextMenuSource,
+  EditorId,
+  EnvironmentId,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
@@ -44,6 +50,13 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+  /** Apps for the "Open with" submenu; the system default app comes first when available. */
+  openWith?:
+    | {
+        readonly apps: ReadonlyArray<{ readonly id: EditorId; readonly label: string }>;
+        readonly open: (editor: EditorId) => Promise<AtomCommandResult<unknown, unknown>>;
+      }
+    | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
@@ -70,6 +83,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   theme,
   threadRef,
   onOpen,
+  openWith,
   onOpenInPanel,
   openInEditorMenuLabel,
   onOpenInBrowser,
@@ -81,13 +95,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
-  const handleOpenInEditor = () => {
-    if (!onOpen) {
+  const handleOpenInEditor = (open = onOpen) => {
+    if (!open) {
       return;
     }
     void (async () => {
       try {
-        const result = await onOpen();
+        const result = await open();
         if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
           return;
         }
@@ -257,10 +271,24 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
+      const openWithItems: ContextMenuItem<`open-with:${EditorId}` | "open-with">[] =
+        openWith && openWith.apps.length > 0
+          ? [
+              {
+                id: "open-with",
+                label: gt("Open with"),
+                children: openWith.apps.map((app) => ({
+                  id: `open-with:${app.id}` as const,
+                  label: app.label,
+                })),
+              },
+            ]
+          : [];
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
+          ...openWithItems,
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt("Open in integrated browser") }] as const)
             : []),
@@ -277,6 +305,11 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "open") {
         handleOpenInEditor();
+        return;
+      }
+      if (clicked?.startsWith("open-with:") && openWith) {
+        const editor = clicked.slice("open-with:".length) as EditorId;
+        handleOpenInEditor(() => openWith.open(editor));
         return;
       }
       if (clicked === "open-in-browser") {

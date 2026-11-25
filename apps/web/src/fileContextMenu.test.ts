@@ -132,4 +132,18 @@ describe("useFileContextMenu", () => {
       input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
     });
   });
+
+  it("lists the system default app first under Open with on the server host", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.openInEditor.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const openWith = menu.buildItems(BASE_TARGET).find((item) => item.id === "open-with");
+    expect(openWith?.children?.[0]).toEqual({ id: "editor:file-manager", label: "Default app" });
+    await menu.activate("editor:file-manager", BASE_TARGET);
+    expect(state.openInEditor).toHaveBeenCalledWith({
+      environmentId: BASE_TARGET.environmentId,
+      input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
+    });
+  });
 });
