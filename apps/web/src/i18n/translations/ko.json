@@ -12912,5 +12912,10 @@
   "07151f184369778e": "Auto-collapse while reading",
   "9037057d44128bb8": "Fold long messages, plans, and each finished turn's tool calls. Off keeps everything open; you can still fold any of them by hand.",
   "7d097e100219b8fb": "Reset auto-collapse while reading to default",
-  "1edcbfa08ad08db4": "fold collapse expand long messages plans tool calls history show full message"
+  "1edcbfa08ad08db4": "fold collapse expand long messages plans tool calls history show full message",
+  "a3f488b311b42bbf": "Selection actions",
+  "2ca01d97747792bb": "Pin selection to this thread",
+  "4b49e2127fb3b7cb": "Pin",
+  "90e7208cd85db422": "{count, plural, one {{count} pin} other {{count} pins}}",
+  "876e7a8c229f3d07": "Unpin"
 }
