@@ -74,3 +74,15 @@ describe("webhook filters", () => {
     expect(accepts([{ path: "body.action", op: "matches", value: "^opened$" }])).toBe(false);
   });
 });
+
+describe("cron schedules", () => {
+  it("accepts five-field rules and rejects seconds or malformed rules", () => {
+    expect(decodeUpsertSchedule({ type: "cron", expression: "0 9 * * 1-5" })).toEqual({
+      type: "cron",
+      expression: "0 9 * * 1-5",
+    });
+    expect(() => decodeUpsertSchedule({ type: "cron", expression: "0 0 9 * * 1-5" })).toThrow();
+    expect(() => decodeUpsertSchedule({ type: "cron", expression: "0 25 * * *" })).toThrow();
+    expect(() => decodeSchedule({ type: "cron", expression: "weekdays" })).toThrow();
+  });
+});

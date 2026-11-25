@@ -1,3 +1,5 @@
+import * as Cron from "effect/Cron";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
@@ -43,6 +45,25 @@ const ScheduledTaskFixedTimeSchedule = Schema.Struct({
       description: "Default: every day.",
     }),
   ),
+});
+
+/** Five fields (minute hour day-of-month month weekday); seconds are not allowed. */
+export function isScheduledTaskCronExpression(value: string): boolean {
+  return value.trim().split(/\s+/).length === 5 && Result.isSuccess(Cron.parse(value));
+}
+
+// Fork addition: calendar rules such as weekdays at 9:00 or 9:00 and 19:00 daily.
+const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: TrimmedNonEmptyString.check(
+    Schema.makeFilter(
+      (value) =>
+        isScheduledTaskCronExpression(value) ||
+        "Expected a five-field cron expression: minute hour day month weekday.",
+    ),
+  ).annotate({
+    description: "Five-field cron in the server's time zone, such as '0 9 * * 1-5'.",
+  }),
 });
 
 const ISO_WITH_OFFSET =
@@ -194,6 +215,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
@@ -209,6 +231,7 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     }),
   }),
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);

@@ -139,6 +139,8 @@ function describeSchedule(
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  if (task.schedule.type === "cron")
+    return resolve(msg("Custom rule {rule}", { rule: task.schedule.expression }));
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
@@ -1153,6 +1155,9 @@ function TaskForm({
               variant="card"
               options={[
                 { value: "fixed_time", label: gt("At a time") },
+                ...(draft.schedule.mode === "cron"
+                  ? [{ value: "cron" as const, label: gt("Custom rule") }]
+                  : []),
                 // Older servers reject one-time schedules on save.
                 ...(offersOnce || draft.schedule.mode === "once"
                   ? [

@@ -12982,5 +12982,14 @@
   "5658bdf823783c67": "Works only in the installed macOS and Windows app.",
   "5ec426b5da75b75a": "Start T3 Code when you sign in to this computer.",
   "3cd7b7e1105b6bcc": "Open at login",
+  "0d78b66abbb3e372": "Next: {times}",
+  "e0bc1eafa7bff446": "Custom rule",
+  "3e9ac26310c6dfdc": "Rule",
+  "0fd03572455dc3e4": "Write five fields: minute hour day month weekday.",
+  "c3966ff36d4c18ef": "Minute hour day month weekday. 0 9 * * 1-5 runs on weekdays at 9:00; 0 9,19 * * * runs daily at 9:00 and 19:00.",
+  "8390906df68c281c": "Custom rule {rule}",
+  "20f03b5a31ada8cc": "Hourly at :{minute}",
+  "1c05d16c7c2b5428": "Invalid rule",
+  "432d2ee056b67a8d": "Write five fields: minute hour day month weekday.",
   "840e24e9b26545a1": "launch start startup boot sign in login item autostart"
 }

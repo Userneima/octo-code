@@ -52,7 +52,7 @@ import {
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-import { formatRelativeTime } from "../../timestampFormat";
+import { formatDateTimeTimestamp, formatRelativeTime } from "../../timestampFormat";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -96,6 +96,8 @@ import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from ".
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
+  cronScheduleLabel,
+  cronUpcomingRuns,
   moveDraftToThread,
   scheduleDraftErrors,
   scheduledTaskDestinationThreads,
@@ -193,6 +195,7 @@ const EMPTY_DRAFT: DraftState = {
   runAt: "",
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
+  cronExpression: "0 9 * * 1-5",
   projectId: "",
   threadId: "",
   savedThreadId: "",
@@ -1529,6 +1532,17 @@ function ScheduledTaskEditorForm({
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const nowMinute = useNowMinute();
+  const cronUpcoming =
+    draft.scheduleMode === "cron"
+      ? cronUpcomingRuns(
+          draft.cronExpression,
+          tasksQuery.data?.timeZone,
+          new Date(`${nowMinute}Z`),
+          3,
+        )
+      : [];
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -2000,6 +2014,7 @@ function ScheduledTaskEditorForm({
                   const mode = values[0] as ScheduleMode | undefined;
                   if (
                     mode === "fixed" ||
+                    mode === "cron" ||
                     mode === "once" ||
                     mode === "interval" ||
                     mode === "webhook"
@@ -2029,6 +2044,9 @@ function ScheduledTaskEditorForm({
               >
                 <Toggle value="fixed">
                   <T>At a time</T>
+                </Toggle>
+                <Toggle value="cron">
+                  <T>Custom rule</T>
                 </Toggle>
                 {offersOnce || draft.scheduleMode === "once" ? (
                   <Toggle value="once">
@@ -2258,6 +2276,65 @@ function ScheduledTaskEditorForm({
                     setDraft((current) => ({ ...current, runAt: event.target.value }))
                   }
                 />
+              </div>
+            ) : draft.scheduleMode === "cron" ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="scheduled-task-cron">
+                    <T>Rule</T>
+                  </Label>
+                  <Input
+                    id="scheduled-task-cron"
+                    aria-describedby="scheduled-task-cron-preview"
+                    nativeInput
+                    spellCheck={false}
+                    autoComplete="off"
+                    className="w-44"
+                    placeholder="0 9 * * 1-5"
+                    value={draft.cronExpression}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, cronExpression: event.target.value }))
+                    }
+                  />
+                  {runAtZone === undefined ? null : (
+                    <span className="text-xs text-muted-foreground">{runAtZone}</span>
+                  )}
+                </div>
+                <div id="scheduled-task-cron-preview" className="space-y-0.5 text-sm">
+                  {cronUpcoming.length === 0 ? (
+                    <p className="text-destructive">
+                      <T>Write five fields: minute hour day month weekday.</T>
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        {cronScheduleLabel(
+                          draft.cronExpression,
+                          timestampFormat,
+                          undefined,
+                          undefined,
+                          messages,
+                          locale,
+                        )}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {gt("Next: {times}", {
+                          times: cronUpcoming
+                            .map((run) =>
+                              formatDateTimeTimestamp(run.toISOString(), timestampFormat),
+                            )
+                            .join(", "),
+                        })}
+                      </p>
+                    </>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Minute hour day month weekday. 0 9 * * 1-5 runs on weekdays at 9:00; 0 9,19 *
+                      * * runs daily at 9:00 and 19:00.
+                    </T>
+                  </p>
+                </div>
               </div>
             ) : draft.scheduleMode === "fixed" ? (
               <div className="flex flex-wrap items-center gap-3">

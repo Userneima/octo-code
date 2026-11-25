@@ -1,4 +1,8 @@
-import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  isScheduledTaskCronExpression,
+  isWebhookDedupeTemplate,
+} from "@t3tools/contracts";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -25,6 +29,8 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import * as Cron from "effect/Cron";
+import * as Result from "effect/Result";
 import { msg } from "gt-react";
 
 import {
@@ -65,9 +71,32 @@ export function scheduleLabel(
       ? resolve(msg("Every {minutes} min", { minutes }))
       : resolve(msg("Every {seconds} sec", { seconds: Math.round(schedule.everyMs / 1000) }));
   }
-  const weekdays = schedule.weekdays ?? [];
-  const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
-  const zone = scheduleTimeZoneLabel(timeZone, runAt);
+  if (schedule.type === "cron") {
+    return cronScheduleLabel(
+      schedule.expression,
+      timestampFormat,
+      timeZone,
+      runAt,
+      resolve,
+      locale,
+    );
+  }
+  return dailyScheduleLabel(
+    schedule.weekdays ?? [],
+    formatTimeOfDay(schedule.timeOfDay, timestampFormat),
+    scheduleTimeZoneLabel(timeZone, runAt),
+    resolve,
+    locale,
+  );
+}
+
+function dailyScheduleLabel(
+  weekdays: ReadonlyArray<number>,
+  time: string,
+  zone: string | undefined,
+  resolve: MessageResolver,
+  locale: string,
+): string {
   if (weekdays.length === 0) {
     return zone === undefined
       ? resolve(msg("Daily at {time}", { time }))
@@ -84,6 +113,71 @@ export function scheduleLabel(
   return zone === undefined
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
+}
+
+/**
+ * Plain-language wording for the common cron shapes (fixed times on chosen weekdays,
+ * every N minutes, hourly at a minute); anything else shows the rule itself.
+ */
+export function cronScheduleLabel(
+  expression: string,
+  timestampFormat: TimestampFormat,
+  timeZone?: string,
+  runAt?: string | null,
+  resolve: MessageResolver = m,
+  locale: string = getActiveLocale(),
+): string {
+  const parsed = isScheduledTaskCronExpression(expression) ? Cron.parse(expression) : null;
+  const custom = () => resolve(msg("Custom rule {rule}", { rule: expression.trim() }));
+  if (parsed === null || Result.isFailure(parsed)) return custom();
+  const cron = parsed.success;
+  const minutes = [...cron.minutes].toSorted((a, b) => a - b);
+  const hours = [...cron.hours].toSorted((a, b) => a - b);
+  if (cron.days.size > 0 || cron.months.size > 0 || minutes.length === 0) return custom();
+  if (hours.length === 0) {
+    if (cron.weekdays.size > 0) return custom();
+    const [first, second] = minutes;
+    const step = second === undefined ? 60 : second - (first ?? 0);
+    if (first === 0 && minutes.every((minute, index) => minute === index * step) && 60 % step === 0)
+      return resolve(msg("Every {minutes} min", { minutes: step }));
+    if (minutes.length === 1)
+      return resolve(msg("Hourly at :{minute}", { minute: String(minutes[0]).padStart(2, "0") }));
+    return custom();
+  }
+  if (hours.length * minutes.length > 6) return custom();
+  const times = hours
+    .flatMap((hour) =>
+      minutes.map((minute) =>
+        formatTimeOfDay(`${hour}:${String(minute).padStart(2, "0")}`, timestampFormat),
+      ),
+    )
+    .join(", ");
+  const weekdays = [...cron.weekdays].toSorted((a, b) => a - b);
+  return dailyScheduleLabel(
+    weekdays.length === 7 ? [] : weekdays,
+    times,
+    scheduleTimeZoneLabel(timeZone, runAt),
+    resolve,
+    locale,
+  );
+}
+
+/** Upcoming occurrences of a cron rule in the server's zone, for the editor preview. */
+export function cronUpcomingRuns(
+  expression: string,
+  timeZone: string | undefined,
+  from: Date,
+  count: number,
+): ReadonlyArray<Date> {
+  if (!isScheduledTaskCronExpression(expression)) return [];
+  const parsed = Cron.parse(expression, timeZone);
+  if (Result.isFailure(parsed)) return [];
+  const runs: Date[] = [];
+  for (const run of Cron.sequence(parsed.success, from)) {
+    runs.push(run);
+    if (runs.length >= count) break;
+  }
+  return runs;
 }
 
 export function matchesScheduledTaskScope(
@@ -111,7 +205,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+export type ScheduleMode = "fixed" | "cron" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -127,6 +221,7 @@ export interface DraftState {
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
   readonly savedRunAt: string;
   readonly weekdays: ReadonlySet<number>;
+  readonly cronExpression: string;
   readonly projectId: string;
   readonly threadId: string;
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
@@ -180,6 +275,13 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode === "cron" && !isScheduledTaskCronExpression(draft.cronExpression))
+    return [
+      {
+        title: resolve(msg("Invalid rule")),
+        description: resolve(msg("Write five fields: minute hour day month weekday.")),
+      },
+    ];
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -296,6 +398,9 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
         : {}),
     };
   }
+  if (draft.scheduleMode === "cron") {
+    return { type: "cron", expression: draft.cronExpression.trim() };
+  }
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     return { type: "interval", everyMs };
@@ -328,6 +433,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
+    cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 * * 1-5",
     projectId: task.projectId,
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",
