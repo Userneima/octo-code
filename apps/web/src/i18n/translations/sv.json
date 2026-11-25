@@ -12998,5 +12998,12 @@
   "20f03b5a31ada8cc": "Hourly at :{minute}",
   "1c05d16c7c2b5428": "Invalid rule",
   "432d2ee056b67a8d": "Write five fields: minute hour day month weekday.",
-  "840e24e9b26545a1": "launch start startup boot sign in login item autostart"
+  "840e24e9b26545a1": "launch start startup boot sign in login item autostart",
+  "538926fbc278f3dd": "Last check: {check}",
+  "321df332c71150b8": "Check command",
+  "31c0bf44644496a7": "For example: test -n \"$(ls ~/inbox)\"",
+  "478649992c233cc9": "Runs in the project folder before each run, without starting an agent. Exit 0 runs the task and adds the command's output to the prompt; exit 1 skips this time.",
+  "7a41e8bd07f74042": "Ran",
+  "4c0c02ac5f576132": "Skipped",
+  "85f63fdc66c617bc": "Check failed"
 }

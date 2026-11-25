@@ -261,6 +261,21 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/**
+ * Fork addition: a shell command run before each scheduled or manual run. Exit 0 runs the
+ * task with the command's stdout appended to the prompt, exit 1 skips this occurrence
+ * without starting an agent, and anything else counts as a failed run.
+ */
+export const ScheduledTaskCheckRecord = Schema.Struct({
+  checkedAt: IsoDateTime,
+  // Any string, so an outcome added later doesn't break a client's whole list.
+  outcome: Schema.Union([Schema.Literals(["run", "skip", "error"]), Schema.String]),
+  exitCode: Schema.NullOr(Schema.Int),
+  /** A short excerpt of what the command printed. */
+  output: Schema.String,
+});
+export type ScheduledTaskCheckRecord = typeof ScheduledTaskCheckRecord.Type;
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -286,6 +301,9 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  checkCommand: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Newest first. */
+  recentChecks: Schema.optionalKey(Schema.Array(ScheduledTaskCheckRecord)),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -323,6 +341,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Omitted: keep the stored command. Null or blank: remove it. */
+  checkCommand: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

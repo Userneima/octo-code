@@ -96,6 +96,7 @@ import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from ".
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
+  checkRecordLabel,
   cronScheduleLabel,
   cronUpcomingRuns,
   moveDraftToThread,
@@ -196,6 +197,7 @@ const EMPTY_DRAFT: DraftState = {
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
   cronExpression: "0 9 * * 1-5",
+  checkCommand: "",
   projectId: "",
   threadId: "",
   savedThreadId: "",
@@ -868,6 +870,13 @@ function ScheduledTaskRow({
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
           {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
+          {task.recentChecks?.[0] ? (
+            <span>
+              {gt("Last check: {check}", {
+                check: checkRecordLabel(task.recentChecks[0], timestampFormat, messages),
+              })}
+            </span>
+          ) : null}
         </div>
       }
       control={
@@ -1700,6 +1709,9 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      ...(draft.scheduleMode === "webhook"
+        ? {}
+        : { checkCommand: draft.checkCommand.trim() === "" ? null : draft.checkCommand.trim() }),
       creationSource: "web",
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
@@ -1948,6 +1960,42 @@ function ScheduledTaskEditorForm({
               }
             />
           </Field>
+
+          {draft.scheduleMode === "webhook" ? null : (
+            <Field
+              label={gt("Check command")}
+              hint={gt("Optional")}
+              htmlFor="scheduled-task-check-command"
+            >
+              <Input
+                id="scheduled-task-check-command"
+                aria-describedby="scheduled-task-check-command-help"
+                nativeInput
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={gt('For example: test -n "$(ls ~/inbox)"')}
+                value={draft.checkCommand}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, checkCommand: event.target.value }))
+                }
+              />
+              <p id="scheduled-task-check-command-help" className="text-xs text-muted-foreground">
+                <T>
+                  Runs in the project folder before each run, without starting an agent. Exit 0 runs
+                  the task and adds the command's output to the prompt; exit 1 skips this time.
+                </T>
+              </p>
+              {liveTask?.recentChecks && liveTask.recentChecks.length > 0 ? (
+                <ul className="space-y-0.5 text-xs text-muted-foreground">
+                  {liveTask.recentChecks.map((record) => (
+                    <li key={`${record.checkedAt}-${record.outcome}`} className="truncate">
+                      {checkRecordLabel(record, timestampFormat, messages)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </Field>
+          )}
 
           <Field label={gt("Model")}>
             <div className="flex flex-wrap items-center gap-1.5">

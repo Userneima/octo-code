@@ -9,6 +9,7 @@ import {
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
+  type ScheduledTaskCheckRecord,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertSchedule,
@@ -222,6 +223,8 @@ export interface DraftState {
   readonly savedRunAt: string;
   readonly weekdays: ReadonlySet<number>;
   readonly cronExpression: string;
+  /** Empty: no check, the task always runs. */
+  readonly checkCommand: string;
   readonly projectId: string;
   readonly threadId: string;
   /** The thread the form opened with, so a save can tell a cleared destination from an unbound one. */
@@ -434,6 +437,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
     cronExpression: schedule.type === "cron" ? schedule.expression : "0 9 * * 1-5",
+    checkCommand: task.checkCommand ?? "",
     projectId: task.projectId,
     threadId: task.threadId ?? "",
     savedThreadId: task.threadId ?? "",
@@ -582,4 +586,29 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+const CHECK_OUTCOME_LABELS: Record<string, string> = {
+  run: msg("Ran", { $context: "scheduled task check outcome" }),
+  skip: msg("Skipped", { $context: "scheduled task check outcome" }),
+  error: msg("Check failed"),
+};
+
+/** One history line for a check, such as "Skipped · Nov 25, 17:00 · no new files". */
+export function checkRecordLabel(
+  record: ScheduledTaskCheckRecord,
+  timestampFormat: TimestampFormat,
+  resolve: MessageResolver = m,
+): string {
+  const label = CHECK_OUTCOME_LABELS[record.outcome];
+  return [
+    label ? resolve(label) : record.outcome,
+    formatDateTimeTimestamp(record.checkedAt, timestampFormat),
+    record.output
+      .split("\n")
+      .find((line) => line.trim() !== "")
+      ?.trim(),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
