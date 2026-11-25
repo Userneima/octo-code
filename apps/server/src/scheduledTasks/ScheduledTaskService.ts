@@ -1,5 +1,7 @@
 import {
+  AuthTerminalOperateScope,
   CommandId,
+  type EnvironmentAuthorizationError,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
@@ -73,6 +75,7 @@ import {
   MISSED_FIXED_TIME_GRACE_MS,
   nextScheduledRunAt,
 } from "./Schedule.ts";
+import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as Checks from "./CheckCommand.ts";
 import * as CnWorkdays from "./CnWorkdays.ts";
 import { ServerConfig } from "../config.ts";
@@ -287,12 +290,21 @@ export class ScheduledTaskService extends Context.Service<
   {
     readonly list: () => Effect.Effect<ScheduledTaskListResult, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
+    /** Omitting `access` means a trusted in-process caller, such as an agent's MCP tool. */
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
-    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+      access?: ScheduledTaskAccess,
+    ) => Effect.Effect<
+      ScheduledTaskMutationResult,
+      ScheduledTaskError | EnvironmentAuthorizationError
+    >;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
-    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+      access?: ScheduledTaskAccess,
+    ) => Effect.Effect<
+      ScheduledTaskMutationResult,
+      ScheduledTaskError | EnvironmentAuthorizationError
+    >;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
@@ -338,6 +350,30 @@ export class ScheduledTaskService extends Context.Service<
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
   }
 >()("t3/scheduledTasks/ScheduledTaskService") {}
+
+/** What the client behind a request may do beyond editing tasks. */
+export interface ScheduledTaskAccess {
+  readonly canOperateTerminal: boolean;
+}
+
+/**
+ * A stored check command runs on the host like a terminal, in the task's project folder. Saving
+ * it took terminal access, so pointing it at another project or turning it back on (a thread move
+ * pauses it) takes the same; other edits leave where and whether it runs unchanged.
+ */
+function requireTerminalForStoredCheck(
+  existing: ScheduledTask | null,
+  next: { readonly projectId: ProjectId; readonly enabled: boolean },
+  access: ScheduledTaskAccess | undefined,
+): Effect.Effect<void, EnvironmentAuthorizationError> {
+  if (access === undefined || access.canOperateTerminal) return Effect.void;
+  if (existing?.checkCommand === undefined) return Effect.void;
+  const moves = existing.projectId !== next.projectId;
+  const enables = !existing.enabled && next.enabled;
+  return moves || enables
+    ? Effect.fail(rpcAuthorizationError(AuthTerminalOperateScope))
+    : Effect.void;
+}
 
 function taskError(message: string, input?: { taskId?: ScheduledTaskId; cause?: unknown }) {
   return new ScheduledTaskError({
@@ -1183,7 +1219,7 @@ export const layer = Layer.effect(
             }
             return { task: current ?? active, threadId: null, dispatchFailed: false };
           }
-          prompt = Checks.promptWithCheckOutput(prompt, active.checkCommand, check.stdout);
+          prompt = Checks.promptWithCheckOutput(prompt, check.stdout);
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -1671,7 +1707,7 @@ export const layer = Layer.effect(
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
       "ScheduledTaskService.upsert",
-    )(function* (input) {
+    )(function* (input, access) {
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -1699,6 +1735,10 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      // A command sent with this save was already checked against the caller's scopes.
+      if (input.checkCommand === undefined) {
+        yield* requireTerminalForStoredCheck(existingTask, input, access);
+      }
       const threadMode = resolveThreadMode(input, existingTask);
       const keptThreadId =
         input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
@@ -1849,9 +1889,14 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
-    )(function* (input) {
+    )(function* (input, access) {
       const existing = yield* loadTask(input.id);
       if (existing.enabled === input.enabled) return { task: existing };
+      yield* requireTerminalForStoredCheck(
+        existing,
+        { projectId: existing.projectId, enabled: input.enabled },
+        access,
+      );
       if (
         input.enabled &&
         existing.schedule.type === "webhook" &&

@@ -109,6 +109,7 @@ it.effect("runs in the project folder and hands the check output to the agent on
       expect(launches).toHaveLength(1);
       expect(launches[0]).toContain("Turn the new files into notes.");
       expect(launches[0]).toContain("new.md");
+      expect(launches[0]).not.toContain("touch new.md");
       const [task] = (yield* service.list()).tasks;
       expect(task?.recentChecks?.[0]?.outcome).toBe("run");
     }),
@@ -145,6 +146,99 @@ it.effect("keeps the command on unrelated saves and removes it when cleared", ()
         yield* decodeInput({ ...baseInput, id: created.task.id, checkCommand: null }),
       );
       expect(cleared.task.checkCommand).toBeUndefined();
+    }),
+  ),
+);
+
+const NO_TERMINAL = { canOperateTerminal: false };
+const WITH_TERMINAL = { canOperateTerminal: true };
+const TERMINAL_REQUIRED = "The authenticated token is missing required scope: terminal:operate.";
+
+it.effect("needs terminal access to move a task with a check command to another project", () =>
+  withService((service) =>
+    Effect.gen(function* () {
+      const created = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, checkCommand: "ls" }),
+      );
+      const moved = { ...baseInput, id: created.task.id, projectId: "project-other" };
+      const error = yield* service.upsert(yield* decodeInput(moved), NO_TERMINAL).pipe(Effect.flip);
+      expect(error._tag).toBe("EnvironmentAuthorizationError");
+      expect(error.message).toBe(TERMINAL_REQUIRED);
+      expect((yield* service.list()).tasks[0]?.projectId).toBe("project-check");
+
+      const allowed = yield* service.upsert(yield* decodeInput(moved), WITH_TERMINAL);
+      expect(allowed.task.projectId).toBe("project-other");
+      expect(allowed.task.checkCommand).toBe("ls");
+    }),
+  ),
+);
+
+it.effect("needs terminal access to turn on a paused task with a check command", () =>
+  withService((service) =>
+    Effect.gen(function* () {
+      const created = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, enabled: false, checkCommand: "ls" }),
+      );
+      const enable = yield* decodeInput({ ...baseInput, id: created.task.id, enabled: true });
+      const upsertError = yield* service.upsert(enable, NO_TERMINAL).pipe(Effect.flip);
+      expect(upsertError.message).toBe(TERMINAL_REQUIRED);
+      const toggleError = yield* service
+        .setEnabled({ id: created.task.id, enabled: true }, NO_TERMINAL)
+        .pipe(Effect.flip);
+      expect(toggleError.message).toBe(TERMINAL_REQUIRED);
+      expect((yield* service.list()).tasks[0]?.enabled).toBe(false);
+
+      // Pausing only stops what runs, so it needs no more than editing.
+      expect((yield* service.upsert(enable, WITH_TERMINAL)).task.enabled).toBe(true);
+      const paused = yield* service.setEnabled(
+        { id: created.task.id, enabled: false },
+        NO_TERMINAL,
+      );
+      expect(paused.task.enabled).toBe(false);
+      const resumed = yield* service.setEnabled(
+        { id: created.task.id, enabled: true },
+        WITH_TERMINAL,
+      );
+      expect(resumed.task.enabled).toBe(true);
+    }),
+  ),
+);
+
+// The check runs in the project folder whatever workspace the agent's run gets.
+it.effect("lets a client without terminal access change the workspace of a task with a check", () =>
+  withService((service) =>
+    Effect.gen(function* () {
+      const created = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, checkCommand: "ls" }),
+      );
+      const saved = yield* service.upsert(
+        yield* decodeInput({
+          ...baseInput,
+          id: created.task.id,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        }),
+        NO_TERMINAL,
+      );
+      expect(saved.task.workspaceStrategy.type).toBe("worktree");
+      expect(saved.task.checkCommand).toBe("ls");
+    }),
+  ),
+);
+
+it.effect("lets a client without terminal access move and enable a task without a check", () =>
+  withService((service) =>
+    Effect.gen(function* () {
+      const created = yield* service.upsert(yield* decodeInput({ ...baseInput, enabled: false }));
+      const saved = yield* service.upsert(
+        yield* decodeInput({
+          ...baseInput,
+          id: created.task.id,
+          projectId: "project-other",
+          enabled: true,
+        }),
+        NO_TERMINAL,
+      );
+      expect(saved.task).toMatchObject({ projectId: "project-other", enabled: true });
     }),
   ),
 );

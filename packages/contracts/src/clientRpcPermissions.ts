@@ -146,6 +146,7 @@ export function clientRpcRequiredScopes(
   }
   // A check command runs on the host before each run, as a terminal does. Clearing one only
   // takes away what runs, as deleting the task would, so it needs no more than editing.
+  // Moving or re-enabling a task that keeps its stored command is checked by the server.
   if (method === WS_METHODS.scheduledTasksUpsert && setsCheckCommand(input)) {
     return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
   }

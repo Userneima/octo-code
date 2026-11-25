@@ -240,12 +240,15 @@ export function checkErrorMessage(result: CheckResult): string {
   return `The check command ${status}.`;
 }
 
-/** The agent sees what the check found, so the prompt can say "handle the files listed below". */
-export function promptWithCheckOutput(prompt: string, command: string, stdout: string): string {
+/**
+ * The agent sees what the check found, so the prompt can say "handle the files listed below".
+ * The command itself stays out: only clients that may run a terminal are shown it.
+ */
+export function promptWithCheckOutput(prompt: string, stdout: string): string {
   if (stdout === "") return prompt;
   const output =
     stdout.length > PROMPT_OUTPUT_CHARS
       ? `${stdout.slice(0, PROMPT_OUTPUT_CHARS)}\n[output truncated]`
       : stdout;
-  return `${prompt}\n\nOutput of the check command \`${command}\`:\n\`\`\`\n${output}\n\`\`\``;
+  return `${prompt}\n\nOutput of the check command:\n\`\`\`\n${output}\n\`\`\``;
 }

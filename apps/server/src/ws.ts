@@ -1657,6 +1657,9 @@ export const layerWsRpc = (
           }),
         };
       };
+      const scheduledTaskAccess = {
+        canOperateTerminal: currentSession.scopes.includes(AuthTerminalOperateScope),
+      };
       const withVisibleTask = <T extends { readonly task: ScheduledTask }>(result: T): T => ({
         ...result,
         task: visibleTask(result.task),
@@ -2459,10 +2462,10 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleTaskDetails)),
         [WS_METHODS.scheduledTasksUpsert]: (input) =>
-          scheduledTasks.upsert(input).pipe(Effect.map(withVisibleTask)),
+          scheduledTasks.upsert(input, scheduledTaskAccess).pipe(Effect.map(withVisibleTask)),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
-            Effect.andThen(scheduledTasks.setEnabled(input)),
+            Effect.andThen(scheduledTasks.setEnabled(input, scheduledTaskAccess)),
             Effect.map(withVisibleTask),
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
