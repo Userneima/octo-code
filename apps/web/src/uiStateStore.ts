@@ -29,12 +29,15 @@ export interface PersistedUiState {
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
   pullRequestMergeMethod?: string;
+  arrangedFolderKeys?: string[];
 }
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  /** Boring-sidebar folders the user arranged by hand; they list threads by saved order. */
+  arrangedFolderKeys: string[];
 }
 
 export interface UiThreadState {
@@ -56,6 +59,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  arrangedFolderKeys: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -147,6 +151,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
+    arrangedFolderKeys: sanitizeStringArray(parsed.arrangedFolderKeys),
   };
 }
 
@@ -191,6 +196,7 @@ export function persistState(state: UiState): void {
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
+        arrangedFolderKeys: state.arrangedFolderKeys,
       } satisfies PersistedUiState),
     );
     if (!legacyKeysCleanedUp) {
@@ -364,6 +370,16 @@ export function reorderProjects(
   };
 }
 
+export function setFolderArranged(state: UiState, folderKey: string, arranged: boolean): UiState {
+  if (state.arrangedFolderKeys.includes(folderKey) === arranged) return state;
+  return {
+    ...state,
+    arrangedFolderKeys: arranged
+      ? [...state.arrangedFolderKeys, folderKey]
+      : state.arrangedFolderKeys.filter((key) => key !== folderKey),
+  };
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -376,6 +392,7 @@ interface UiStateStore extends UiState {
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
   ) => void;
+  setFolderArranged: (folderKey: string, arranged: boolean) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -395,6 +412,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
     ),
+  setFolderArranged: (folderKey, arranged) =>
+    set((state) => setFolderArranged(state, folderKey, arranged)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

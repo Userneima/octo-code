@@ -16,6 +16,7 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  planFolderThreadReorder,
   planProjectFolderDrop,
   resolveSidebarSweepKeys,
   resolveSidebarRowStatus,
@@ -1881,5 +1882,65 @@ describe("planProjectFolderDrop", () => {
     expect(planProjectFolderDrop(groups, "p", "b")).toBeNull();
     expect(planProjectFolderDrop(groups, "b", "b")).toBeNull();
     expect(planProjectFolderDrop(groups, "missing", "b")).toBeNull();
+  });
+});
+
+describe("planFolderThreadReorder", () => {
+  const sortKeys = new Map([
+    ["a", "0aaaaaaaaab"],
+    ["b", "0aaaaaaaaac"],
+    ["c", "0aaaaaaaaad"],
+    ["other", "mm"],
+  ]);
+  const stored = new Map<string, string | null>([
+    ["a", null],
+    ["b", null],
+    ["c", null],
+    ["other", "mm"],
+  ]);
+
+  it("freezes the whole folder as shown on its first drag", () => {
+    const plan = planFolderThreadReorder({
+      folderOrder: ["a", "b", "c"],
+      activeKey: "c",
+      overKey: "a",
+      arranged: false,
+      sortKeysById: sortKeys,
+      storedKeysById: stored,
+    });
+    expect(plan?.order).toEqual(["c", "a", "b"]);
+    expect(plan?.position).toBe("before");
+    const keys = plan!.assignments.map(({ orderKey }) => orderKey);
+    expect(plan!.assignments.map(({ id }) => id)).toEqual(["c", "a", "b"]);
+    expect([...keys].sort()).toEqual(keys);
+    expect(keys).not.toContain("mm");
+    // A thread that arrives later keeps an implied leading-tier key, so it sorts first.
+    expect(keys.every((key) => key > sortKeys.get("a")!)).toBe(true);
+  });
+
+  it("writes only the moved row once the folder is arranged", () => {
+    const plan = planFolderThreadReorder({
+      folderOrder: ["a", "b", "c"],
+      activeKey: "a",
+      overKey: "c",
+      arranged: true,
+      sortKeysById: sortKeys,
+      storedKeysById: stored,
+    });
+    expect(plan?.order).toEqual(["b", "c", "a"]);
+    expect(plan?.position).toBe("after");
+    expect(plan?.assignments).toHaveLength(1);
+    expect(plan!.assignments[0]!.id).toBe("a");
+    expect(plan!.assignments[0]!.orderKey > sortKeys.get("c")!).toBe(true);
+  });
+
+  it("plans nothing for a drop on itself or outside the folder", () => {
+    const input = { arranged: true, sortKeysById: sortKeys, storedKeysById: stored };
+    expect(
+      planFolderThreadReorder({ ...input, folderOrder: ["a", "b"], activeKey: "a", overKey: "a" }),
+    ).toBeNull();
+    expect(
+      planFolderThreadReorder({ ...input, folderOrder: ["a", "b"], activeKey: "a", overKey: "c" }),
+    ).toBeNull();
   });
 });

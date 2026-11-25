@@ -10,6 +10,7 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  setFolderArranged,
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
@@ -23,6 +24,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
+    arrangedFolderKeys: [],
     ...overrides,
   };
 }
@@ -102,6 +104,15 @@ describe("uiStateStore pure functions", () => {
   });
 });
 
+describe("setFolderArranged", () => {
+  it("marks and clears a folder once, keeping state when nothing changes", () => {
+    const arranged = setFolderArranged(makeUiState(), "folder-a", true);
+    expect(arranged.arrangedFolderKeys).toEqual(["folder-a"]);
+    expect(setFolderArranged(arranged, "folder-a", true)).toBe(arranged);
+    expect(setFolderArranged(arranged, "folder-a", false).arrangedFolderKeys).toEqual([]);
+  });
+});
+
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
@@ -128,6 +139,7 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
+      arrangedFolderKeys: [],
     });
   });
 
@@ -215,6 +227,7 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
       pullRequestMergeMethod: "merge",
+      arrangedFolderKeys: [],
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
