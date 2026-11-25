@@ -140,11 +140,6 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       kind: "brand",
     },
     {
-      Icon: GemIcon,
-      value: "obsidian",
-      kind: "generic",
-    },
-    {
       Icon: isMacPlatform(platform)
         ? FinderIcon
         : isWindowsPlatform(platform)
@@ -152,6 +147,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
           : FolderClosedIcon,
       value: "file-manager",
       kind: isMacPlatform(platform) || isWindowsPlatform(platform) ? "brand" : "generic",
+    },
+    {
+      Icon: GemIcon,
+      value: "obsidian",
+      kind: "generic",
     },
   ];
 }
