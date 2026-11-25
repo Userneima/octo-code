@@ -12,6 +12,11 @@ import {
   reorderProjects,
   setFolderArranged,
   setThreadChildrenExpanded,
+  createProjectGroup,
+  deleteProjectGroup,
+  moveProjectToGroup,
+  renameProjectGroup,
+  setProjectGroupCollapsed,
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
@@ -27,6 +32,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     pullRequestMergeMethod: "merge",
     arrangedFolderKeys: [],
     threadChildrenExpandedById: {},
+    projectGroups: [],
     ...overrides,
   };
 }
@@ -127,6 +133,52 @@ describe("setThreadChildrenExpanded", () => {
   });
 });
 
+describe("project groups", () => {
+  const withGroups = () =>
+    createProjectGroup(createProjectGroup(makeUiState(), { id: "school", name: " School " }), {
+      id: "work",
+      name: "Work",
+    });
+
+  it("creates named groups and ignores blank names", () => {
+    const state = withGroups();
+    expect(state.projectGroups.map((group) => group.name)).toEqual(["School", "Work"]);
+    expect(createProjectGroup(state, { id: "blank", name: "  " })).toBe(state);
+  });
+
+  it("keeps a project in one group at a time and can ungroup it", () => {
+    const inSchool = moveProjectToGroup(withGroups(), "repo-a", "school");
+    const inWork = moveProjectToGroup(inSchool, "repo-a", "work");
+    expect(inWork.projectGroups.map((group) => group.projectKeys)).toEqual([[], ["repo-a"]]);
+    expect(moveProjectToGroup(inWork, "repo-a", "work")).toBe(inWork);
+    expect(moveProjectToGroup(inWork, "repo-a", null).projectGroups[1]!.projectKeys).toEqual([]);
+    expect(moveProjectToGroup(inWork, "repo-a", "missing")).toBe(inWork);
+  });
+
+  it("renames, folds and deletes a group without losing its projects' place", () => {
+    const state = moveProjectToGroup(withGroups(), "repo-a", "school");
+    expect(renameProjectGroup(state, "school", "Thesis").projectGroups[0]!.name).toBe("Thesis");
+    expect(setProjectGroupCollapsed(state, "school", true).projectGroups[0]!.collapsed).toBe(true);
+    expect(deleteProjectGroup(state, "school").projectGroups.map((group) => group.id)).toEqual([
+      "work",
+    ]);
+  });
+
+  it("drops malformed groups and duplicate members when reading saved state", () => {
+    const parsed = parsePersistedState({
+      projectGroups: [
+        { id: "a", name: "A", projectKeys: ["x", "x", 3], collapsed: true },
+        { id: "b", name: "B", projectKeys: ["x", "y"] },
+        { name: "no id" },
+      ],
+    });
+    expect(parsed.projectGroups).toEqual([
+      { id: "a", name: "A", projectKeys: ["x"], collapsed: true },
+      { id: "b", name: "B", projectKeys: ["y"], collapsed: false },
+    ]);
+  });
+});
+
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
@@ -155,6 +207,7 @@ describe("parsePersistedState", () => {
       pullRequestMergeMethod: "merge",
       arrangedFolderKeys: [],
       threadChildrenExpandedById: {},
+      projectGroups: [],
     });
   });
 
@@ -244,6 +297,7 @@ describe("uiStateStore persistence", () => {
       pullRequestMergeMethod: "merge",
       arrangedFolderKeys: [],
       threadChildrenExpandedById: {},
+      projectGroups: [],
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,

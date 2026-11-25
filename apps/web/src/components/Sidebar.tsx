@@ -121,7 +121,7 @@ import {
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { resolveProjectExpanded, type SidebarProjectGroup, useUiStateStore } from "../uiStateStore";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -196,6 +196,7 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
+  arrangeFoldersInProjectGroups,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -288,6 +289,11 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import {
+  type ProjectGroupNameRequest,
+  SidebarProjectGroupHeader,
+  SidebarProjectGroupNameDialog,
+} from "./sidebar/SidebarProjectGroups";
 import {
   SidebarChildThreadRow,
   SidebarChildThreadsLine,
@@ -1106,6 +1112,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setFolderArranged = useUiStateStore((store) => store.setFolderArranged);
   const arrangedFolderKeys = useUiStateStore((store) => store.arrangedFolderKeys);
   const threadChildrenExpandedById = useUiStateStore((store) => store.threadChildrenExpandedById);
+  const projectGroupsLocal = useUiStateStore((store) => store.projectGroups);
+  const setProjectGroupCollapsed = useUiStateStore((store) => store.setProjectGroupCollapsed);
+  const moveProjectToGroup = useUiStateStore((store) => store.moveProjectToGroup);
+  const deleteProjectGroup = useUiStateStore((store) => store.deleteProjectGroup);
+  const [groupNameRequest, setGroupNameRequest] = useState<ProjectGroupNameRequest | null>(null);
   const setThreadChildrenExpanded = useUiStateStore((store) => store.setThreadChildrenExpanded);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
@@ -1369,6 +1380,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const plan = planProjectFolderDrop(projectGroups, drag.key, group.projectKey);
     if (plan === null) return;
     reorderProjects(plan.currentOrder, plan.draggedKeys, plan.targetKeys);
+    // Dropping among another group's folders moves the folder into that group.
+    const targetGroup = projectGroupsLocal.find((candidate) =>
+      candidate.projectKeys.includes(group.projectKey),
+    );
+    moveProjectToGroup(drag.key, targetGroup?.id ?? null);
   });
   const folderReorderDragEnd = useStableCallback(() => setFolderDrag(null));
   const folderReorder = {
@@ -1401,6 +1417,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(arrangedFolderKeys.includes(group.projectKey)
                 ? [{ id: "sort-by-latest", label: gt("Sort threads by latest message") }]
                 : []),
+              ...projectGroupsLocal.flatMap((projectGroup) =>
+                projectGroup.projectKeys.includes(group.projectKey)
+                  ? [
+                      {
+                        id: "ungroup",
+                        label: gt("Remove from {group}", { group: projectGroup.name }),
+                      },
+                    ]
+                  : [
+                      {
+                        id: `move-to-group:${projectGroup.id}`,
+                        label: gt("Move to {group}", { group: projectGroup.name }),
+                      },
+                    ],
+              ),
+              { id: "new-group", label: gt("New group…") },
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
             ],
             position,
@@ -1422,9 +1454,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "sort-by-latest":
             setFolderArranged(group.projectKey, false);
             return;
+          case "ungroup":
+            moveProjectToGroup(group.projectKey, null);
+            return;
+          case "new-group":
+            setGroupNameRequest({ kind: "create", projectKey: group.projectKey });
+            return;
           case "project-settings":
             openProjectSettings(group);
             return;
+          default:
+            if (clicked.value?.startsWith("move-to-group:")) {
+              moveProjectToGroup(group.projectKey, clicked.value.slice("move-to-group:".length));
+            }
+        }
+      })();
+    },
+  );
+  const handleProjectGroupContextMenu = useStableCallback(
+    (
+      projectGroup: SidebarProjectGroup,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              { id: "rename", label: gt("Rename group") },
+              { id: "delete", label: gt("Delete group"), destructive: true },
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure") return;
+        if (clicked.value === "rename") {
+          setGroupNameRequest({
+            kind: "rename",
+            groupId: projectGroup.id,
+            name: projectGroup.name,
+          });
+        } else if (clicked.value === "delete") {
+          deleteProjectGroup(projectGroup.id);
         }
       })();
     },
@@ -3916,7 +3990,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
-                          for (const folder of projectFolders) {
+                          const pushFolder = (folder: (typeof projectFolders)[number]) => {
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
@@ -3960,6 +4034,59 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 items.push(<SidebarFolderDropLine key="folder-drop-line" />);
                               }
                             });
+                          };
+                          for (const section of arrangeFoldersInProjectGroups(
+                            projectFolders,
+                            projectGroupsLocal,
+                          )) {
+                            const group = section.group;
+                            if (group === null) {
+                              // Without a label, ungrouped folders would read as the last group's.
+                              if (projectGroupsLocal.length > 0) {
+                                items.push(
+                                  <li
+                                    key="project-group:ungrouped"
+                                    data-testid="sidebar-project-group-ungrouped"
+                                    className="mt-3 flex h-7 list-none items-center px-(--sidebar-row-content-inset) text-xs font-semibold tracking-wide text-sidebar-muted-foreground first:mt-0"
+                                  >
+                                    {gt("Other projects", {
+                                      $context: "sidebar projects in no group",
+                                    })}
+                                  </li>,
+                                );
+                              }
+                              section.folders.forEach(pushFolder);
+                              continue;
+                            }
+                            items.push(
+                              <SidebarProjectGroupHeader
+                                key={`project-group:${group.id}`}
+                                group={group}
+                                threads={section.folders.flatMap((folder) =>
+                                  [...folder.threads, ...folder.hiddenThreads].flatMap((thread) => [
+                                    thread,
+                                    ...(childThreadsByParentKey.get(threadShellKey(thread)) ?? []),
+                                  ]),
+                                )}
+                                threadCount={section.folders.reduce(
+                                  (count, folder) =>
+                                    count + folder.threads.length + folder.hiddenThreads.length,
+                                  0,
+                                )}
+                                onToggle={setProjectGroupCollapsed}
+                                onContextMenu={handleProjectGroupContextMenu}
+                              />,
+                            );
+                            // A closed group still shows the folder holding the open thread.
+                            section.folders
+                              .filter(
+                                (folder) =>
+                                  !group.collapsed ||
+                                  folder.threads.some(
+                                    (thread) => threadShellKey(thread) === routeRowThreadKey,
+                                  ),
+                              )
+                              .forEach(pushFolder);
                           }
                           continue;
                         }
@@ -4112,6 +4239,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter />
+      <SidebarProjectGroupNameDialog
+        request={groupNameRequest}
+        onClose={() => setGroupNameRequest(null)}
+      />
     </SidebarFolderDrop>
   );
 }

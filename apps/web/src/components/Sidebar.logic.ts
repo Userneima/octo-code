@@ -1630,3 +1630,25 @@ export function groupChildThreadsByParent<
   }
   return byParent;
 }
+
+/**
+ * Boring-sidebar folders under the user's project groups: each group that has a folder
+ * showing, in group order, then the ungrouped folders. Folders keep their order within each.
+ */
+export function arrangeFoldersInProjectGroups<
+  TFolder extends { readonly group: { readonly projectKey: string } },
+  TGroup extends { readonly id: string; readonly projectKeys: readonly string[] },
+>(
+  folders: readonly TFolder[],
+  groups: readonly TGroup[],
+): Array<{ readonly group: TGroup | null; readonly folders: TFolder[] }> {
+  const groupIdByProject = new Map(
+    groups.flatMap((group) => group.projectKeys.map((key) => [key, group.id] as const)),
+  );
+  const inGroup = (groupId: string | null) =>
+    folders.filter((folder) => (groupIdByProject.get(folder.group.projectKey) ?? null) === groupId);
+  return [
+    ...groups.map((group) => ({ group, folders: inGroup(group.id) })),
+    { group: null, folders: inGroup(null) },
+  ].filter((section) => section.folders.length > 0);
+}

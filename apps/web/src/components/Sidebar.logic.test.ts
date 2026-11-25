@@ -16,6 +16,7 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  arrangeFoldersInProjectGroups,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -1987,5 +1988,30 @@ describe("groupChildThreadsByParent", () => {
       "remote-task",
     ]);
     expect(groups.has("environment-local:early")).toBe(false);
+  });
+});
+
+describe("arrangeFoldersInProjectGroups", () => {
+  const folder = (projectKey: string) => ({ group: { projectKey } });
+
+  it("lists groups that show a folder in group order, then the ungrouped folders", () => {
+    const sections = arrangeFoldersInProjectGroups(
+      [folder("a"), folder("b"), folder("c"), folder("d")],
+      [
+        { id: "work", projectKeys: ["d", "b"] },
+        { id: "empty", projectKeys: ["gone"] },
+        { id: "school", projectKeys: ["c"] },
+      ],
+    );
+    expect(
+      sections.map((section) => [
+        section.group?.id ?? null,
+        section.folders.map((entry) => entry.group.projectKey),
+      ]),
+    ).toEqual([
+      ["work", ["b", "d"]],
+      ["school", ["c"]],
+      [null, ["a"]],
+    ]);
   });
 });
