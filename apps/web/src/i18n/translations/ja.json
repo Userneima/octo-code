@@ -12920,5 +12920,7 @@
   "2ca01d97747792bb": "Pin selection to this thread",
   "4b49e2127fb3b7cb": "Pin",
   "90e7208cd85db422": "{count, plural, one {{count} pin} other {{count} pins}}",
-  "876e7a8c229f3d07": "Unpin"
+  "876e7a8c229f3d07": "Unpin",
+  "6106015ea1ec8293": "Ask about the selection in a side chat",
+  "e745081bdd123e4e": "Side chat"
 }

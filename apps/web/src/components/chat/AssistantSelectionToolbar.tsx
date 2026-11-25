@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { PinIcon, QuoteIcon } from "lucide-react";
+import { MessageSquarePlusIcon, PinIcon, QuoteIcon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -26,9 +26,12 @@ export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
+  onSideChat,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
+  /** Fork: opens a side chat with the selection quoted in its composer. */
+  onSideChat?: ((citation: AssistantCitation) => void) | undefined;
   onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
 }) {
   const [selection, setSelection] = useState<{
@@ -193,6 +196,12 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
+  const sideChat = () => {
+    if (tooLong || !onSideChat) return;
+    onSideChat(selection.citation);
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
   const pin = () => {
     if (tooLong) return;
     pinAssistantText(selection.citation);
@@ -230,6 +239,18 @@ export function AssistantSelectionToolbar({
           ? gt("Shorten selection")
           : gt("Cite", { $context: "verb, button that quotes the selected text" })}
       </Button>
+      {tooLong || !onSideChat ? null : (
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          aria-label={gt("Ask about the selection in a side chat")}
+          onClick={sideChat}
+        >
+          <MessageSquarePlusIcon aria-hidden="true" className="size-3.5" />
+          {gt("Side chat", { $context: "button that opens a side chat about the selected text" })}
+        </Button>
+      )}
       {tooLong ? null : (
         <Button
           type="button"

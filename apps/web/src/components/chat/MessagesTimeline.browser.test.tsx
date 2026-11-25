@@ -1385,6 +1385,30 @@ describe("MessagesTimeline citations", () => {
       .toBeVisible();
   });
 
+  it("sends selected reply text to a side chat, and offers no side chat where none can start", async () => {
+    const text = "Prove the graph is sound before the experiment";
+    const sideChats: string[] = [];
+    {
+      await using screen = await renderTimeline([message(text, { role: "assistant" }, "reply")], {
+        onCiteAssistantText: () => true,
+        onSideChatAssistantText: (citation) => sideChats.push(citation.text),
+      });
+      await userEvent.tripleClick(screen.getByText(text));
+      await page.getByRole("button", { name: "Ask about the selection in a side chat" }).click();
+      expect(sideChats).toEqual([text]);
+    }
+    await using screen = await renderTimeline([message(text, { role: "assistant" }, "reply")], {
+      onCiteAssistantText: () => true,
+    });
+    await userEvent.tripleClick(screen.getByText(text));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+    expect(
+      page.getByRole("button", { name: "Ask about the selection in a side chat" }).elements(),
+    ).toHaveLength(0);
+  });
+
   it("lands a citation present at mount under StrictMode", async () => {
     await using _screen = await renderElement(
       <StrictMode>
