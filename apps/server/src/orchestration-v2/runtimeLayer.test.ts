@@ -14998,6 +14998,48 @@ it.layer(layerThreadProjectMoveTest)("moving a thread to another project", (it) 
     }),
   );
 
+  it.effect("delegates a child into another project, still under its parent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { target, threadId } = yield* setup("delegate");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-delegate-message"),
+        threadId,
+        messageId: MessageId.make("move-delegate-message"),
+        text: "Delegate to the other project.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make("move-delegate-task"),
+        parentThreadId: threadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Fix the other repository.",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        projectId: target,
+      });
+
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      const child = yield* shellOf(parent.subagents[0]!.childThreadId!);
+      assert.equal(child?.projectId, target);
+      assert.isNull(child?.worktreePath, "the child runs in the target project's root");
+      assert.isNull(child?.branch);
+      assert.equal(child?.lineage.parentThreadId, threadId);
+    }),
+  );
+
   it.effect("refuses No project as the target", () =>
     Effect.gen(function* () {
       const move = yield* ThreadProjectMove.ThreadProjectMove;

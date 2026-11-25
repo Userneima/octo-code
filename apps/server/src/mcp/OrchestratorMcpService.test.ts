@@ -2817,6 +2817,97 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect("runs a task in another project of this environment, still under this thread", () =>
+    Effect.gen(function* () {
+      const otherProjectId = ProjectId.make("project:mcp-providers-other");
+      const commands: Array<unknown> = [];
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        origin: "app_owned",
+        childThreadId,
+        providerInstanceId: codexInstanceId,
+        model: "gpt-5.4",
+        status: "running",
+        result: null,
+      };
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection(commands.length > 0 ? [task] : [])
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              return {
+                sequence: 1,
+                storedEvents: [{ event: { type: "subagent.updated", payload: task } }],
+              } as never;
+            }),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            Effect.succeedSome({
+              id,
+              title: id === otherProjectId ? "other" : "parent",
+              workspaceRoot: id === otherProjectId ? "/work/other" : "/work/parent",
+            } as never),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const layerService = OrchestratorMcpService.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            isNonGitProject: () => Effect.die("the parent's project is not where the child runs"),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(GitVcsDriver.GitVcsDriver)({
+            resolveCommit: () => Effect.die("the parent's checkout is another repository"),
+          }),
+        ),
+        Layer.provide(dependencies),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.delegateTask(scope, {
+          task: "Fix the other repository.",
+          target: { projectId: otherProjectId },
+          isolation: "worktree",
+          mode: "async",
+          clientRequestId: "other-project",
+        });
+        const command = commands[0] as {
+          type: string;
+          parentThreadId: ThreadId;
+          projectId?: ProjectId;
+          workspaceStrategy?: unknown;
+        };
+        assert.equal(command.type, "delegated_task.request");
+        assert.equal(command.parentThreadId, parentThreadId);
+        assert.equal(command.projectId, otherProjectId);
+        assert.deepEqual(command.workspaceStrategy, { type: "worktree", baseRef: "HEAD" });
+      }).pipe(Effect.provide(layerService));
+    }),
+  );
+
   // docs/user/multi-repo-projects.md: each repository starts from the thread's base branch
   // where it has one, so the child's launch has to carry the parent's branch, not only its commit.
   it.live(
