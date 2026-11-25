@@ -63,6 +63,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { currentLocalZone, localNow } from "../scheduling/LocalZone.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 import * as Checks from "./CheckCommand.ts";
@@ -336,7 +337,6 @@ const UNSUCCESSFUL_RUN_ERRORS = {
   cancelled: "The run was cancelled.",
   rolled_back: "The run was rolled back.",
 } as const;
-const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
@@ -1386,8 +1386,51 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    // Clock-time runs stored under another zone (one set before the machine changed zones,
+    // or by a server that missed the change) move to the same wall time in the current one.
+    // Runs already due keep their missed-run handling.
+    const alignedZone = yield* Ref.make<string | null>(null);
+    const realignToCurrentZone = Effect.fn("ScheduledTaskService.realignToCurrentZone")(function* (
+      now: DateTime.DateTime,
+    ) {
+      const zoneId = DateTime.isZoned(now) ? DateTime.zoneToString(now.zone) : "UTC";
+      if ((yield* Ref.getAndSet(alignedZone, zoneId)) === zoneId) return;
+      let changed = false;
+      for (const task of yield* listRows()) {
+        if (
+          (task.schedule.type !== "fixed_time" && task.schedule.type !== "cron") ||
+          !task.enabled ||
+          task.lastRunStatus === "running" ||
+          task.nextRunAt === null ||
+          task.nextRunAt <= iso(now)
+        )
+          continue;
+        const next = nextRunAt(task, now);
+        if (next === task.nextRunAt) continue;
+        yield* Effect.logInfo("Moving schedule task to the current time zone", {
+          taskId: task.id,
+          zone: zoneId,
+          from: task.nextRunAt,
+          to: next,
+        });
+        const updated = yield* sql`
+          UPDATE scheduled_tasks SET next_run_at = ${next}
+          WHERE task_id = ${task.id} AND next_run_at IS ${task.nextRunAt}
+            AND last_run_status <> 'running'
+          RETURNING task_id
+        `;
+        if (updated.length > 0) changed = true;
+      }
+      if (changed) yield* notifyChanged;
+    });
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks")(function* () {
       const now = yield* localNow;
+      yield* realignToCurrentZone(now).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not move schedule tasks to the current time zone", cause),
+        ),
+      );
       const nowMs = DateTime.toEpochMillis(now);
       if (yield* dueTasks.isIdle(nowMs)) return;
       const readVersion = yield* dueTasks.version;
@@ -1496,7 +1539,7 @@ export const layer = Layer.effect(
       listRows().pipe(
         Effect.map((tasks) => ({
           tasks,
-          timeZone: DateTime.zoneToString(DateTime.zoneMakeLocal()),
+          timeZone: DateTime.zoneToString(currentLocalZone()),
         })),
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       );

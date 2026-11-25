@@ -5,7 +5,6 @@ import { ScheduledTaskUpsertInput, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -66,7 +65,7 @@ const withService = <A, E>(
           }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(ProjectService.ProjectService)({
-            getById: () => Effect.succeed(Option.some({ workspaceRoot } as never)),
+            getById: () => Effect.succeedSome({ workspaceRoot } as never),
           }),
         ),
       ),
@@ -77,8 +76,7 @@ const withService = <A, E>(
   }).pipe(
     Effect.scoped,
     Effect.provideService(ServerActivation, Effect.never),
-    Effect.provide(SqlitePersistence.layerMemory),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(Layer.merge(SqlitePersistence.layerMemory, NodeServices.layer)),
   );
 
 it.effect("skips the run without starting an agent when the check exits 1", () =>
