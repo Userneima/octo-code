@@ -242,7 +242,7 @@ interface MessagesTimelineProps {
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor: AssistantCitationSourceAnchor | undefined,
   ) => boolean;
   /** Fork: offered on the selection toolbar when the thread can start side chats. */
   onSideChatAssistantText?: ((citation: AssistantCitation) => void) | undefined;
