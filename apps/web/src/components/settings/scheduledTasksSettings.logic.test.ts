@@ -18,6 +18,8 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
+  cronScheduleLabel,
+  cronUpcomingRuns,
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -469,4 +471,34 @@ it("shows schedule times in the Time format setting", () => {
     }).format(runAt);
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
+});
+
+describe("cron rules in the editor", () => {
+  it("reads common rules in plain language", () => {
+    const label = (rule: string) => cronScheduleLabel(rule, "24-hour", undefined, undefined);
+    expect(label("0 9 * * 1-5")).toBe(`Weekdays at ${clock(false, 9, 0)}`);
+    expect(label("0 9,19 * * *")).toBe(`Daily at ${clock(false, 9, 0)}, ${clock(false, 19, 0)}`);
+    expect(label("*/15 * * * *")).toBe("Every 15 min");
+    expect(label("30 * * * *")).toBe("Hourly at :30");
+    expect(label("0 0 1 * *")).toBe("Custom rule 0 0 1 * *");
+    expect(label("0 0 0 9 * *")).toBe("Custom rule 0 0 0 9 * *");
+  });
+
+  it("lists the next runs in the server's zone and nothing for a bad rule", () => {
+    const from = new Date("2026-11-25T02:00:00Z");
+    expect(
+      cronUpcomingRuns("0 9,19 * * *", "Asia/Shanghai", from, 3).map((run) => run.toISOString()),
+    ).toEqual(["2026-11-25T11:00:00.000Z", "2026-11-26T01:00:00.000Z", "2026-11-26T11:00:00.000Z"]);
+    expect(cronUpcomingRuns("0 9 * *", "Asia/Shanghai", from, 3)).toEqual([]);
+  });
+
+  it("saves the rule and reopens it unchanged", () => {
+    const draft = {
+      ...taskToDraft({ ...legacyTask, schedule: { type: "cron", expression: "0 9 * * 1-5" } }),
+      cronExpression: " 0 9,19 * * * ",
+    };
+    expect(draft.scheduleMode).toBe("cron");
+    expect(scheduleFromDraft(draft)).toEqual({ type: "cron", expression: "0 9,19 * * *" });
+    expect(scheduleFromDraft({ ...draft, cronExpression: "every day" })).toBeNull();
+  });
 });

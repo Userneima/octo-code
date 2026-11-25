@@ -146,6 +146,9 @@ export const EDITORS = [
     jetbrainsProductCode: "WS",
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
+  // Opened through its obsidian:// URL handler, which finds the vault containing the path.
+  // Listed after the file manager so it never becomes the default for opening a folder.
+  { id: "obsidian", label: "Obsidian", commands: null, launchStyle: "direct-path" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));

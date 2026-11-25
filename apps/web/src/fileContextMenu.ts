@@ -98,14 +98,24 @@ function buildFileContextMenuItems(input: {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
-      children: editorIds.map((editorId) => {
-        const iconImage = input.editorIcons.get(editorId);
-        return {
-          id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-          ...(iconImage === undefined ? {} : { iconImage }),
-        };
-      }),
+      children: [
+        ...(input.capabilities.canOpenDefault
+          ? [
+              {
+                id: "editor:file-manager" as const,
+                label: input.resolve(msg("Default app")),
+              },
+            ]
+          : []),
+        ...editorIds.map((editorId) => {
+          const iconImage = input.editorIcons.get(editorId);
+          return {
+            id: `editor:${editorId}` as FileContextMenuAction,
+            label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+            ...(iconImage === undefined ? {} : { iconImage }),
+          };
+        }),
+      ],
     });
   }
   return items;

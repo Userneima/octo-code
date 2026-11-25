@@ -49,9 +49,14 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
@@ -60,8 +65,13 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { currentLocalZone, localNow } from "../scheduling/LocalZone.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import * as Checks from "./CheckCommand.ts";
+import * as CnWorkdays from "./CnWorkdays.ts";
+import { ServerConfig } from "../config.ts";
+import { forkParked } from "../serverActivation.ts";
 import {
   redactHeaders,
   redactQuery,
@@ -332,7 +342,6 @@ const UNSUCCESSFUL_RUN_ERRORS = {
   cancelled: "The run was cancelled.",
   rolled_back: "The run was rolled back.",
 } as const;
-const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 function nextRunAt(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
@@ -499,6 +508,14 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    // Optional so test layers without them still build; check commands then report an error.
+    const checkSpawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+    const checkProjects = yield* Effect.serviceOption(ProjectService.ProjectService);
+    const checkPlatform = yield* HostProcess.Platform;
+    yield* Checks.ensureCheckTables(sql);
+    const holidayFs = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const holidayPath = yield* Effect.serviceOption(Path.Path);
+    const holidayConfig = yield* Effect.serviceOption(ServerConfig);
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -571,9 +588,13 @@ export const layer = Layer.effect(
     const listRows = Effect.fn("ScheduledTaskService.listRows")(function* () {
       const rows = yield* selectAllRows();
       const origin = yield* readWebhookOrigin;
+      const checks = yield* Checks.readChecks(sql);
       return yield* Effect.forEach(
         rows,
-        (row) => decodeRow(row, origin).pipe(Effect.map(withPolicy)),
+        (row) =>
+          decodeRow(row, origin).pipe(
+            Effect.map((task) => Checks.withChecks(withPolicy(task), checks)),
+          ),
         { concurrency: 1 },
       );
     });
@@ -616,7 +637,12 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return null;
-      return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
+      const checks = yield* Checks.readChecks(sql, id).pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not load schedule task.", { taskId: id, cause }),
+        ),
+      );
+      return Checks.withChecks(withPolicy(yield* decodeRow(row, yield* readWebhookOrigin)), checks);
     });
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
@@ -771,6 +797,7 @@ export const layer = Layer.effect(
         .withTransaction(
           sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
             Effect.andThen(sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`),
+            Effect.andThen(Checks.deleteChecks(sql, id)),
           ),
         )
         .pipe(
@@ -973,6 +1000,38 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    const runCheck = Effect.fn("ScheduledTaskService.runCheck")(function* (
+      task: ScheduledTask,
+      command: string,
+      checkedAtIso: string,
+    ) {
+      const project = Option.isSome(checkProjects)
+        ? yield* checkProjects.value
+            .getById(task.projectId)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+        : Option.none();
+      const result: Checks.CheckResult =
+        Option.isNone(checkSpawner) || Option.isNone(project)
+          ? {
+              outcome: "error",
+              exitCode: null,
+              stdout: "",
+              excerpt: "The project folder for this check is unavailable.",
+            }
+          : yield* Checks.runCheckCommand({
+              spawner: checkSpawner.value,
+              command,
+              cwd: project.value.workspaceRoot,
+              platform: checkPlatform,
+            });
+      yield* Checks.recordCheck(sql, task.id, checkedAtIso, result).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not record a schedule task check", { taskId: task.id, cause }),
+        ),
+      );
+      return result;
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1056,6 +1115,31 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        let prompt = webhook?.prompt ?? active.prompt;
+        if (webhook === undefined && active.checkCommand !== undefined) {
+          const check = yield* runCheck(active, active.checkCommand, startedAtIso);
+          if (check.outcome !== "run") {
+            if (trigger === "scheduled") {
+              yield* rescheduleMissedRun(
+                active,
+                startedAt,
+                check.outcome === "skip" ? "check command skipped" : "check command failed",
+                check.outcome === "skip" ? undefined : Checks.checkErrorMessage(check),
+              );
+            } else if (check.outcome === "error") {
+              yield* notifyChanged;
+              return yield* taskError(Checks.checkErrorMessage(check), { taskId: active.id });
+            }
+            yield* notifyChanged;
+            return {
+              task: (yield* findTask(active.id)) ?? active,
+              threadId: null,
+              dispatchFailed: false,
+            };
+          }
+          prompt = Checks.promptWithCheckOutput(prompt, active.checkCommand, check.stdout);
+        }
+
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1080,7 +1164,6 @@ export const layer = Layer.effect(
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
 
         // A bound thread can move to another project (No project to a project) while
@@ -1311,8 +1394,77 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    // Clock-time runs stored under another zone (one set before the machine changed zones,
+    // or by a server that missed the change) move to the same wall time in the current one.
+    // Runs already due keep their missed-run handling.
+    const alignedZone = yield* Ref.make<string | null>(null);
+    const realignToCurrentZone = Effect.fn("ScheduledTaskService.realignToCurrentZone")(function* (
+      now: DateTime.DateTime,
+    ) {
+      const zoneId = DateTime.isZoned(now) ? DateTime.zoneToString(now.zone) : "UTC";
+      if ((yield* Ref.getAndSet(alignedZone, zoneId)) === zoneId) return;
+      let changed = false;
+      for (const task of yield* listRows()) {
+        if (
+          (task.schedule.type !== "fixed_time" && task.schedule.type !== "cron") ||
+          !task.enabled ||
+          task.lastRunStatus === "running" ||
+          task.nextRunAt === null ||
+          task.nextRunAt <= iso(now)
+        )
+          continue;
+        const next = nextRunAt(task, now);
+        if (next === task.nextRunAt) continue;
+        yield* Effect.logInfo("Moving schedule task to the current time zone", {
+          taskId: task.id,
+          zone: zoneId,
+          from: task.nextRunAt,
+          to: next,
+        });
+        const updated = yield* sql`
+          UPDATE scheduled_tasks SET next_run_at = ${next}
+          WHERE task_id = ${task.id} AND next_run_at IS ${task.nextRunAt}
+            AND last_run_status <> 'running'
+          RETURNING task_id
+        `;
+        if (updated.length > 0) changed = true;
+      }
+      if (changed) yield* notifyChanged;
+    });
+
+    // China holiday data: cached under the state dir, refreshed daily while a task uses it.
+    // New data re-runs the zone alignment, which recomputes pending clock-time runs.
+    if (Option.isSome(holidayFs) && Option.isSome(holidayPath) && Option.isSome(holidayConfig)) {
+      const refreshHolidays = Effect.gen(function* () {
+        const usesCalendar = (yield* listRows()).some(
+          (task) => task.schedule.type === "fixed_time" && task.schedule.calendar === "cn_workdays",
+        );
+        const before = CnWorkdays.currentCnHolidays();
+        yield* CnWorkdays.refreshCnHolidays({
+          dir: holidayPath.value.join(holidayConfig.value.stateDir, "holiday-cn"),
+          now: yield* localNow,
+          download: usesCalendar,
+        });
+        if (CnWorkdays.currentCnHolidays() !== before) yield* Ref.set(alignedZone, null);
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, holidayFs.value),
+        Effect.provideService(Path.Path, holidayPath.value),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not refresh China holiday data", cause),
+        ),
+      );
+      yield* forkParked(
+        refreshHolidays.pipe(Effect.andThen(Effect.sleep("1 day")), Effect.forever),
+      );
+    }
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks")(function* () {
       const now = yield* localNow;
+      yield* realignToCurrentZone(now).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not move schedule tasks to the current time zone", cause),
+        ),
+      );
       const nowMs = DateTime.toEpochMillis(now);
       if (yield* dueTasks.isIdle(nowMs)) return;
       const readVersion = yield* dueTasks.version;
@@ -1421,7 +1573,8 @@ export const layer = Layer.effect(
       listRows().pipe(
         Effect.map((tasks) => ({
           tasks,
-          timeZone: DateTime.zoneToString(DateTime.zoneMakeLocal()),
+          timeZone: DateTime.zoneToString(currentLocalZone()),
+          cnHolidayYears: [...CnWorkdays.currentCnHolidays().keys()].toSorted((a, b) => a - b),
         })),
         Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
       );
@@ -1629,6 +1782,13 @@ export const layer = Layer.effect(
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
+      if (input.checkCommand !== undefined) {
+        yield* Checks.saveCheckCommand(sql, id, input.checkCommand).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not save the check command.", { taskId: id, cause }),
+          ),
+        );
+      }
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -1743,9 +1903,14 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
-        discard: true,
-      });
+      yield* Effect.forEach(
+        removed,
+        ({ task_id }) =>
+          forgetWebhookTask(task_id).pipe(
+            Effect.andThen(Checks.deleteChecks(sql, task_id).pipe(Effect.ignore)),
+          ),
+        { discard: true },
+      );
       if (removed.length > 0) yield* notifyChanged;
     });
 

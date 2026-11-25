@@ -110,3 +110,10 @@ it.each([
     });
   },
 );
+
+it("keeps the file manager as the default over Obsidian when no editor was chosen", async () => {
+  state.allowed.add(primary);
+  const open = useOpenInPreferredEditor(primary, ["obsidian", "file-manager"]);
+  await open("/work/notes");
+  expect(state.run.mock.calls[0]?.[0]).toMatchObject({ input: { editor: "file-manager" } });
+});

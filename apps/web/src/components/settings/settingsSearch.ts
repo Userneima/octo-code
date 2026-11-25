@@ -964,6 +964,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "open-at-login",
+    title: msg("Open at login"),
+    to: "/settings/general",
+    searchTerms: [msg("launch start startup boot sign in login item autostart")],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

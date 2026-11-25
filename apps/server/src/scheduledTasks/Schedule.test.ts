@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {
@@ -81,5 +81,53 @@ describe("scheduled task schedule calculation", () => {
         { type: "fixed_time", timeOfDay: "09:00" },
       ),
     ).toBe(false);
+  });
+
+  describe("cron rules", () => {
+    const shanghai = (day: number, hour: number, minute = 0) =>
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 11, day, hour, minute, second: 0, millisecond: 0 },
+        { timeZone: "Asia/Shanghai", adjustForTimeZone: true },
+      );
+    const nextIso = (expression: string, from: DateTime.DateTime) => {
+      const next = nextScheduledRunAt({ type: "cron", expression }, from);
+      return next === null ? null : DateTime.formatIso(next);
+    };
+
+    it("runs on the next weekday at 9:00 in the server's zone", () => {
+      // 2026-11-27 is a Friday; 9:00 in Shanghai is 01:00 UTC.
+      expect(nextIso("0 9 * * 1-5", shanghai(27, 10))).toBe("2026-11-30T01:00:00.000Z");
+      expect(nextIso("0 9 * * 1-5", shanghai(26, 8, 59))).toBe("2026-11-26T01:00:00.000Z");
+    });
+
+    it("runs at each listed time, strictly after the current one", () => {
+      expect(nextIso("0 9,19 * * *", shanghai(25, 10))).toBe("2026-11-25T11:00:00.000Z");
+      expect(nextIso("0 9,19 * * *", shanghai(25, 19))).toBe("2026-11-26T01:00:00.000Z");
+    });
+
+    it("has no next run for an expression that does not parse", () => {
+      expect(nextIso("not a cron", shanghai(25, 10))).toBeNull();
+    });
+
+    it("treats spacing-only edits as the same rule", () => {
+      expect(
+        isSameSchedule(
+          { type: "cron", expression: "0 9 * * 1-5" },
+          { type: "cron", expression: " 0  9 * *   1-5" },
+        ),
+      ).toBe(true);
+      expect(
+        isSameSchedule(
+          { type: "cron", expression: "0 9 * * 1-5" },
+          { type: "cron", expression: "0 9 * * *" },
+        ),
+      ).toBe(false);
+    });
+
+    it("skips an occurrence missed while the server was off, like fixed times", () => {
+      const schedule = { type: "cron", expression: "0 9 * * *" } as const;
+      expect(isMissedFixedTimeRun(schedule, shanghai(25, 9), shanghai(25, 9, 5))).toBe(false);
+      expect(isMissedFixedTimeRun(schedule, shanghai(25, 9), shanghai(25, 9, 30))).toBe(true);
+    });
   });
 });

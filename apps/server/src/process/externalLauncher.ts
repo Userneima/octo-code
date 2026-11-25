@@ -458,6 +458,21 @@ function buildBrowserLaunch(
   };
 }
 
+// shortcut: Obsidian is found and opened only on macOS; probe the obsidian:// handler on Windows and Linux if needed there.
+const isObsidianInstalled = Effect.fn("externalLauncher.isObsidianInstalled")(function* (
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+) {
+  if (platform !== "darwin") return false;
+  const fs = yield* FileSystem.FileSystem;
+  const bundles = ["/Applications/Obsidian.app"];
+  if (env.HOME) bundles.push(`${env.HOME}/Applications/Obsidian.app`);
+  for (const bundle of bundles) {
+    if (yield* fs.exists(bundle).pipe(Effect.orElseSucceed(() => false))) return true;
+  }
+  return false;
+});
+
 const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors")(function* (
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -469,6 +484,10 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
   const available: EditorId[] = [];
 
   for (const editor of EDITORS) {
+    if (editor.id === "obsidian") {
+      if (yield* isObsidianInstalled(platform, env)) available.push(editor.id);
+      continue;
+    }
     if (editor.commands === null) {
       if ((yield* resolveUsableFileManagerCommand(platform, env)) !== undefined) {
         available.push(editor.id);
@@ -581,6 +600,26 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         ...baseArgs,
         ...resolveCommandEditorArgs(editorDef, target, isDirectory, input.projectRoot, position),
       ],
+    };
+  }
+
+  if (editorDef.id === "obsidian") {
+    if (!(yield* isObsidianInstalled(platform, env))) {
+      return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
+    }
+    // Obsidian has no line addressing, so drop a diagnostic `:line[:col]` suffix.
+    const path =
+      position === undefined
+        ? Option.match(parseTargetPathAndPosition(target), {
+            onNone: () => target,
+            onSome: (parsed) => parsed.path,
+          })
+        : target;
+    return {
+      editor: editorDef.id,
+      target,
+      command: "open",
+      args: [`obsidian://open?path=${encodeURIComponent(path)}`],
     };
   }
 

@@ -1,6 +1,10 @@
 import { MIN_SCHEDULED_TASK_INTERVAL_MS, type ScheduledTaskSchedule } from "@t3tools/contracts";
+import * as Cron from "effect/Cron";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+
+import { currentCnHolidays, isCnWorkday, type CnHolidays } from "./CnWorkdays.ts";
 
 const MINUTE_MS = 60_000;
 
@@ -13,6 +17,7 @@ export function parseTimeOfDay(value: string): { hour: number; minute: number } 
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
+  cnHolidays: CnHolidays = currentCnHolidays(),
 ): DateTime.DateTime | null {
   if (schedule.type === "webhook") return null;
   if (schedule.type === "once") {
@@ -27,11 +32,22 @@ export function nextScheduledRunAt(
     return DateTime.addDuration(from, Math.max(schedule.everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS));
   }
 
+  if (schedule.type === "cron") {
+    // Evaluated in the zone of `from`, the server's local zone, like fixed times.
+    const cron = Cron.parse(schedule.expression, DateTime.isZoned(from) ? from.zone : undefined);
+    if (Result.isFailure(cron)) return null;
+    return DateTime.fromDateUnsafe(Cron.next(cron.success, DateTime.toDateUtc(from)));
+  }
+
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
+  const cnWorkdays = schedule.calendar === "cn_workdays";
   const weekdays =
-    schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
-  for (let offset = 0; offset <= 7; offset += 1) {
+    !cnWorkdays && schedule.weekdays && schedule.weekdays.length > 0
+      ? new Set(schedule.weekdays)
+      : null;
+  // The longest run of days off (Spring Festival) is about nine days.
+  for (let offset = 0; offset <= (cnWorkdays ? 31 : 7); offset += 1) {
     const candidate = DateTime.setParts(DateTime.add(from, { days: offset }), {
       hour: time.hour,
       minute: time.minute,
@@ -40,6 +56,7 @@ export function nextScheduledRunAt(
     });
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
     if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
+    if (cnWorkdays && !isCnWorkday(DateTime.toParts(candidate), cnHolidays)) continue;
     return candidate;
   }
   return null;
@@ -57,6 +74,10 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
+  if (a.type === "cron") {
+    const words = (expression: string) => expression.trim().split(/\s+/).join(" ");
+    return b.type === "cron" && words(a.expression) === words(b.expression);
+  }
   if (b.type !== "fixed_time") return false;
   // Compare parsed times so padded-hour edits do not reschedule pending runs.
   const aTime = parseTimeOfDay(a.timeOfDay);
@@ -66,7 +87,8 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
     bTime !== null &&
     aTime.hour === bTime.hour &&
     aTime.minute === bTime.minute &&
-    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+    a.calendar === b.calendar &&
+    (a.calendar === "cn_workdays" || weekdayKey(a.weekdays) === weekdayKey(b.weekdays))
   );
 }
 
@@ -77,6 +99,6 @@ export function isMissedFixedTimeRun(
   dueAt: DateTime.DateTime,
   now: DateTime.DateTime,
 ): boolean {
-  if (schedule.type !== "fixed_time") return false;
+  if (schedule.type !== "fixed_time" && schedule.type !== "cron") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
 }
