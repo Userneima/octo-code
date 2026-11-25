@@ -28,6 +28,8 @@ const FOLDER_DOT_LABEL = {
   working: msg(", working", { $context: "project folder status, read after its name" }),
 } as const;
 
+const PROJECT_FOLDER_DRAG_TYPE = "application/x-t3code-project-folder";
+
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
@@ -49,10 +51,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  /** Set under Manual project order: the header drags to reorder folders. */
+  reorder?: {
+    readonly onDragStart: (group: SidebarProjectSnapshot) => void;
+    readonly onDragOver: (group: SidebarProjectSnapshot) => boolean;
+    readonly onDrop: (group: SidebarProjectSnapshot) => void;
+    readonly onDragEnd: () => void;
+  };
+  dropIndicator?: "before" | "after" | null;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const { group, collapsed, hiddenThreads, reorder, dropIndicator } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
@@ -73,10 +83,50 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-testid="sidebar-project-folder"
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
+      {dropIndicator ? (
+        <span
+          aria-hidden
+          data-testid="sidebar-project-folder-drop-indicator"
+          className={cn(
+            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-primary",
+            dropIndicator === "before" ? "-top-1" : "-bottom-px",
+          )}
+        />
+      ) : null}
       <button
         type="button"
         data-sidebar-row={rowId}
         aria-expanded={!collapsed}
+        draggable={reorder !== undefined}
+        onDragStart={
+          reorder
+            ? (event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData(PROJECT_FOLDER_DRAG_TYPE, group.projectKey);
+                reorder.onDragStart(group);
+              }
+            : undefined
+        }
+        onDragOver={
+          reorder
+            ? (event) => {
+                if (!event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE)) return;
+                if (!reorder.onDragOver(group)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+              }
+            : undefined
+        }
+        onDrop={
+          reorder
+            ? (event) => {
+                if (!event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE)) return;
+                event.preventDefault();
+                reorder.onDrop(group);
+              }
+            : undefined
+        }
+        onDragEnd={reorder ? () => reorder.onDragEnd() : undefined}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
           event.preventDefault();

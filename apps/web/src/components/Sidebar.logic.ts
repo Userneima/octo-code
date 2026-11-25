@@ -1503,3 +1503,40 @@ export function sortScopedProjectsForSidebar<
       left.id.localeCompare(right.id),
   );
 }
+
+/**
+ * Dropping project folder `draggedKey` on folder `targetKey` under Manual project order.
+ * The dragged folder takes the target's place, so it lands after the target when it
+ * moves down and before it when it moves up. Pinned folders always sort first, so a
+ * drop across that line could not stick and plans nothing.
+ */
+export function planProjectFolderDrop<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly pinned: boolean;
+    readonly memberProjects: ReadonlyArray<{ readonly physicalProjectKey: string }>;
+  },
+>(
+  groups: readonly TGroup[],
+  draggedKey: string,
+  targetKey: string,
+): {
+  readonly position: "before" | "after";
+  readonly currentOrder: string[];
+  readonly draggedKeys: string[];
+  readonly targetKeys: string[];
+} | null {
+  const memberKeys = (group: TGroup) =>
+    group.memberProjects.map((member) => member.physicalProjectKey);
+  const draggedIndex = groups.findIndex((group) => group.projectKey === draggedKey);
+  const targetIndex = groups.findIndex((group) => group.projectKey === targetKey);
+  const dragged = groups[draggedIndex];
+  const target = groups[targetIndex];
+  if (!dragged || !target || dragged === target || dragged.pinned !== target.pinned) return null;
+  return {
+    position: draggedIndex < targetIndex ? "after" : "before",
+    currentOrder: groups.flatMap(memberKeys),
+    draggedKeys: memberKeys(dragged),
+    targetKeys: memberKeys(target),
+  };
+}

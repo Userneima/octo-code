@@ -90,6 +90,15 @@ describe("uiStateStore pure functions", () => {
     const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
 
     expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    // Moving down past a multi-checkout project keeps it together.
+    expect(
+      reorderProjects(
+        makeUiState(),
+        [keyB, keyALocal, keyARemote, keyC],
+        [keyB],
+        [keyALocal, keyARemote],
+      ).projectOrder,
+    ).toEqual([keyALocal, keyARemote, keyB, keyC]);
   });
 });
 

@@ -16,6 +16,7 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  planProjectFolderDrop,
   resolveSidebarSweepKeys,
   resolveSidebarRowStatus,
   resolveSidebarThreadStatus,
@@ -1854,5 +1855,31 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("planProjectFolderDrop", () => {
+  const group = (projectKey: string, pinned = false, members = [projectKey]) => ({
+    projectKey,
+    pinned,
+    memberProjects: members.map((physicalProjectKey) => ({ physicalProjectKey })),
+  });
+  const groups = [group("p", true), group("a", false, ["a1", "a2"]), group("b"), group("c")];
+
+  it("lands after the target moving down and before it moving up", () => {
+    expect(planProjectFolderDrop(groups, "a", "c")).toEqual({
+      position: "after",
+      currentOrder: ["p", "a1", "a2", "b", "c"],
+      draggedKeys: ["a1", "a2"],
+      targetKeys: ["c"],
+    });
+    expect(planProjectFolderDrop(groups, "c", "a")?.position).toBe("before");
+  });
+
+  it("refuses drops across the pinned line and onto itself", () => {
+    expect(planProjectFolderDrop(groups, "b", "p")).toBeNull();
+    expect(planProjectFolderDrop(groups, "p", "b")).toBeNull();
+    expect(planProjectFolderDrop(groups, "b", "b")).toBeNull();
+    expect(planProjectFolderDrop(groups, "missing", "b")).toBeNull();
   });
 });

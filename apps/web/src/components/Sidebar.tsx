@@ -195,6 +195,7 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
+  planProjectFolderDrop,
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
@@ -1010,6 +1011,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const manualProjectOrder = useClientSettings(
+    (settings) => settings.sidebarProjectSortOrder === "manual",
+  );
+  const reorderProjects = useUiStateStore((store) => store.reorderProjects);
+  const [folderDrag, setFolderDrag] = useState<{
+    readonly key: string;
+    readonly overKey: string | null;
+  } | null>(null);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1286,6 +1295,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const folderReorderDragStart = useStableCallback((group: SidebarProjectSnapshot) =>
+    setFolderDrag({ key: group.projectKey, overKey: null }),
+  );
+  const folderReorderDragOver = useStableCallback((group: SidebarProjectSnapshot) => {
+    const drag = folderDrag;
+    if (drag === null) return false;
+    const accepts = planProjectFolderDrop(projectGroups, drag.key, group.projectKey) !== null;
+    const overKey = accepts ? group.projectKey : null;
+    if (drag.overKey !== overKey) setFolderDrag({ key: drag.key, overKey });
+    return accepts;
+  });
+  const folderReorderDrop = useStableCallback((group: SidebarProjectSnapshot) => {
+    const drag = folderDrag;
+    setFolderDrag(null);
+    if (drag === null) return;
+    const plan = planProjectFolderDrop(projectGroups, drag.key, group.projectKey);
+    if (plan === null) return;
+    reorderProjects(plan.currentOrder, plan.draggedKeys, plan.targetKeys);
+  });
+  const folderReorderDragEnd = useStableCallback(() => setFolderDrag(null));
+  const folderReorder = {
+    onDragStart: folderReorderDragStart,
+    onDragOver: folderReorderDragOver,
+    onDrop: folderReorderDrop,
+    onDragEnd: folderReorderDragEnd,
+  };
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -3663,6 +3698,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}
+                                {...(manualProjectOrder ? { reorder: folderReorder } : {})}
+                                dropIndicator={
+                                  folderDrag?.overKey === folder.group.projectKey
+                                    ? (planProjectFolderDrop(
+                                        projectGroups,
+                                        folderDrag.key,
+                                        folder.group.projectKey,
+                                      )?.position ?? null)
+                                    : null
+                                }
                               />,
                             );
                             for (const thread of folder.threads) {
