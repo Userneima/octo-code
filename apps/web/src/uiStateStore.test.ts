@@ -10,6 +10,13 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  setFolderArranged,
+  setThreadChildrenExpanded,
+  createProjectGroup,
+  deleteProjectGroup,
+  moveProjectToGroup,
+  renameProjectGroup,
+  setProjectGroupCollapsed,
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
@@ -23,6 +30,9 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
+    arrangedFolderKeys: [],
+    threadChildrenExpandedById: {},
+    projectGroups: [],
     ...overrides,
   };
 }
@@ -90,6 +100,82 @@ describe("uiStateStore pure functions", () => {
     const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
 
     expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    // Moving down past a multi-checkout project keeps it together.
+    expect(
+      reorderProjects(
+        makeUiState(),
+        [keyB, keyALocal, keyARemote, keyC],
+        [keyB],
+        [keyALocal, keyARemote],
+      ).projectOrder,
+    ).toEqual([keyALocal, keyARemote, keyB, keyC]);
+  });
+});
+
+describe("setFolderArranged", () => {
+  it("marks and clears a folder once, keeping state when nothing changes", () => {
+    const arranged = setFolderArranged(makeUiState(), "folder-a", true);
+    expect(arranged.arrangedFolderKeys).toEqual(["folder-a"]);
+    expect(setFolderArranged(arranged, "folder-a", true)).toBe(arranged);
+    expect(setFolderArranged(arranged, "folder-a", false).arrangedFolderKeys).toEqual([]);
+  });
+});
+
+describe("setThreadChildrenExpanded", () => {
+  it("opens and closes a row's subagents, keeping state when nothing changes", () => {
+    const open = setThreadChildrenExpanded(makeUiState(), "env:thread", true);
+    expect(open.threadChildrenExpandedById).toEqual({ "env:thread": true });
+    expect(setThreadChildrenExpanded(open, "env:thread", true)).toBe(open);
+    // Closing keeps the entry, so the row keeps reading its finished subagents.
+    expect(setThreadChildrenExpanded(open, "env:thread", false).threadChildrenExpandedById).toEqual(
+      { "env:thread": false },
+    );
+  });
+});
+
+describe("project groups", () => {
+  const withGroups = () =>
+    createProjectGroup(createProjectGroup(makeUiState(), { id: "school", name: " School " }), {
+      id: "work",
+      name: "Work",
+    });
+
+  it("creates named groups and ignores blank names", () => {
+    const state = withGroups();
+    expect(state.projectGroups.map((group) => group.name)).toEqual(["School", "Work"]);
+    expect(createProjectGroup(state, { id: "blank", name: "  " })).toBe(state);
+  });
+
+  it("keeps a project in one group at a time and can ungroup it", () => {
+    const inSchool = moveProjectToGroup(withGroups(), "repo-a", "school");
+    const inWork = moveProjectToGroup(inSchool, "repo-a", "work");
+    expect(inWork.projectGroups.map((group) => group.projectKeys)).toEqual([[], ["repo-a"]]);
+    expect(moveProjectToGroup(inWork, "repo-a", "work")).toBe(inWork);
+    expect(moveProjectToGroup(inWork, "repo-a", null).projectGroups[1]!.projectKeys).toEqual([]);
+    expect(moveProjectToGroup(inWork, "repo-a", "missing")).toBe(inWork);
+  });
+
+  it("renames, folds and deletes a group without losing its projects' place", () => {
+    const state = moveProjectToGroup(withGroups(), "repo-a", "school");
+    expect(renameProjectGroup(state, "school", "Thesis").projectGroups[0]!.name).toBe("Thesis");
+    expect(setProjectGroupCollapsed(state, "school", true).projectGroups[0]!.collapsed).toBe(true);
+    expect(deleteProjectGroup(state, "school").projectGroups.map((group) => group.id)).toEqual([
+      "work",
+    ]);
+  });
+
+  it("drops malformed groups and duplicate members when reading saved state", () => {
+    const parsed = parsePersistedState({
+      projectGroups: [
+        { id: "a", name: "A", projectKeys: ["x", "x", 3], collapsed: true },
+        { id: "b", name: "B", projectKeys: ["x", "y"] },
+        { name: "no id" },
+      ],
+    });
+    expect(parsed.projectGroups).toEqual([
+      { id: "a", name: "A", projectKeys: ["x"], collapsed: true },
+      { id: "b", name: "B", projectKeys: ["y"], collapsed: false },
+    ]);
   });
 });
 
@@ -119,6 +205,9 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
+      arrangedFolderKeys: [],
+      threadChildrenExpandedById: {},
+      projectGroups: [],
     });
   });
 
@@ -206,6 +295,9 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
       pullRequestMergeMethod: "merge",
+      arrangedFolderKeys: [],
+      threadChildrenExpandedById: {},
+      projectGroups: [],
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,

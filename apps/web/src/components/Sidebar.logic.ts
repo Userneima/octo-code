@@ -33,6 +33,7 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
+  generateSpreadPinOrderKeys,
   getThreadSortTimestamp,
   planPinnedReorder,
   sortThreads,
@@ -1502,4 +1503,152 @@ export function sortScopedProjectsForSidebar<
       left.environmentId.localeCompare(right.environmentId) ||
       left.id.localeCompare(right.id),
   );
+}
+
+/**
+ * Dropping project folder `draggedKey` on folder `targetKey` under Manual project order.
+ * The dragged folder takes the target's place, so it lands after the target when it
+ * moves down and before it when it moves up. Pinned folders always sort first, so a
+ * drop across that line could not stick and plans nothing.
+ */
+export function planProjectFolderDrop<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly pinned: boolean;
+    readonly memberProjects: ReadonlyArray<{ readonly physicalProjectKey: string }>;
+  },
+>(
+  groups: readonly TGroup[],
+  draggedKey: string,
+  targetKey: string,
+): {
+  readonly position: "before" | "after";
+  readonly currentOrder: string[];
+  readonly draggedKeys: string[];
+  readonly targetKeys: string[];
+} | null {
+  const memberKeys = (group: TGroup) =>
+    group.memberProjects.map((member) => member.physicalProjectKey);
+  const draggedIndex = groups.findIndex((group) => group.projectKey === draggedKey);
+  const targetIndex = groups.findIndex((group) => group.projectKey === targetKey);
+  const dragged = groups[draggedIndex];
+  const target = groups[targetIndex];
+  if (!dragged || !target || dragged === target || dragged.pinned !== target.pinned) return null;
+  return {
+    position: draggedIndex < targetIndex ? "after" : "before",
+    currentOrder: groups.flatMap(memberKeys),
+    draggedKeys: memberKeys(dragged),
+    targetKeys: memberKeys(target),
+  };
+}
+
+/**
+ * A drag inside one boring-sidebar folder. The first drag freezes the folder as shown with
+ * plain-tier keys, since it was in latest-message order; later drags write only the moved
+ * row. A thread arriving later has no key, so its implied leading-tier key puts it on top.
+ */
+export function planFolderThreadReorder(input: {
+  readonly folderOrder: readonly string[];
+  readonly activeKey: string;
+  readonly overKey: string;
+  readonly arranged: boolean;
+  /** Sort keys (`activeThreadSortKey`) of every Active thread. */
+  readonly sortKeysById: ReadonlyMap<string, string>;
+  /** Stored `activeOrderKey` of every Active thread. */
+  readonly storedKeysById: ReadonlyMap<string, string | null>;
+}): {
+  readonly order: string[];
+  readonly position: "before" | "after";
+  readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
+} | null {
+  const { folderOrder, activeKey, overKey } = input;
+  const from = folderOrder.indexOf(activeKey);
+  const to = folderOrder.indexOf(overKey);
+  if (from === -1 || to === -1 || from === to) return null;
+  const order = [...folderOrder];
+  order.splice(from, 1);
+  order.splice(to, 0, activeKey);
+  const position = from < to ? "after" : "before";
+  if (input.arranged) {
+    return {
+      order,
+      position,
+      assignments: planPinnedReorder({
+        orderedIds: order,
+        keysById: input.sortKeysById,
+        movedId: activeKey,
+      }),
+    };
+  }
+  const inFolder = new Set(order);
+  const reserved = new Set(
+    [...input.storedKeysById].flatMap(([id, key]) =>
+      inFolder.has(id) || key == null ? [] : [key],
+    ),
+  );
+  const keys = generateSpreadPinOrderKeys(order.length + reserved.size)
+    .filter((key) => !reserved.has(key))
+    .slice(0, order.length);
+  return {
+    order,
+    position,
+    assignments: order.map((id, index) => ({ id, orderKey: keys[index]! })),
+  };
+}
+
+/**
+ * Subagent threads (a provider's own or a `delegate_task` child) by the sidebar key of the
+ * thread that started them, oldest first. Archived children are left out.
+ */
+export function groupChildThreadsByParent<
+  TThread extends Pick<
+    SidebarThreadSummary,
+    "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
+  >,
+>(threads: readonly TThread[]): ReadonlyMap<string, readonly TThread[]> {
+  const byParent = new Map<string, TThread[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const parentRef =
+      thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId !== null
+        ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+        : thread.delegatedFrom != null
+          ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
+          : null;
+    if (parentRef === null) continue;
+    const key = scopedThreadKey(parentRef);
+    const children = byParent.get(key);
+    if (children) children.push(thread);
+    else byParent.set(key, [thread]);
+  }
+  for (const children of byParent.values()) {
+    children.sort(
+      (left, right) =>
+        firstValidTimestampMs(left.createdAt) - firstValidTimestampMs(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+  }
+  return byParent;
+}
+
+/**
+ * Boring-sidebar folders under the user's project groups: each group that has a folder
+ * showing, in group order, then the ungrouped folders. Folders keep their order within each.
+ */
+export function arrangeFoldersInProjectGroups<
+  TFolder extends { readonly group: { readonly projectKey: string } },
+  TGroup extends { readonly id: string; readonly projectKeys: readonly string[] },
+>(
+  folders: readonly TFolder[],
+  groups: readonly TGroup[],
+): Array<{ readonly group: TGroup | null; readonly folders: TFolder[] }> {
+  const groupIdByProject = new Map(
+    groups.flatMap((group) => group.projectKeys.map((key) => [key, group.id] as const)),
+  );
+  const inGroup = (groupId: string | null) =>
+    folders.filter((folder) => (groupIdByProject.get(folder.group.projectKey) ?? null) === groupId);
+  return [
+    ...groups.map((group) => ({ group, folders: inGroup(group.id) })),
+    { group: null, folders: inGroup(null) },
+  ].filter((section) => section.folders.length > 0);
 }

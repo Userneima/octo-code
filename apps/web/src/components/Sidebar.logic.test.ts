@@ -16,6 +16,10 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  arrangeFoldersInProjectGroups,
+  groupChildThreadsByParent,
+  planFolderThreadReorder,
+  planProjectFolderDrop,
   resolveSidebarSweepKeys,
   resolveSidebarRowStatus,
   resolveSidebarThreadStatus,
@@ -1854,5 +1858,160 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("planProjectFolderDrop", () => {
+  const group = (projectKey: string, pinned = false, members = [projectKey]) => ({
+    projectKey,
+    pinned,
+    memberProjects: members.map((physicalProjectKey) => ({ physicalProjectKey })),
+  });
+  const groups = [group("p", true), group("a", false, ["a1", "a2"]), group("b"), group("c")];
+
+  it("lands after the target moving down and before it moving up", () => {
+    expect(planProjectFolderDrop(groups, "a", "c")).toEqual({
+      position: "after",
+      currentOrder: ["p", "a1", "a2", "b", "c"],
+      draggedKeys: ["a1", "a2"],
+      targetKeys: ["c"],
+    });
+    expect(planProjectFolderDrop(groups, "c", "a")?.position).toBe("before");
+  });
+
+  it("refuses drops across the pinned line and onto itself", () => {
+    expect(planProjectFolderDrop(groups, "b", "p")).toBeNull();
+    expect(planProjectFolderDrop(groups, "p", "b")).toBeNull();
+    expect(planProjectFolderDrop(groups, "b", "b")).toBeNull();
+    expect(planProjectFolderDrop(groups, "missing", "b")).toBeNull();
+  });
+});
+
+describe("planFolderThreadReorder", () => {
+  const sortKeys = new Map([
+    ["a", "0aaaaaaaaab"],
+    ["b", "0aaaaaaaaac"],
+    ["c", "0aaaaaaaaad"],
+    ["other", "mm"],
+  ]);
+  const stored = new Map<string, string | null>([
+    ["a", null],
+    ["b", null],
+    ["c", null],
+    ["other", "mm"],
+  ]);
+
+  it("freezes the whole folder as shown on its first drag", () => {
+    const plan = planFolderThreadReorder({
+      folderOrder: ["a", "b", "c"],
+      activeKey: "c",
+      overKey: "a",
+      arranged: false,
+      sortKeysById: sortKeys,
+      storedKeysById: stored,
+    });
+    expect(plan?.order).toEqual(["c", "a", "b"]);
+    expect(plan?.position).toBe("before");
+    const keys = plan!.assignments.map(({ orderKey }) => orderKey);
+    expect(plan!.assignments.map(({ id }) => id)).toEqual(["c", "a", "b"]);
+    expect([...keys].sort()).toEqual(keys);
+    expect(keys).not.toContain("mm");
+    // A thread that arrives later keeps an implied leading-tier key, so it sorts first.
+    expect(keys.every((key) => key > sortKeys.get("a")!)).toBe(true);
+  });
+
+  it("writes only the moved row once the folder is arranged", () => {
+    const plan = planFolderThreadReorder({
+      folderOrder: ["a", "b", "c"],
+      activeKey: "a",
+      overKey: "c",
+      arranged: true,
+      sortKeysById: sortKeys,
+      storedKeysById: stored,
+    });
+    expect(plan?.order).toEqual(["b", "c", "a"]);
+    expect(plan?.position).toBe("after");
+    expect(plan?.assignments).toHaveLength(1);
+    expect(plan!.assignments[0]!.id).toBe("a");
+    expect(plan!.assignments[0]!.orderKey > sortKeys.get("c")!).toBe(true);
+  });
+
+  it("plans nothing for a drop on itself or outside the folder", () => {
+    const input = { arranged: true, sortKeysById: sortKeys, storedKeysById: stored };
+    expect(
+      planFolderThreadReorder({ ...input, folderOrder: ["a", "b"], activeKey: "a", overKey: "a" }),
+    ).toBeNull();
+    expect(
+      planFolderThreadReorder({ ...input, folderOrder: ["a", "b"], activeKey: "a", overKey: "c" }),
+    ).toBeNull();
+  });
+});
+
+describe("groupChildThreadsByParent", () => {
+  const thread = (
+    id: string,
+    createdAt: string,
+    parent: { id: string; delegated?: boolean } | null,
+    archivedAt: string | null = null,
+  ) => ({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make(id),
+    createdAt,
+    archivedAt,
+    lineage: {
+      parentThreadId: parent && !parent.delegated ? ThreadId.make(parent.id) : null,
+      relationshipToParent: parent && !parent.delegated ? ("subagent" as const) : null,
+      rootThreadId: ThreadId.make(parent?.id ?? id),
+    },
+    delegatedFrom: parent?.delegated
+      ? {
+          environmentId: EnvironmentId.make("environment-remote"),
+          threadId: ThreadId.make(parent.id),
+          title: "Parent",
+        }
+      : undefined,
+  });
+
+  it("lists live subagents under their parent, oldest first, and leaves out archived ones", () => {
+    const groups = groupChildThreadsByParent([
+      thread("parent", "2026-01-01T00:00:00.000Z", null),
+      thread("late", "2026-01-01T00:02:00.000Z", { id: "parent" }),
+      thread("early", "2026-01-01T00:01:00.000Z", { id: "parent" }),
+      thread("gone", "2026-01-01T00:03:00.000Z", { id: "parent" }, "2026-01-02T00:00:00.000Z"),
+      thread("remote-task", "2026-01-01T00:04:00.000Z", { id: "remote-parent", delegated: true }),
+    ]);
+    expect(groups.get("environment-local:parent")?.map((child) => child.id)).toEqual([
+      "early",
+      "late",
+    ]);
+    expect(groups.get("environment-remote:remote-parent")?.map((child) => child.id)).toEqual([
+      "remote-task",
+    ]);
+    expect(groups.has("environment-local:early")).toBe(false);
+  });
+});
+
+describe("arrangeFoldersInProjectGroups", () => {
+  const folder = (projectKey: string) => ({ group: { projectKey } });
+
+  it("lists groups that show a folder in group order, then the ungrouped folders", () => {
+    const sections = arrangeFoldersInProjectGroups(
+      [folder("a"), folder("b"), folder("c"), folder("d")],
+      [
+        { id: "work", projectKeys: ["d", "b"] },
+        { id: "empty", projectKeys: ["gone"] },
+        { id: "school", projectKeys: ["c"] },
+      ],
+    );
+    expect(
+      sections.map((section) => [
+        section.group?.id ?? null,
+        section.folders.map((entry) => entry.group.projectKey),
+      ]),
+    ).toEqual([
+      ["work", ["b", "d"]],
+      ["school", ["c"]],
+      [null, ["a"]],
+    ]);
   });
 });

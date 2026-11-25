@@ -657,6 +657,8 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  // Sits in a folder row's empty leading gutter, such as the subagents chevron.
+  leadingAccessory?: ReactNode;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1335,9 +1337,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          inFolder && props.leadingAccessory != null && "relative",
           sortable?.isDragging && "relative z-20",
         )}
       >
+        {inFolder ? props.leadingAccessory : null}
         <Tooltip disabled={isRenaming || sortable?.isDragging}>
           <TooltipTrigger
             render={

@@ -29,12 +29,35 @@ export interface PersistedUiState {
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
   pullRequestMergeMethod?: string;
+  arrangedFolderKeys?: string[];
+  threadChildrenExpandedById?: Record<string, boolean>;
+  projectGroups?: unknown;
 }
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  /** Boring-sidebar folders the user arranged by hand; they list threads by saved order. */
+  arrangedFolderKeys: string[];
+}
+
+/** A user-named shelf of boring-sidebar project folders, such as "School" or "Work". */
+export interface SidebarProjectGroup {
+  readonly id: string;
+  readonly name: string;
+  /** Folder (logical project) keys, each in at most one group. */
+  readonly projectKeys: readonly string[];
+  readonly collapsed: boolean;
+}
+
+export interface UiProjectGroupState {
+  projectGroups: readonly SidebarProjectGroup[];
+}
+
+export interface UiThreadChildrenState {
+  /** Sidebar rows the user opened or closed the subagents of; open ones list them below. */
+  threadChildrenExpandedById: Record<string, boolean>;
 }
 
 export interface UiThreadState {
@@ -50,12 +73,21 @@ export interface UiPullRequestState {
 }
 
 export interface UiState
-  extends UiProjectState, UiThreadState, UiEndpointState, UiPullRequestState {}
+  extends
+    UiProjectState,
+    UiThreadState,
+    UiEndpointState,
+    UiPullRequestState,
+    UiThreadChildrenState,
+    UiProjectGroupState {}
 
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  arrangedFolderKeys: [],
+  threadChildrenExpandedById: {},
+  projectGroups: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -112,6 +144,19 @@ function sanitizeTimestampRecord(value: unknown): Record<string, string> {
   );
 }
 
+function sanitizeProjectGroups(value: unknown): SidebarProjectGroup[] {
+  if (!Array.isArray(value)) return [];
+  const claimed = new Set<string>();
+  return value.flatMap((entry): SidebarProjectGroup[] => {
+    if (!entry || typeof entry !== "object") return [];
+    const { id, name, projectKeys, collapsed } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || id.length === 0 || typeof name !== "string") return [];
+    const keys = sanitizeStringArray(projectKeys).filter((key) => !claimed.has(key));
+    for (const key of keys) claimed.add(key);
+    return [{ id, name, projectKeys: keys, collapsed: collapsed === true }];
+  });
+}
+
 export function parsePersistedState(parsed: PersistedUiState): UiState {
   const projectExpandedById =
     parsed.projectExpandedById === undefined
@@ -147,6 +192,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
+    arrangedFolderKeys: sanitizeStringArray(parsed.arrangedFolderKeys),
+    threadChildrenExpandedById: sanitizeBooleanRecord(parsed.threadChildrenExpandedById),
+    projectGroups: sanitizeProjectGroups(parsed.projectGroups),
   };
 }
 
@@ -191,6 +239,9 @@ export function persistState(state: UiState): void {
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
+        arrangedFolderKeys: state.arrangedFolderKeys,
+        threadChildrenExpandedById: state.threadChildrenExpandedById,
+        projectGroups: state.projectGroups,
       } satisfies PersistedUiState),
     );
     if (!legacyKeysCleanedUp) {
@@ -352,11 +403,107 @@ export function reorderProjects(
     return state;
   }
 
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
+  // Moving down lands after every key of a multi-checkout target, so it stays together.
+  const insertIndex =
+    draggedBeforeTarget > 0
+      ? projectOrder.findLastIndex((id) => targetSet.has(id)) + 1
+      : originalTargetIndex;
   projectOrder.splice(insertIndex, 0, ...removed);
   return {
     ...state,
     projectOrder,
+  };
+}
+
+export function setFolderArranged(state: UiState, folderKey: string, arranged: boolean): UiState {
+  if (state.arrangedFolderKeys.includes(folderKey) === arranged) return state;
+  return {
+    ...state,
+    arrangedFolderKeys: arranged
+      ? [...state.arrangedFolderKeys, folderKey]
+      : state.arrangedFolderKeys.filter((key) => key !== folderKey),
+  };
+}
+
+export function setThreadChildrenExpanded(
+  state: UiState,
+  threadKey: string,
+  expanded: boolean,
+): UiState {
+  if (state.threadChildrenExpandedById[threadKey] === expanded) return state;
+  return {
+    ...state,
+    threadChildrenExpandedById: { ...state.threadChildrenExpandedById, [threadKey]: expanded },
+  };
+}
+
+export function createProjectGroup(
+  state: UiState,
+  group: { readonly id: string; readonly name: string },
+): UiState {
+  const name = group.name.trim();
+  if (name.length === 0 || state.projectGroups.some((existing) => existing.id === group.id)) {
+    return state;
+  }
+  return {
+    ...state,
+    projectGroups: [
+      ...state.projectGroups,
+      { id: group.id, name, projectKeys: [], collapsed: false },
+    ],
+  };
+}
+
+export function renameProjectGroup(state: UiState, groupId: string, name: string): UiState {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return state;
+  return {
+    ...state,
+    projectGroups: state.projectGroups.map((group) =>
+      group.id === groupId ? { ...group, name: trimmed } : group,
+    ),
+  };
+}
+
+/** Deleting a group keeps its projects; their folders go back among the ungrouped ones. */
+export function deleteProjectGroup(state: UiState, groupId: string): UiState {
+  if (!state.projectGroups.some((group) => group.id === groupId)) return state;
+  return { ...state, projectGroups: state.projectGroups.filter((group) => group.id !== groupId) };
+}
+
+/** Moves a folder into a group, out of any other one; `null` leaves it ungrouped. */
+export function moveProjectToGroup(
+  state: UiState,
+  projectKey: string,
+  groupId: string | null,
+): UiState {
+  const current = state.projectGroups.find((group) => group.projectKeys.includes(projectKey));
+  if ((current?.id ?? null) === groupId) return state;
+  if (groupId !== null && !state.projectGroups.some((group) => group.id === groupId)) return state;
+  return {
+    ...state,
+    projectGroups: state.projectGroups.map((group) =>
+      group.id === groupId
+        ? { ...group, projectKeys: [...group.projectKeys, projectKey] }
+        : group.projectKeys.includes(projectKey)
+          ? { ...group, projectKeys: group.projectKeys.filter((key) => key !== projectKey) }
+          : group,
+    ),
+  };
+}
+
+export function setProjectGroupCollapsed(
+  state: UiState,
+  groupId: string,
+  collapsed: boolean,
+): UiState {
+  const group = state.projectGroups.find((candidate) => candidate.id === groupId);
+  if (!group || group.collapsed === collapsed) return state;
+  return {
+    ...state,
+    projectGroups: state.projectGroups.map((candidate) =>
+      candidate.id === groupId ? { ...candidate, collapsed } : candidate,
+    ),
   };
 }
 
@@ -372,6 +519,13 @@ interface UiStateStore extends UiState {
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
   ) => void;
+  setFolderArranged: (folderKey: string, arranged: boolean) => void;
+  setThreadChildrenExpanded: (threadKey: string, expanded: boolean) => void;
+  createProjectGroup: (group: { readonly id: string; readonly name: string }) => void;
+  renameProjectGroup: (groupId: string, name: string) => void;
+  deleteProjectGroup: (groupId: string) => void;
+  moveProjectToGroup: (projectKey: string, groupId: string | null) => void;
+  setProjectGroupCollapsed: (groupId: string, collapsed: boolean) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -391,6 +545,17 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
     ),
+  setFolderArranged: (folderKey, arranged) =>
+    set((state) => setFolderArranged(state, folderKey, arranged)),
+  setThreadChildrenExpanded: (threadKey, expanded) =>
+    set((state) => setThreadChildrenExpanded(state, threadKey, expanded)),
+  createProjectGroup: (group) => set((state) => createProjectGroup(state, group)),
+  renameProjectGroup: (groupId, name) => set((state) => renameProjectGroup(state, groupId, name)),
+  deleteProjectGroup: (groupId) => set((state) => deleteProjectGroup(state, groupId)),
+  moveProjectToGroup: (projectKey, groupId) =>
+    set((state) => moveProjectToGroup(state, projectKey, groupId)),
+  setProjectGroupCollapsed: (groupId, collapsed) =>
+    set((state) => setProjectGroupCollapsed(state, groupId, collapsed)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
