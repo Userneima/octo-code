@@ -1256,6 +1256,29 @@ describe("deriveMessagesTimelineRows", () => {
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
+
+    // Fork: with folds open by default a finished turn stays open, and the set holds closed ones.
+    const openByDefault = deriveMessagesTimelineRows({
+      timelineEntries,
+      foldsOpenByDefault: true,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(openByDefault.map((row) => row.id)).toEqual(expandedRows.map((row) => row.id));
+    expect(openByDefault.find((row) => row.kind === "turn-fold")?.expanded).toBe(true);
+
+    const closedByReader = deriveMessagesTimelineRows({
+      timelineEntries,
+      foldsOpenByDefault: true,
+      expandedRunIds: new Set(["turn-1" as never]),
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(closedByReader.map((row) => row.id)).toEqual(collapsedRows.map((row) => row.id));
   });
 
   it.each([1, 2, 3])("folds %i completed activities after the terminal response", (count) => {

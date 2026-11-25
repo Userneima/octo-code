@@ -600,6 +600,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt("Tool calls in chat")]
       : []),
+    ...(settings.autoCollapseTimeline !== DEFAULT_UNIFIED_SETTINGS.autoCollapseTimeline
+      ? [gt("Auto-collapse while reading")]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt("Screen reader announcements")]
       : []),
@@ -731,6 +734,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
+      autoCollapseTimeline: DEFAULT_UNIFIED_SETTINGS.autoCollapseTimeline,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -1472,6 +1476,33 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt("Activity")}>
         <ToolCallVisibilityRow />
+        <SettingsRow
+          {...setting("auto-collapse-timeline")}
+          description={gt(
+            "Fold long messages, plans, and each finished turn's tool calls. Off keeps everything open; you can still fold any of them by hand.",
+          )}
+          resetAction={
+            settings.autoCollapseTimeline !== DEFAULT_UNIFIED_SETTINGS.autoCollapseTimeline ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset auto-collapse while reading to default")}
+                onClick={() =>
+                  updateSettings({
+                    autoCollapseTimeline: DEFAULT_UNIFIED_SETTINGS.autoCollapseTimeline,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.autoCollapseTimeline}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoCollapseTimeline: Boolean(checked) })
+              }
+              aria-label={gt("Auto-collapse while reading")}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt("Screen reader")}>

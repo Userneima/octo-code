@@ -532,6 +532,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "auto-collapse-timeline",
+    title: msg("Auto-collapse while reading"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("fold collapse expand long messages plans tool calls history show full message"),
+    ],
+  },
+  {
     id: "screen-reader-announcements",
     title: msg("Screen reader announcements"),
     to: "/settings/chat",
