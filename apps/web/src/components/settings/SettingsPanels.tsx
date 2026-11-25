@@ -2600,6 +2600,10 @@ export function AboutSettingsPanel() {
           }
         />
         <SettingsRow
+          title={gt("Usage data")}
+          description={gt("Off. This build sends no usage data to T3 Code.")}
+        />
+        <SettingsRow
           {...setting("open-source-licenses")}
           description={gt("Notices for dependencies, assets, and optional tools used by T3 Code.")}
           control={
