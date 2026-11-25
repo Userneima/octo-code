@@ -180,6 +180,9 @@ const make = Effect.gen(function* () {
         }),
         projectId: thread.projectId,
         movedThreadIds: moved.movedThreadIds,
+        ...(moved.pausedScheduledTasks.length > 0
+          ? { pausedScheduledTasks: moved.pausedScheduledTasks }
+          : {}),
       };
     }
     const requestKey =

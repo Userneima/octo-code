@@ -1,4 +1,9 @@
-import type { ScheduledTask, ScheduledTaskCheckRecord } from "@t3tools/contracts";
+import {
+  AuthTerminalOperateScope,
+  type AuthEnvironmentScope,
+  type ScheduledTask,
+  type ScheduledTaskCheckRecord,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -91,6 +96,21 @@ export function withChecks(
   return entry === undefined
     ? task
     : { ...task, checkCommand: entry.command, recentChecks: entry.recent };
+}
+
+/**
+ * The command and what it printed can carry anything the host's shell can read, so only a
+ * client that may run a terminal sees them; others keep each check's outcome and time.
+ */
+export function withCheckDetailsFor(
+  task: ScheduledTask,
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+): ScheduledTask {
+  if (scopes.includes(AuthTerminalOperateScope)) return task;
+  const { checkCommand: _command, recentChecks, ...rest } = task;
+  return recentChecks === undefined
+    ? rest
+    : { ...rest, recentChecks: recentChecks.map((record) => ({ ...record, output: "" })) };
 }
 
 export const saveCheckCommand = Effect.fn("ScheduledTaskChecks.saveCommand")(function* (
@@ -216,9 +236,8 @@ export const recordCheck = Effect.fn("ScheduledTaskChecks.record")(function* (
 export function checkErrorMessage(result: CheckResult): string {
   const status =
     result.exitCode === null ? "did not finish" : `exited with code ${result.exitCode}`;
-  return result.excerpt
-    ? `The check command ${status}: ${result.excerpt}`
-    : `The check command ${status}.`;
+  // No excerpt: this becomes the task's last error, which every reader of the list sees.
+  return `The check command ${status}.`;
 }
 
 /** The agent sees what the check found, so the prompt can say "handle the files listed below". */

@@ -31,13 +31,15 @@ const useThreadPinsStore = create<ThreadPinsStore>()(
         set((state) => {
           const key = threadKey(citation);
           const pins = state.pinsByThread[key] ?? EMPTY_PINS;
-          // Pinning the same passage twice keeps one pin.
+          // Pinning the same passage twice keeps one pin. HTML render selections all start at 0,
+          // so offsets alone would merge different passages of the same length.
           if (
             pins.some(
               (pin) =>
                 pin.citation.messageId === citation.messageId &&
                 pin.citation.start === citation.start &&
-                pin.citation.end === citation.end,
+                pin.citation.end === citation.end &&
+                pin.citation.text === citation.text,
             )
           ) {
             return state;

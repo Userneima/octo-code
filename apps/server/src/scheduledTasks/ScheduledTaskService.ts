@@ -67,7 +67,12 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { currentLocalZone, localNow } from "../scheduling/LocalZone.ts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isMissedFixedTimeRun, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import {
+  isMissedFixedTimeRun,
+  isSameSchedule,
+  MISSED_FIXED_TIME_GRACE_MS,
+  nextScheduledRunAt,
+} from "./Schedule.ts";
 import * as Checks from "./CheckCommand.ts";
 import * as CnWorkdays from "./CnWorkdays.ts";
 import { ServerConfig } from "../config.ts";
@@ -293,11 +298,24 @@ export class ScheduledTaskService extends Context.Service<
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
     /** Deletes only tasks that still target this thread, including their webhook deliveries. */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
-    /** Points tasks bound to these threads at the project the threads moved to. */
+    /**
+     * Points tasks bound to these threads at the project the threads moved to. With
+     * `pauseTasksWithChecks`, enabled tasks that run a check command are paused, since the
+     * command would otherwise run in the new project's folder.
+     */
     readonly moveThreadTasks: (input: {
       readonly threadIds: ReadonlyArray<ThreadId>;
       readonly projectId: ProjectId;
-    }) => Effect.Effect<void, ScheduledTaskError>;
+      readonly pauseTasksWithChecks?: boolean;
+    }) => Effect.Effect<
+      {
+        readonly pausedTasks: ReadonlyArray<{
+          readonly id: ScheduledTaskId;
+          readonly title: string;
+        }>;
+      },
+      ScheduledTaskError
+    >;
     /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
     readonly runNow: (
       input: ScheduledTaskRunNowInput,
@@ -375,12 +393,21 @@ function nextRunAfterRun(
   );
 }
 
-/** An enabled one-time task with a past time would never run, so saving it is an error. */
+/**
+ * An enabled one-time task with a past time would never run, and neither would an enabled
+ * cron rule no date matches (February 31), so saving or resuming either is an error.
+ */
 function requireFutureOnce(
   task: Pick<ScheduledTask, "enabled" | "schedule">,
   now: DateTime.DateTime,
   taskId: ScheduledTaskId,
 ) {
+  if (task.enabled && task.schedule.type === "cron" && nextRunAt(task, now) === null) {
+    return taskError(
+      "No date matches this cron rule, such as February 31. Change the day or month.",
+      { taskId },
+    );
+  }
   return task.enabled && task.schedule.type === "once" && nextRunAt(task, now) === null
     ? taskError("The run time has passed. Pick a time in the future.", { taskId })
     : Effect.void;
@@ -1137,6 +1164,25 @@ export const layer = Layer.effect(
               dispatchFailed: false,
             };
           }
+          // The check can run for minutes; a pause, edit, move or delete meanwhile wins
+          // over the snapshot taken before it. Every task write bumps updated_at.
+          const current = yield* findTask(active.id);
+          if (
+            current === null ||
+            current.createdAt !== active.createdAt ||
+            current.updatedAt !== active.updatedAt
+          ) {
+            yield* notifyChanged;
+            if (trigger !== "scheduled") {
+              return yield* taskError(
+                current === null
+                  ? "Schedule task not found."
+                  : "The task changed while its check command ran, so it did not run.",
+                { taskId: active.id },
+              );
+            }
+            return { task: current ?? active, threadId: null, dispatchFailed: false };
+          }
           prompt = Checks.promptWithCheckOutput(prompt, active.checkCommand, check.stdout);
         }
 
@@ -1402,7 +1448,11 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
     ) {
       const zoneId = DateTime.isZoned(now) ? DateTime.zoneToString(now.zone) : "UTC";
-      if ((yield* Ref.getAndSet(alignedZone, zoneId)) === zoneId) return;
+      const previousZone = yield* Ref.getAndSet(alignedZone, zoneId);
+      if (previousZone === zoneId) return;
+      // On a live switch, a wall time the new zone just passed is still due within the
+      // missed-run grace. Not at startup: the zone the times were stored under is unknown.
+      const graceStart = DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS });
       let changed = false;
       for (const task of yield* listRows()) {
         if (
@@ -1413,7 +1463,11 @@ export const layer = Layer.effect(
           task.nextRunAt <= iso(now)
         )
           continue;
-        const next = nextRunAt(task, now);
+        const justPassed = previousZone === null ? null : nextRunAt(task, graceStart);
+        const next =
+          justPassed !== null && justPassed <= iso(now) && justPassed > task.updatedAt
+            ? justPassed
+            : nextRunAt(task, now);
         if (next === task.nextRunAt) continue;
         yield* Effect.logInfo("Moving schedule task to the current time zone", {
           taskId: task.id,
@@ -1917,17 +1971,36 @@ export const layer = Layer.effect(
     const moveThreadTasks: ScheduledTaskService["Service"]["moveThreadTasks"] = Effect.fn(
       "ScheduledTaskService.moveThreadTasks",
     )(function* (input) {
-      if (input.threadIds.length === 0) return;
-      const moved = yield* sql<{ task_id: ScheduledTaskId }>`
-        UPDATE scheduled_tasks SET project_id = ${input.projectId}
-        WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
-        RETURNING task_id
-      `.pipe(
-        Effect.mapError((cause) =>
-          taskError("Could not move the thread's schedule tasks.", { cause }),
-        ),
-      );
+      if (input.threadIds.length === 0) return { pausedTasks: [] };
+      const nowIso = iso(yield* localNow);
+      const { paused, moved } = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const paused = input.pauseTasksWithChecks
+              ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
+                  UPDATE scheduled_tasks
+                  SET enabled = 0, next_run_at = NULL, updated_at = ${nowIso}
+                  WHERE project_id != ${input.projectId} AND enabled = 1
+                    AND thread_id IN ${sql.in(input.threadIds)}
+                    AND task_id IN (SELECT task_id FROM fork_scheduled_task_check_commands)
+                  RETURNING task_id, title
+                `
+              : [];
+            const moved = yield* sql<{ task_id: ScheduledTaskId }>`
+              UPDATE scheduled_tasks SET project_id = ${input.projectId}, updated_at = ${nowIso}
+              WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
+              RETURNING task_id
+            `;
+            return { paused, moved };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not move the thread's schedule tasks.", { cause }),
+          ),
+        );
       if (moved.length > 0) yield* notifyChanged;
+      return { pausedTasks: paused.map((row) => ({ id: row.task_id, title: row.title })) };
     });
 
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(

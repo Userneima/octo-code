@@ -23,12 +23,15 @@ import {
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  ScheduledTaskError,
+  ScheduledTaskUpsertInput,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 
@@ -1028,4 +1031,73 @@ it.effect("requires provider management to send /logout through chat", () =>
       "manager",
     ]);
   }).pipe(Effect.scoped),
+);
+
+const decodeScheduledTaskUpsert = Schema.decodeEffect(ScheduledTaskUpsertInput);
+
+it.effect(
+  "takes terminal access to set a check command on a scheduled task, not to clear one",
+  () =>
+    Effect.gen(function* () {
+      const tested = [WS_METHODS.scheduledTasksUpsert] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+            !(tested as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const saved: Array<string | null | undefined> = [];
+      const handler = group.toLayerHandler(WS_METHODS.scheduledTasksUpsert, (input) =>
+        Effect.sync(() => saved.push(input.checkCommand)).pipe(
+          Effect.andThen(Effect.fail(new ScheduledTaskError({ message: "recorded" }))),
+        ),
+      );
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        );
+      const base = yield* decodeScheduledTaskUpsert({
+        title: "Inbox notes",
+        prompt: "Turn the new files into notes.",
+        enabled: true,
+        projectId: "project-check",
+        schedule: { type: "fixed_time", timeOfDay: "09:00" },
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      const operator = yield* clientWith([
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      for (const checkCommand of ["cat ~/.ssh/id_rsa", "  exit 0  "]) {
+        expect(
+          yield* operator[WS_METHODS.scheduledTasksUpsert]({ ...base, checkCommand }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthTerminalOperateScope,
+        });
+      }
+      expect(saved).toEqual([]);
+      for (const input of [base, { ...base, checkCommand: null }, { ...base, checkCommand: " " }]) {
+        expect(
+          yield* operator[WS_METHODS.scheduledTasksUpsert](input).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "ScheduledTaskError" });
+      }
+      expect(saved).toEqual([undefined, null, " "]);
+
+      const terminal = yield* clientWith([
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+        AuthTerminalOperateScope,
+      ]);
+      yield* terminal[WS_METHODS.scheduledTasksUpsert]({ ...base, checkCommand: "exit 0" }).pipe(
+        Effect.flip,
+      );
+      expect(saved.at(-1)).toBe("exit 0");
+    }).pipe(Effect.scoped),
 );

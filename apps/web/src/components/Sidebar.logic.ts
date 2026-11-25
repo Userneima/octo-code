@@ -1652,3 +1652,27 @@ export function arrangeFoldersInProjectGroups<
     { group: null, folders: inGroup(null) },
   ].filter((section) => section.folders.length > 0);
 }
+
+/**
+ * The folders a project-group section draws: all of them, or for a closed group only the
+ * folder holding the open thread. Shift ranges and row order follow this, not the full list.
+ */
+export function shownProjectGroupFolders<
+  TFolder extends {
+    readonly threads: ReadonlyArray<Pick<SidebarThreadSummary, "environmentId" | "id">>;
+  },
+>(
+  section: {
+    readonly group: { readonly collapsed: boolean } | null;
+    readonly folders: readonly TFolder[];
+  },
+  routeThreadKey: string | null,
+): readonly TFolder[] {
+  if (section.group === null || !section.group.collapsed) return section.folders;
+  return section.folders.filter((folder) =>
+    folder.threads.some(
+      (thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
+    ),
+  );
+}

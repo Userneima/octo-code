@@ -113,6 +113,12 @@ const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThread
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
+function setsCheckCommand(input: unknown): boolean {
+  if (typeof input !== "object" || input === null || !("checkCommand" in input)) return false;
+  const { checkCommand } = input;
+  return typeof checkCommand === "string" && checkCommand.trim() !== "";
+}
+
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
@@ -137,6 +143,11 @@ export function clientRpcRequiredScopes(
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  // A check command runs on the host before each run, as a terminal does. Clearing one only
+  // takes away what runs, as deleting the task would, so it needs no more than editing.
+  if (method === WS_METHODS.scheduledTasksUpsert && setsCheckCommand(input)) {
+    return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

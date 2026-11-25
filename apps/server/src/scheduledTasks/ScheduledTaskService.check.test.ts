@@ -122,10 +122,11 @@ it.effect("reports a failed check instead of running the agent", () =>
         yield* decodeInput({ ...baseInput, checkCommand: "echo broken >&2; exit 3" }),
       );
       const error = yield* service.runNow({ id: created.task.id }).pipe(Effect.flip);
-      expect(error.message).toBe("The check command exited with code 3: broken");
+      // The message becomes the task's last error, which read-only clients see.
+      expect(error.message).toBe("The check command exited with code 3.");
       expect(launches).toEqual([]);
       const [task] = (yield* service.list()).tasks;
-      expect(task?.recentChecks?.[0]?.outcome).toBe("error");
+      expect(task?.recentChecks?.[0]).toMatchObject({ outcome: "error", output: "broken" });
     }),
   ),
 );

@@ -8,6 +8,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ThreadMovePausedScheduledTasks } from "./project.ts";
 import { ThreadLinkedPullRequest } from "./threadPullRequest.ts";
 import { ThreadTitleRegeneration } from "./threadTitle.ts";
 
@@ -84,5 +85,7 @@ export const ThreadMetadataMcpUpdateResult = Schema.Struct({
   /** move_to_project: the thread's project now, and every thread that moved with it. */
   projectId: Schema.optional(ProjectId),
   movedThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  /** move_to_project: tasks paused because their check command would run in the new folder. */
+  pausedScheduledTasks: Schema.optional(ThreadMovePausedScheduledTasks),
 });
 export type ThreadMetadataMcpUpdateResult = typeof ThreadMetadataMcpUpdateResult.Type;

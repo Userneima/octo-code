@@ -97,6 +97,7 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   checkRecordLabel,
+  cronNeverRuns,
   cronScheduleLabel,
   cronUpcomingRuns,
   missingCnHolidayYear,
@@ -1512,6 +1513,11 @@ function ScheduledTaskEditorForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  // A check command runs on the host, so setting one takes terminal access; without it the
+  // server hides the command too, and saving leaves the stored one alone.
+  const canSetCheckCommand = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, { checkCommand: "check" }),
+  );
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -1715,7 +1721,7 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
-      ...(draft.scheduleMode === "webhook"
+      ...(draft.scheduleMode === "webhook" || !canSetCheckCommand
         ? {}
         : { checkCommand: draft.checkCommand.trim() === "" ? null : draft.checkCommand.trim() }),
       creationSource: "web",
@@ -1967,7 +1973,7 @@ function ScheduledTaskEditorForm({
             />
           </Field>
 
-          {draft.scheduleMode === "webhook" ? null : (
+          {draft.scheduleMode === "webhook" || !canSetCheckCommand ? null : (
             <Field
               label={gt("Check command")}
               hint={gt("Optional")}
@@ -2357,7 +2363,13 @@ function ScheduledTaskEditorForm({
                 <div id="scheduled-task-cron-preview" className="space-y-0.5 text-sm">
                   {cronUpcoming.length === 0 ? (
                     <p className="text-destructive">
-                      <T>Write five fields: minute hour day month weekday.</T>
+                      {cronNeverRuns(draft.cronExpression) ? (
+                        gt(
+                          "No date matches this rule, such as February 31. Change the day or month.",
+                        )
+                      ) : (
+                        <T>Write five fields: minute hour day month weekday.</T>
+                      )}
                     </p>
                   ) : (
                     <>

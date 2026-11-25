@@ -205,6 +205,19 @@ export function useThreadActionMenu(input: {
               readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
               thread.title,
           });
+          const paused = result.value.pausedScheduledTasks ?? [];
+          if (paused.length > 0) {
+            toastManager.add({
+              type: "warning",
+              title: m(msg("Scheduled tasks paused")),
+              description: m(
+                msg(
+                  "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
+                  { tasks: paused.map((task) => task.title).join(", ") },
+                ),
+              ),
+            });
+          }
         } else if (!isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Could not move thread")), squashAtomCommandFailure(result));
         }

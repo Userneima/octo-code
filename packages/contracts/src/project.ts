@@ -11,6 +11,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ScheduledTaskId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -597,8 +598,14 @@ export const ThreadMoveToProjectInput = Schema.Struct({
 });
 export type ThreadMoveToProjectInput = typeof ThreadMoveToProjectInput.Type;
 
+/** Moved scheduled tasks with a check command, paused so it does not run in the new folder. */
+export const ThreadMovePausedScheduledTasks = Schema.Array(
+  Schema.Struct({ id: ScheduledTaskId, title: Schema.String }),
+);
+
 export const ThreadMoveToProjectResult = Schema.Struct({
   movedThreadIds: Schema.Array(ThreadId),
+  pausedScheduledTasks: Schema.optional(ThreadMovePausedScheduledTasks),
 });
 export type ThreadMoveToProjectResult = typeof ThreadMoveToProjectResult.Type;
 

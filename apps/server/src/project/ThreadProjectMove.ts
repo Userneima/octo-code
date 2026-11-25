@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProviderSessionId,
+  type ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -45,6 +46,11 @@ export class ThreadProjectMove extends Context.Service<
     }) => Effect.Effect<
       {
         readonly movedThreadIds: ReadonlyArray<ThreadId>;
+        /** Moved scheduled tasks with a check command, paused so it cannot run in the new folder. */
+        readonly pausedScheduledTasks: ReadonlyArray<{
+          readonly id: ScheduledTaskId;
+          readonly title: string;
+        }>;
         /** The command that moved the thread itself, which moves last. */
         readonly commandId: CommandId;
         readonly sequence: number;
@@ -157,8 +163,12 @@ const make = Effect.gen(function* () {
       const movedThreadIds = moveSet.map((candidate) => candidate.id);
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          yield* scheduledTasks
-            .moveThreadTasks({ threadIds: movedThreadIds, projectId: input.projectId })
+          const { pausedTasks } = yield* scheduledTasks
+            .moveThreadTasks({
+              threadIds: movedThreadIds,
+              projectId: input.projectId,
+              pauseTasksWithChecks: true,
+            })
             .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
           // The parent moves last, so a retry after a partial move still finds the children left.
           let last = { commandId: CommandId.make("thread-project-move:none"), sequence: 0 };
@@ -186,7 +196,7 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
             last = { commandId, sequence };
           }
-          return { movedThreadIds, ...last };
+          return { movedThreadIds, pausedScheduledTasks: pausedTasks, ...last };
         }),
       );
     },

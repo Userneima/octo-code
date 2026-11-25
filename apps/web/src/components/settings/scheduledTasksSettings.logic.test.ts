@@ -18,11 +18,13 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
+  cronNeverRuns,
   cronScheduleLabel,
   cronUpcomingRuns,
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
+  scheduleDraftErrors,
   scheduleFromDraft,
   scheduleLabel,
   taskToDraft,
@@ -490,6 +492,24 @@ describe("cron rules in the editor", () => {
       cronUpcomingRuns("0 9,19 * * *", "Asia/Shanghai", from, 3).map((run) => run.toISOString()),
     ).toEqual(["2026-11-25T11:00:00.000Z", "2026-11-26T01:00:00.000Z", "2026-11-26T11:00:00.000Z"]);
     expect(cronUpcomingRuns("0 9 * *", "Asia/Shanghai", from, 3)).toEqual([]);
+  });
+
+  it("explains a rule no date matches instead of crashing the preview", () => {
+    const from = new Date("2026-11-25T02:00:00Z");
+    expect(cronUpcomingRuns("0 9 31 2 *", "Asia/Shanghai", from, 3)).toEqual([]);
+    expect(cronNeverRuns("0 9 31 2 *")).toBe(true);
+    expect(cronNeverRuns("0 9 29 2 *")).toBe(false);
+    expect(cronNeverRuns("0 9 * *")).toBe(false);
+    const draft = {
+      ...taskToDraft({ ...legacyTask, schedule: { type: "cron", expression: "0 9 * * 1-5" } }),
+      cronExpression: "0 9 31 2 *",
+    };
+    expect(scheduleDraftErrors(draft)).toEqual([
+      {
+        title: "Invalid rule",
+        description: "No date matches this rule, such as February 31. Change the day or month.",
+      },
+    ]);
   });
 
   it("saves the rule and reopens it unchanged", () => {

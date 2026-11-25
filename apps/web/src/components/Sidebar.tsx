@@ -200,6 +200,7 @@ import {
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   arrangeFoldersInProjectGroups,
+  shownProjectGroupFolders,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -478,6 +479,8 @@ function useSidebarThreads(input: {
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
   // A folder drop shown until the server's order keys catch up with it.
   readonly folderOrderOverride: FolderOrderOverride | null;
+  // The user's project groups; a closed group hides its folders from the row order too.
+  readonly projectGroups: readonly SidebarProjectGroup[];
 }) {
   const {
     projectScopeKey,
@@ -492,6 +495,7 @@ function useSidebarThreads(input: {
     folderGroups,
     keepEmptyFolders: keepEmpty,
     folderOrderOverride,
+    projectGroups,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -623,7 +627,9 @@ function useSidebarThreads(input: {
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
-      : projectFolders.flatMap((folder) => folder.threads)),
+      : arrangeFoldersInProjectGroups(projectFolders, projectGroups).flatMap((section) =>
+          shownProjectGroupFolders(section, routeRowThreadKey).flatMap((folder) => folder.threads),
+        )),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -1564,6 +1570,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
     folderOrderOverride,
+    projectGroups: projectGroupsLocal,
   });
   if (folderOrderOverrideCaughtUp) setFolderOrderOverride(null);
 
@@ -3069,6 +3076,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
                 thread.title,
             });
+            const paused = result.value.pausedScheduledTasks ?? [];
+            if (paused.length > 0) {
+              toastManager.add({
+                type: "warning",
+                title: gt("Scheduled tasks paused"),
+                description: gt(
+                  "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
+                  { tasks: paused.map((task) => task.title).join(", ") },
+                ),
+              });
+            }
           } else if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
             toastManager.add(
@@ -4106,15 +4124,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />,
                             );
                             // A closed group still shows the folder holding the open thread.
-                            section.folders
-                              .filter(
-                                (folder) =>
-                                  !group.collapsed ||
-                                  folder.threads.some(
-                                    (thread) => threadShellKey(thread) === routeRowThreadKey,
-                                  ),
-                              )
-                              .forEach(pushFolder);
+                            shownProjectGroupFolders(section, routeRowThreadKey).forEach(
+                              pushFolder,
+                            );
                           }
                           continue;
                         }

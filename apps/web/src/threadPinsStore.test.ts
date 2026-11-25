@@ -33,4 +33,16 @@ describe("threadPinsStore", () => {
     expect(readThreadPins(threadA).map((pin) => pin.citation.text)).toEqual(["second decision"]);
     expect(readThreadPins(threadB).map((pin) => pin.citation.text)).toEqual(["other thread"]);
   });
+
+  it("keeps different same-length passages of an HTML render, whose selections all start at 0", () => {
+    const thread = { environmentId, threadId: ThreadId.make("thread-render") };
+    pinAssistantText(citation(thread.threadId, 0, "alpha paragraph"));
+    pinAssistantText(citation(thread.threadId, 0, "omega paragraph"));
+    pinAssistantText(citation(thread.threadId, 0, "alpha paragraph"));
+
+    expect(readThreadPins(thread).map((pin) => pin.citation.text)).toEqual([
+      "alpha paragraph",
+      "omega paragraph",
+    ]);
+  });
 });

@@ -87,7 +87,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, primaryRelayTracingAllowedAtom } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -2564,6 +2564,8 @@ export function AboutSettingsPanel() {
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
+  // The server answers from the same switch that gates product analytics (T3CODE_TELEMETRY_ENABLED).
+  const usageDataOn = useAtomValue(primaryRelayTracingAllowedAtom) === true;
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt("App")}>
@@ -2634,7 +2636,11 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           title={gt("Usage data")}
-          description={gt("Off. This build sends no usage data to T3 Code.")}
+          description={
+            usageDataOn
+              ? gt("On. This build sends anonymous usage data to T3 Code.")
+              : gt("Off. This build sends no usage data to T3 Code.")
+          }
         />
         <SettingsRow
           {...setting("open-source-licenses")}

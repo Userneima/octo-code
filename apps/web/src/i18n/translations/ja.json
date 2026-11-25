@@ -12973,5 +12973,9 @@
   "469edbe7e3ec0493": "The {year} holiday schedule is not available yet, so {year} runs Monday to Friday until it is.",
   "a5fa447649ab6011": "Only on China statutory workdays, make-up days included",
   "dc434cfb09584eaf": "China workdays at {time}",
-  "a7807005a90c330b": "China workdays at {time} {zone}"
+  "a7807005a90c330b": "China workdays at {time} {zone}",
+  "e7ed30f5d617f2f6": "Scheduled tasks paused",
+  "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
+  "8749389b0ad56cc7": "No date matches this rule, such as February 31. Change the day or month.",
+  "1f46d6368bc7a020": "On. This build sends anonymous usage data to T3 Code."
 }

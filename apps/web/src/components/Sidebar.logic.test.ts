@@ -17,6 +17,7 @@ import {
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   arrangeFoldersInProjectGroups,
+  shownProjectGroupFolders,
   groupChildThreadsByParent,
   planFolderThreadReorder,
   planProjectFolderDrop,
@@ -52,6 +53,7 @@ import {
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
@@ -2012,6 +2014,52 @@ describe("arrangeFoldersInProjectGroups", () => {
       ["work", ["b", "d"]],
       ["school", ["c"]],
       [null, ["a"]],
+    ]);
+  });
+});
+
+describe("shownProjectGroupFolders", () => {
+  const environmentId = EnvironmentId.make("env");
+  const thread = (id: string) => ({ environmentId, id: ThreadId.make(id) });
+  const key = (id: string) => scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
+  const folder = (projectKey: string, threadIds: readonly string[]) => ({
+    group: { projectKey },
+    threads: threadIds.map(thread),
+  });
+  const folders = [folder("a", ["a1", "a2"]), folder("b", ["b1"]), folder("c", ["c1"])];
+  const rowOrder = (
+    groups: ReadonlyArray<{ id: string; projectKeys: string[]; collapsed: boolean }>,
+    routeThreadKey: string | null,
+  ) =>
+    arrangeFoldersInProjectGroups(folders, groups).flatMap((section) =>
+      shownProjectGroupFolders(section, routeThreadKey).flatMap((entry) =>
+        entry.threads.map((row) => scopedThreadKey(scopeThreadRef(row.environmentId, row.id))),
+      ),
+    );
+
+  it("drops a closed group's folders from the row order, so a shift range skips them", () => {
+    const order = rowOrder([{ id: "work", projectKeys: ["b"], collapsed: true }], null);
+    expect(order).toEqual([key("a1"), key("a2"), key("c1")]);
+
+    useThreadSelectionStore.getState().clearSelection();
+    useThreadSelectionStore.getState().toggleThread(key("a1"));
+    useThreadSelectionStore.getState().rangeSelectTo(key("c1"), order);
+    expect([...useThreadSelectionStore.getState().selectedThreadKeys]).not.toContain(key("b1"));
+    useThreadSelectionStore.getState().clearSelection();
+  });
+
+  it("keeps the folder holding the open thread in a closed group", () => {
+    expect(rowOrder([{ id: "work", projectKeys: ["a", "b"], collapsed: true }], key("a2"))).toEqual(
+      [key("a1"), key("a2"), key("c1")],
+    );
+  });
+
+  it("lists open groups' rows in the order they are drawn", () => {
+    expect(rowOrder([{ id: "work", projectKeys: ["c"], collapsed: false }], null)).toEqual([
+      key("c1"),
+      key("a1"),
+      key("a2"),
+      key("b1"),
     ]);
   });
 });

@@ -181,11 +181,24 @@ export function cronUpcomingRuns(
   const parsed = Cron.parse(expression, timeZone);
   if (Result.isFailure(parsed)) return [];
   const runs: Date[] = [];
-  for (const run of Cron.sequence(parsed.success, from)) {
-    runs.push(run);
-    if (runs.length >= count) break;
+  // Cron.sequence throws when no date ever matches, such as February 31.
+  try {
+    for (const run of Cron.sequence(parsed.success, from)) {
+      runs.push(run);
+      if (runs.length >= count) break;
+    }
+  } catch {
+    return [];
   }
   return runs;
+}
+
+/** A well-formed rule that no calendar date matches, such as `0 9 31 2 *`. */
+export function cronNeverRuns(expression: string): boolean {
+  return (
+    isScheduledTaskCronExpression(expression) &&
+    cronUpcomingRuns(expression, undefined, new Date(), 1).length === 0
+  );
 }
 
 export function matchesScheduledTaskScope(
@@ -292,6 +305,15 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
       {
         title: resolve(msg("Invalid rule")),
         description: resolve(msg("Write five fields: minute hour day month weekday.")),
+      },
+    ];
+  if (draft.scheduleMode === "cron" && cronNeverRuns(draft.cronExpression))
+    return [
+      {
+        title: resolve(msg("Invalid rule")),
+        description: resolve(
+          msg("No date matches this rule, such as February 31. Change the day or month."),
+        ),
       },
     ];
   if (draft.scheduleMode !== "webhook") return [];

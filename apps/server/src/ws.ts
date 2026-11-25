@@ -38,6 +38,7 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  type ScheduledTask,
   type ScheduledTaskListResult,
   WorkflowRequestError,
   AuthSessionId,
@@ -135,6 +136,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import { withCheckDetailsFor } from "./scheduledTasks/CheckCommand.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1642,13 +1644,23 @@ export const layerWsRpc = (
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
-      const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
-        currentSession.scopes.includes(AuthOrchestrationOperateScope)
-          ? result
-          : {
-              ...result,
-              tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
-            };
+      const visibleTask = (task: ScheduledTask): ScheduledTask =>
+        withCheckDetailsFor(task, currentSession.scopes);
+      const withVisibleTaskDetails = (result: ScheduledTaskListResult): ScheduledTaskListResult => {
+        const operates = currentSession.scopes.includes(AuthOrchestrationOperateScope);
+        return {
+          ...result,
+          tasks: result.tasks.map((task) => {
+            if (operates) return visibleTask(task);
+            const { webhook: _webhook, ...rest } = task;
+            return visibleTask(rest);
+          }),
+        };
+      };
+      const withVisibleTask = <T extends { readonly task: ScheduledTask }>(result: T): T => ({
+        ...result,
+        task: visibleTask(result.task),
+      });
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
       const projectCommands: TaskFolders.ProjectCommands =
@@ -2445,11 +2457,13 @@ export const layerWsRpc = (
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
-          scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+          scheduledTasks.subscribeList().pipe(Stream.map(withVisibleTaskDetails)),
+        [WS_METHODS.scheduledTasksUpsert]: (input) =>
+          scheduledTasks.upsert(input).pipe(Effect.map(withVisibleTask)),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
+            Effect.map(withVisibleTask),
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -2458,10 +2472,12 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.runNow(input)),
+            Effect.map(withVisibleTask),
           ),
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
+            Effect.map(withVisibleTask),
           ),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3088,7 +3104,10 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.threadsMoveToProject]: (input) =>
           threadProjectMove.move(input).pipe(
-            Effect.map(({ movedThreadIds }) => ({ movedThreadIds })),
+            Effect.map(({ movedThreadIds, pausedScheduledTasks }) => ({
+              movedThreadIds,
+              pausedScheduledTasks,
+            })),
             Effect.mapError(
               (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
             ),
