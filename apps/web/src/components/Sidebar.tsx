@@ -3042,8 +3042,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canShareWithGuest: appAtomRegistry.get(
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              moveToProjectTargets: threadMoveToProjectTargets(threadRef),
+              // A moved child still nests under its parent, in the parent's project.
+              canTurnIntoProject: origin !== "child" && canTurnThreadIntoProject(threadRef),
+              moveToProjectTargets: origin === "child" ? [] : threadMoveToProjectTargets(threadRef),
               canRename: origin !== "search",
               supports: {
                 settlement: listPlacement,

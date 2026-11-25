@@ -1,6 +1,10 @@
 import appCss from "../index.css?inline";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -24,11 +28,13 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { canTurnThreadIntoProject, threadMoveToProjectTargets } from "../hooks/useThreadActions";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -43,6 +49,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useThreadActions", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
@@ -482,6 +489,15 @@ describe("sidebar thread menu", () => {
 
 describe("sidebar child threads", () => {
   it("lists only children you can continue, and gives them the thread menu", async () => {
+    using stack = new DisposableStack();
+    // Offered for listed rows; a moved child would still nest under its parent's project.
+    vi.mocked(canTurnThreadIntoProject).mockReturnValue(true);
+    vi.mocked(threadMoveToProjectTargets).mockReturnValue([{ id: "other", label: "Other" }]);
+    stack.defer(() => {
+      vi.mocked(canTurnThreadIntoProject).mockReset();
+      vi.mocked(threadMoveToProjectTargets).mockReset();
+      useThreadSelectionStore.getState().clearSelection();
+    });
     const activeProject = project("active");
     const parent = threadShell(activeProject.id, 0);
     const child = (id: string, title: string, creationSource: "mcp" | "provider") => {
@@ -538,12 +554,25 @@ describe("sidebar child threads", () => {
     expect(ids).toContain("archive");
     expect(ids).toContain("rename");
     expect(ids).not.toContain("pin");
+    expect(ids).not.toContain("move-to-project");
+    expect(ids).not.toContain("turn-into-project");
     expect(show.mock.lastCall?.[2]).toBe("mouse");
 
     row.element().focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("keyboard");
+
+    // The child sits inside its parent's row; a multi-selected parent must not take its menu.
+    useThreadSelectionStore.getState().toggleThread(scopedThreadKey(parentRef));
+    expect(useThreadSelectionStore.getState().hasSelection()).toBe(true);
+    await userEvent.click(row, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(3));
+    const childIds = (show.mock.lastCall![0] as ReadonlyArray<{ id: string }>).map(
+      (item) => item.id,
+    );
+    expect(childIds).toContain("rename");
+    expect(childIds).toContain("archive");
   });
 });
 

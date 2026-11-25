@@ -26,7 +26,11 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
-import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import {
+  childThreadParentRef,
+  getFallbackThreadIdAfterDelete,
+  pinOrderKeyBetween,
+} from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -467,7 +471,7 @@ export function useThreadActions() {
 
     const requestingRouteHref = router.state.location.href;
     const currentRouteThreadRef = getCurrentRouteThreadRef();
-    const shouldNavigateToDraft =
+    const archivingOpenThread =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
     const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
@@ -489,14 +493,24 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Archived",
       claim: action,
-      undo: () => unarchiveThread(threadRef, { navigate: shouldNavigateToDraft }),
+      undo: () => unarchiveThread(threadRef, { navigate: archivingOpenThread }),
       failureTitle: m(msg("Failed to undo archive")),
     });
 
-    if (shouldNavigateToDraft && router.state.location.href === requestingRouteHref) {
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
-      );
+    if (archivingOpenThread && router.state.location.href === requestingRouteHref) {
+      // A child returns to the conversation that started it, while that one is still around.
+      const parentRef = childThreadParentRef(thread);
+      const parent = parentRef === null ? null : readThreadShell(parentRef);
+      const navigationResult = await settlePromise(async () => {
+        if (parentRef !== null && parent !== null && parent.archivedAt === null) {
+          await router.navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(parentRef),
+          });
+        } else {
+          await handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId));
+        }
+      });
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }

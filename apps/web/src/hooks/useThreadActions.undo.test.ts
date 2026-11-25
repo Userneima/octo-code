@@ -68,13 +68,27 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
+  archivedAt: null as string | null,
+  delegatedFrom: null as { environmentId: string; threadId: string; title: string } | null,
+  lineage: {
+    rootThreadId: "thread",
+    parentThreadId: null as string | null,
+    relationshipToParent: "root" as "root" | "subagent",
+  },
 }));
+// Other loaded shells by thread id, such as a child's parent.
+const otherShells = vi.hoisted(() => new Map<string, { archivedAt: string | null }>());
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
-  readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  readThreadShell: (ref: { threadId: string }) =>
+    ref.threadId === "thread"
+      ? shellLoaded.current
+        ? threadShell
+        : null
+      : (otherShells.get(ref.threadId) ?? null),
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -128,6 +142,13 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  threadShell.lineage = {
+    rootThreadId: "thread",
+    parentThreadId: null,
+    relationshipToParent: "root",
+  };
+  threadShell.delegatedFrom = null;
+  otherShells.clear();
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -265,6 +286,54 @@ describe("archive navigation", () => {
     expect((await archived)._tag).toBe("Success");
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived" });
     expect(router.state.location.href).toBe(route.expected);
+  });
+});
+
+describe("archiving an open child", () => {
+  it.each([
+    { parent: { archivedAt: null }, expected: "parent" },
+    { parent: { archivedAt: "2026-01-01T00:00:00.000Z" }, expected: "draft" },
+    { parent: null, expected: "draft" },
+  ])("returns to $expected when the parent is $parent", async ({ parent, expected }) => {
+    threadShell.lineage = {
+      rootThreadId: "parent",
+      parentThreadId: "parent",
+      relationshipToParent: "subagent",
+    };
+    if (parent) otherShells.set("parent", parent);
+    router.state.location.href = "/undo-env/thread";
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    expect((await useThreadActions().archiveThread(target))._tag).toBe("Success");
+    if (expected === "parent") {
+      expect(router.navigate).toHaveBeenCalledExactlyOnceWith({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: target.environmentId, threadId: "parent" },
+      });
+      expect(router.state.location.href).toBe("/undo-env/thread");
+    } else {
+      expect(router.navigate).not.toHaveBeenCalled();
+      expect(router.state.location.href).toBe("/draft/project");
+    }
+  });
+});
+
+describe("archiving an open linked-environment child", () => {
+  it("returns to the delegating thread in its own environment", async () => {
+    threadShell.delegatedFrom = { environmentId: "hub-env", threadId: "parent", title: "Parent" };
+    otherShells.set("parent", { archivedAt: null });
+    router.state.location.href = "/undo-env/thread";
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    expect((await useThreadActions().archiveThread(target))._tag).toBe("Success");
+    expect(router.navigate).toHaveBeenCalledExactlyOnceWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: "hub-env", threadId: "parent" },
+    });
   });
 });
 

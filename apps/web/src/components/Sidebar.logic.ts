@@ -1597,6 +1597,18 @@ export function planFolderThreadReorder(input: {
   };
 }
 
+/** The thread that started a child: its subagent parent, or a linked environment's delegator. */
+export function childThreadParentRef(
+  thread: Pick<SidebarThreadSummary, "environmentId" | "lineage" | "delegatedFrom">,
+) {
+  return thread.lineage.relationshipToParent === "subagent" &&
+    thread.lineage.parentThreadId !== null
+    ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+    : thread.delegatedFrom != null
+      ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
+      : null;
+}
+
 /**
  * The child threads you can keep talking to (`delegate_task` and other app-started children),
  * by the sidebar key of the thread that started them, oldest first. A provider's own
@@ -1620,12 +1632,7 @@ export function groupChildThreadsByParent<
     ) {
       continue;
     }
-    const parentRef =
-      thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId !== null
-        ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
-        : thread.delegatedFrom != null
-          ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
-          : null;
+    const parentRef = childThreadParentRef(thread);
     if (parentRef === null) continue;
     const key = scopedThreadKey(parentRef);
     const children = byParent.get(key);
