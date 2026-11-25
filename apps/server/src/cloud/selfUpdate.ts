@@ -133,6 +133,13 @@ export function trackSwitchBlockReason(input: {
     : null;
 }
 
+/** Private fork builds (`-fork.N`) refuse in-app updates, which would install the official release over them. */
+export function forkBuildUpdateRefusal(serverVersion: string): string | undefined {
+  return /-fork\.\d+$/.test(serverVersion)
+    ? "This is a private fork build, so in-app updates are off. Run `t3 update` in a terminal to switch back to the official release."
+    : undefined;
+}
+
 export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
@@ -172,6 +179,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    const forkRefusal = forkBuildUpdateRefusal(packageJson.version);
+    if (forkRefusal !== undefined) {
+      return yield* failWith(forkRefusal);
+    }
     const policyRefusal = managedUpdateRefusal(
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,

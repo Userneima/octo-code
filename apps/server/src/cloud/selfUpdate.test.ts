@@ -583,3 +583,9 @@ it("a host crosses tracks only to a release that knows its whole database", () =
     }),
   ).toContain("Cannot confirm");
 });
+
+it("refuses in-app updates only on private fork builds", () => {
+  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12-fork.1")).toContain("t3 update");
+  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12")).toBeUndefined();
+  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12-nightly.20261125.5230")).toBeUndefined();
+});
