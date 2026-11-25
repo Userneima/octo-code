@@ -242,8 +242,10 @@ interface MessagesTimelineProps {
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor: AssistantCitationSourceAnchor | undefined,
   ) => boolean;
+  /** Fork: offered on the selection toolbar when the thread can start side chats. */
+  onSideChatAssistantText?: ((citation: AssistantCitation) => void) | undefined;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -370,6 +372,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
+  onSideChatAssistantText,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -453,6 +456,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...timelineListStateFor(listIdentityKey),
     findOpenAtOpening: findOpen,
   }));
+  // Fork: with auto-collapse off, turn and attempt folds start open and the sets hold closed ones.
+  const foldsOpenByDefault = !useClientSettings((settings) => settings.autoCollapseTimeline);
+  const withFoldOpen = <T,>(set: ReadonlySet<T>, id: T): ReadonlySet<T> => {
+    if (set.has(id) !== foldsOpenByDefault) return set;
+    const next = new Set(set);
+    if (foldsOpenByDefault) next.delete(id);
+    else next.add(id);
+    return next;
+  };
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
   );
@@ -645,7 +657,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ) {
       if (latestRun.runId === previousRunId) {
         if (observedLatestRun.status === "running" && latestRun.status === "interrupted") {
-          setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
+          setExpandedRunIds((existing) => withFoldOpen(existing, latestRun.runId));
         }
       } else {
         setExpandedRunIds((existing) => {
@@ -683,9 +695,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
     if (activeFindRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(activeFindRunId) ? previous : new Set(previous).add(activeFindRunId),
-      );
+      setExpandedRunIds((previous) => withFoldOpen(previous, activeFindRunId));
     }
   }
   // A cited response folded inside a turn opens its fold once per activation;
@@ -723,21 +733,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
     if (citedRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
-      );
+      setExpandedRunIds((previous) => withFoldOpen(previous, citedRunId));
     }
     const citedAttempt = citedEntry.attempt;
     if (citedAttempt?.status === "superseded") {
-      setExpandedAttemptIds((previous) =>
-        previous.has(citedAttempt.id) ? previous : new Set(previous).add(citedAttempt.id),
-      );
+      setExpandedAttemptIds((previous) => withFoldOpen(previous, citedAttempt.id));
     }
   }
-  const visibleExpandedRunIds =
-    !activeFindRunId || paintedExpandedRunIds.has(activeFindRunId)
-      ? paintedExpandedRunIds
-      : new Set(paintedExpandedRunIds).add(activeFindRunId);
+  const visibleExpandedRunIds = activeFindRunId
+    ? withFoldOpen(paintedExpandedRunIds, activeFindRunId)
+    : paintedExpandedRunIds;
 
   const activeFindAttemptId = activeFindMatch
     ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
@@ -746,15 +751,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (expandedFindAttemptId !== activeFindAttemptId) {
     setExpandedFindAttemptId(activeFindAttemptId);
     if (activeFindAttemptId) {
-      setExpandedAttemptIds((previous) =>
-        previous.has(activeFindAttemptId) ? previous : new Set(previous).add(activeFindAttemptId),
-      );
+      setExpandedAttemptIds((previous) => withFoldOpen(previous, activeFindAttemptId));
     }
   }
-  const visibleExpandedAttemptIds =
-    activeFindAttemptId && !paintedExpandedAttemptIds.has(activeFindAttemptId)
-      ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
-      : paintedExpandedAttemptIds;
+  const visibleExpandedAttemptIds = activeFindAttemptId
+    ? withFoldOpen(paintedExpandedAttemptIds, activeFindAttemptId)
+    : paintedExpandedAttemptIds;
 
   const isVisiblePendingApproval = (approval: PendingApproval) =>
     !heldApprovalRequestIds?.has(approval.requestId);
@@ -770,6 +772,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
+    foldsOpenByDefault,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,
@@ -1491,6 +1494,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 onCite={onCiteAssistantText}
+                onSideChat={onSideChatAssistantText}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

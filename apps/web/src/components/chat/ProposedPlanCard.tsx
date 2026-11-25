@@ -2,6 +2,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId } from "react";
 import { findRevealRef } from "./markdownFindContext";
+import { useFoldsStartOpen } from "./useTallEnoughToFold";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -56,7 +57,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(useFoldsStartOpen());
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [lastSavePath, setLastSavePath] = useState("");

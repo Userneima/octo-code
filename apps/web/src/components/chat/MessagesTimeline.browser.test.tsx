@@ -1,6 +1,7 @@
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { AudioPreview } from "../files/AudioPreview";
+import { HTML_RENDER_SELECTION_EVENT } from "../files/BrowserDocumentFrame";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import {
   ComposerContextId,
@@ -29,6 +30,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 
 import "~/index.css";
 
@@ -93,6 +96,14 @@ vi.mock(import("~/assets/assetUrls"), async (original) => {
         : actual.useAssetUrls(...args)) as typeof actual.useAssetUrls,
   };
 });
+
+vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: "about:blank",
+    expiresAt: Date.now() + 60 * 60_000,
+  }),
+}));
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const CREATED_AT = "2026-03-17T19:12:28.000Z";
@@ -224,6 +235,10 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
 }
+
+// Fork: these tests cover upstream's folds, which the fork turns on with autoCollapseTimeline.
+const UPSTREAM_FOLD_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, autoCollapseTimeline: true };
+__setClientSettingsForTests(UPSTREAM_FOLD_SETTINGS);
 
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
@@ -542,6 +557,21 @@ describe("MessagesTimeline messages", () => {
     const foldedHeight = long!.offsetHeight;
     await click(screen.button("Show full message"));
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
+  });
+
+  it("keeps long messages open by default and still folds them by hand", async () => {
+    setup();
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _restore = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(UPSTREAM_FOLD_SETTINGS),
+    };
+    const lines = Array.from({ length: 60 }, (_, index) => `Line ${index}`).join("\n");
+    await using screen = await renderTimeline([message(lines, {}, "long")]);
+    await vi.waitFor(() => expect(screen.buttons("Show less")).toHaveLength(1));
+    const body = screen.container.querySelector<HTMLElement>("[data-user-message-body]")!;
+    expect(body.dataset.userMessageCollapsed).toBe("false");
+    await click(screen.button("Show less"));
+    expect(body.dataset.userMessageCollapsed).toBe("true");
   });
 
   it("keeps the first and last message headings reachable from either end", async () => {
@@ -1364,6 +1394,30 @@ describe("MessagesTimeline citations", () => {
       .toBeVisible();
   });
 
+  it("sends selected reply text to a side chat, and offers no side chat where none can start", async () => {
+    const text = "Prove the graph is sound before the experiment";
+    const sideChats: string[] = [];
+    {
+      await using screen = await renderTimeline([message(text, { role: "assistant" }, "reply")], {
+        onCiteAssistantText: () => true,
+        onSideChatAssistantText: (citation) => sideChats.push(citation.text),
+      });
+      await userEvent.tripleClick(screen.getByText(text));
+      await page.getByRole("button", { name: "Ask about the selection in a side chat" }).click();
+      expect(sideChats).toEqual([text]);
+    }
+    await using screen = await renderTimeline([message(text, { role: "assistant" }, "reply")], {
+      onCiteAssistantText: () => true,
+    });
+    await userEvent.tripleClick(screen.getByText(text));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+    expect(
+      page.getByRole("button", { name: "Ask about the selection in a side chat" }).elements(),
+    ).toHaveLength(0);
+  });
+
   it("lands a citation present at mount under StrictMode", async () => {
     await using _screen = await renderElement(
       <StrictMode>
@@ -1493,6 +1547,57 @@ describe("MessagesTimeline citations", () => {
     );
     await expect.element(screen.getByText("the cited answer")).toBeVisible();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("cites the selection an HTML render reports from its frame", async () => {
+    const onCiteAssistantText = vi.fn(() => true);
+    const listRef = createRef<LegendListRef | null>();
+    const htmlRender: Entry = {
+      id: "render",
+      kind: "html-render",
+      createdAt: CREATED_AT,
+      runId: null,
+      htmlRender: { attachmentId: "page.html", title: "Report", height: 2000 },
+    };
+    await using screen = await renderTimeline(
+      [message("Show a report", {}, "question"), htmlRender],
+      { onCiteAssistantText, listRef, liveFollowEnabled: false },
+    );
+    const frame = (await screen.getByTitle("Report").findElement()) as HTMLIFrameElement;
+    const viewport = frame.closest<HTMLElement>("[data-assistant-citation-viewport]")!;
+    await listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    await vi.waitFor(() =>
+      expect(frame.getBoundingClientRect().top).toBeGreaterThan(
+        viewport.getBoundingClientRect().top,
+      ),
+    );
+    // The selection starts in view, but its last line sits below the chat viewport.
+    const below = viewport.getBoundingClientRect().bottom - frame.getBoundingClientRect().top + 100;
+
+    frame.focus();
+    frame.dispatchEvent(
+      new CustomEvent(HTML_RENDER_SELECTION_EVENT, {
+        bubbles: true,
+        detail: {
+          text: "Quoted words",
+          rect: { left: 8, top: below, right: 120, bottom: below + 20 },
+          bounds: { left: 8, top: 8, right: 300, bottom: below + 20 },
+        },
+      }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+
+    expect(onCiteAssistantText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: "render",
+        text: "Quoted words",
+        start: 0,
+        end: "Quoted words".length,
+        prefix: "",
+        suffix: "",
+      }),
+      undefined,
+    );
   });
 });
 
