@@ -480,6 +480,73 @@ describe("sidebar thread menu", () => {
   });
 });
 
+describe("sidebar child threads", () => {
+  it("lists only children you can continue, and gives them the thread menu", async () => {
+    const activeProject = project("active");
+    const parent = threadShell(activeProject.id, 0);
+    const child = (id: string, title: string, creationSource: "mcp" | "provider") => {
+      const shell = makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        id: ThreadId.make(id),
+        projectId: activeProject.id,
+        title,
+        lineage: {
+          rootThreadId: parent.id,
+          parentThreadId: parent.id,
+          relationshipToParent: "subagent",
+        },
+      });
+      return { ...shell, source: { ...shell.source, creationSource } };
+    };
+    const parentRef = { environmentId: activeProject.environmentId, threadId: parent.id };
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      parent,
+      child("delegated", "Delegated child", "mcp"),
+      child("native", "Native child", "provider"),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: parentRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: parentRef,
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const line = screen.getByTestId("sidebar-child-threads-line");
+    await expect.element(line).toHaveTextContent("1 subagent");
+    await userEvent.click(line);
+    const row = screen.getByTestId("sidebar-child-thread");
+    await expect.element(row).toHaveTextContent("Delegated child");
+    expect(screen.getByText("Native child").elements()).toHaveLength(0);
+
+    await userEvent.click(row, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const ids = (show.mock.lastCall![0] as ReadonlyArray<{ id: string }>).map((item) => item.id);
+    expect(ids).toContain("archive");
+    expect(ids).toContain("rename");
+    expect(ids).not.toContain("pin");
+    expect(show.mock.lastCall?.[2]).toBe("mouse");
+
+    row.element().focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    expect(show.mock.lastCall?.[2]).toBe("keyboard");
+  });
+});
+
 describe("sidebar settled pagination", () => {
   it("keeps the viewport in place when showing more settled threads", async () => {
     using stack = new DisposableStack();

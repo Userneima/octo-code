@@ -21,6 +21,7 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
+  isProviderNativeSubagentThread,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
@@ -1597,18 +1598,28 @@ export function planFolderThreadReorder(input: {
 }
 
 /**
- * Subagent threads (a provider's own or a `delegate_task` child) by the sidebar key of the
- * thread that started them, oldest first. Archived children are left out.
+ * The child threads you can keep talking to (`delegate_task` and other app-started children),
+ * by the sidebar key of the thread that started them, oldest first. A provider's own
+ * subagents take no messages, so they stay in the parent's timeline and lineage panel only.
+ * Archived children are left out.
  */
 export function groupChildThreadsByParent<
   TThread extends Pick<
     SidebarThreadSummary,
     "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
-  >,
+  > & { readonly source: Pick<SidebarThreadSummary["source"], "creationSource"> },
 >(threads: readonly TThread[]): ReadonlyMap<string, readonly TThread[]> {
   const byParent = new Map<string, TThread[]>();
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
+    if (
+      isProviderNativeSubagentThread({
+        lineage: thread.lineage,
+        creationSource: thread.source.creationSource,
+      })
+    ) {
+      continue;
+    }
     const parentRef =
       thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId !== null
         ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)

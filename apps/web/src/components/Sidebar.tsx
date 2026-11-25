@@ -2961,32 +2961,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadRef: ScopedThreadRef,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      fromSearch = false,
+      // Search results and child rows are not selectable list rows.
+      origin: "row" | "search" | "child" = "row",
     ) => {
       void (async () => {
         const api = readLocalApi();
         if (!api) return;
         const threadKey = scopedThreadKey(threadRef);
         const selectionState = useThreadSelectionStore.getState();
-        // Search results are not selectable rows, so they always act on their own thread.
+        // Search results and child rows are not selectable, so they always act on their own thread.
         if (
-          !fromSearch &&
+          origin === "row" &&
           selectionState.hasSelection() &&
           selectionState.selectedThreadKeys.has(threadKey)
         ) {
           await handleMultiSelectContextMenu(position, source);
           return;
         }
-        // Search results also reach threads in collapsed shelves, which are not rendered rows.
+        // Search results also reach threads in collapsed shelves, which are not rendered rows,
+        // and child rows list threads the list itself leaves out.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          (origin === "child"
+            ? threads.find((candidate) => threadShellKey(candidate) === threadKey)
+            : undefined);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        // Pinning, settling and snoozing place a row in the list, which never lists a child.
+        const listPlacement = origin !== "child" && configLoaded;
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
@@ -3037,12 +3044,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               moveToProjectTargets: threadMoveToProjectTargets(threadRef),
-              canRename: !fromSearch,
+              canRename: origin !== "search",
               supports: {
-                settlement: configLoaded,
-                autoSettleOptOut: supportsAutoSettleOptOut,
-                snooze: configLoaded,
-                pinning: configLoaded,
+                settlement: listPlacement,
+                autoSettleOptOut: listPlacement && supportsAutoSettleOptOut,
+                snooze: listPlacement,
+                pinning: listPlacement,
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
@@ -3304,7 +3311,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const handleSearchResultContextMenu = useStableCallback(
     (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
-      handleThreadContextMenu(threadRef, position, source, true),
+      handleThreadContextMenu(threadRef, position, source, "search"),
+  );
+  const handleChildThreadContextMenu = useStableCallback(
+    (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
+      handleThreadContextMenu(threadRef, position, source, "child"),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
@@ -4010,6 +4021,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     parentKey={threadKey}
                                     isActive={routeThreadKey === childKey}
                                     onActivate={navigateToThread}
+                                    onContextMenu={handleChildThreadContextMenu}
+                                    isRenaming={renamingThreadKey === childKey}
+                                    renamingTitle={
+                                      renamingThreadKey === childKey ? renamingTitle : ""
+                                    }
+                                    onRenameTitleChange={setRenamingTitle}
+                                    onCommitRename={commitThreadRename}
+                                    onCancelRename={cancelThreadRename}
                                   />
                                 );
                               })

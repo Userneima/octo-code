@@ -4,16 +4,18 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useEffect } from "react";
 
 import { cn } from "~/lib/utils";
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadFamilies } from "../../state/threads";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { ThreadRenameInput } from "./SidebarThreadRow";
 
 type ChildDot = ReturnType<typeof resolveSidebarFolderDot>;
 
@@ -127,16 +129,53 @@ export const SidebarChildThreadsLine = memo(function SidebarChildThreadsLine(pro
   );
 });
 
-/** A subagent listed under the row that started it, indented one level, with its status dot. */
+/**
+ * A child thread listed under the row that started it, indented one level, with its status dot.
+ * Its context menu is the thread menu every row has, so it can be archived, renamed or copied.
+ */
 export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: {
   thread: EnvironmentThreadShell;
   parentKey: string;
   isActive: boolean;
   onActivate: (threadRef: ScopedThreadRef) => void;
+  onContextMenu: (
+    threadRef: ScopedThreadRef,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => void;
+  isRenaming: boolean;
+  renamingTitle: string;
+  onRenameTitleChange: (title: string) => void;
+  onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
+  onCancelRename: () => void;
 }) {
   const { thread } = props;
-  const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const threadKey = scopedThreadKey(threadRef);
   const dot = useChildThreadsDot([thread]);
+  const rowClassName = cn(
+    "flex h-7 w-full items-center gap-2 rounded-md ps-12 pe-2.5 text-left text-xs outline-none",
+    props.isActive ? "bg-sidebar-row-active text-sidebar-foreground" : "text-sidebar-foreground/80",
+  );
+  if (props.isRenaming) {
+    return (
+      <li className="list-none">
+        <div
+          data-testid="sidebar-child-thread"
+          data-sidebar-row={threadKey}
+          className={rowClassName}
+        >
+          <StatusDot dot={dot} />
+          <ThreadRenameInput
+            title={props.renamingTitle}
+            onTitleChange={props.onRenameTitleChange}
+            onCommit={() => props.onCommitRename(threadRef, props.renamingTitle)}
+            onCancel={props.onCancelRename}
+          />
+        </div>
+      </li>
+    );
+  }
   return (
     <li className="list-none">
       <button
@@ -145,12 +184,19 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
         data-sidebar-row={threadKey}
         data-sidebar-parent={props.parentKey}
         aria-current={props.isActive ? "page" : undefined}
-        onClick={() => props.onActivate(scopeThreadRef(thread.environmentId, thread.id))}
+        onClick={() => props.onActivate(threadRef)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          props.onContextMenu(
+            threadRef,
+            { x: event.clientX, y: event.clientY },
+            contextMenuSourceOf(event),
+          );
+        }}
+        onKeyDown={openContextMenuFromKeyboard}
         className={cn(
-          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-md ps-12 pe-2.5 text-left text-xs outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          props.isActive
-            ? "bg-sidebar-row-active text-sidebar-foreground"
-            : "text-sidebar-foreground/80",
+          rowClassName,
+          "cursor-pointer hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )}
       >
         <StatusDot dot={dot} />
