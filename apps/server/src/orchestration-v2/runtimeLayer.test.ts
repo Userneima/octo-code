@@ -15040,17 +15040,57 @@ it.layer(layerThreadProjectMoveTest)("moving a thread to another project", (it) 
     }),
   );
 
+  it.effect("moves a No project thread out of its own folder into a project", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { target } = yield* setup("from-scratch");
+      if (Option.isNone(yield* projects.getById(MOVE_SCRATCH_PROJECT_ID))) {
+        yield* projects.create({
+          commandId: CommandId.make("move-from-scratch-project"),
+          projectId: MOVE_SCRATCH_PROJECT_ID,
+          title: "No project",
+          workspaceRoot: "/tmp/runtime-layer-move-scratch",
+        });
+      }
+      const threadId = ThreadId.make("move-from-scratch-chat");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-from-scratch-chat-create"),
+        threadId,
+        projectId: MOVE_SCRATCH_PROJECT_ID,
+        title: "Scratch chat",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-move-scratch/2026-01-01-chat",
+      });
+
+      yield* move.move({ threadId, projectId: target });
+
+      const shell = yield* shellOf(threadId);
+      assert.equal(shell?.projectId, target);
+      assert.isNull(shell?.worktreePath);
+    }),
+  );
+
   it.effect("refuses No project as the target", () =>
     Effect.gen(function* () {
       const move = yield* ThreadProjectMove.ThreadProjectMove;
       const projects = yield* ProjectService.ProjectService;
       const { source, threadId } = yield* setup("scratch");
-      yield* projects.create({
-        commandId: CommandId.make("move-scratch-project"),
-        projectId: MOVE_SCRATCH_PROJECT_ID,
-        title: "No project",
-        workspaceRoot: "/tmp/runtime-layer-move-scratch",
-      });
+      if (Option.isNone(yield* projects.getById(MOVE_SCRATCH_PROJECT_ID))) {
+        yield* projects.create({
+          commandId: CommandId.make("move-scratch-project"),
+          projectId: MOVE_SCRATCH_PROJECT_ID,
+          title: "No project",
+          workspaceRoot: "/tmp/runtime-layer-move-scratch",
+        });
+      }
 
       const error = yield* move
         .move({ threadId, projectId: MOVE_SCRATCH_PROJECT_ID })

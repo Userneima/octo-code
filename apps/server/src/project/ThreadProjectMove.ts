@@ -3,6 +3,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ProjectId,
+  type ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -126,15 +127,31 @@ const make = Effect.gen(function* () {
         Effect.mapError(fail("Could not read the thread's subagents.")),
       );
       const moveSet = threadProjectMoveSet(thread, [...family.threads, ...family.archivedThreads]);
+      // A live provider session keeps the folder it opened in, so each one is closed and the
+      // next turn opens a new session (resuming the conversation) in the target root.
+      const liveSessions = new Map<ThreadId, ReadonlyArray<ProviderSessionId>>();
       for (const candidate of moveSet) {
         const records = yield* threads
-          .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+          .getThreadRecords(
+            candidate.id,
+            ["runs", "runtimeRequests", "providerSessions", "providerThreads"],
+            { turnItemTypes: [] },
+          )
           .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-        if (threadHasUnfinishedWork(records)) {
+        if (
+          threadHasUnfinishedWork(records) ||
+          records.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
+        ) {
           return yield* new ThreadProjectMoveError({
             reason: `"${candidate.title}" is still working. Stop it first, then move the thread.`,
           });
         }
+        liveSessions.set(
+          candidate.id,
+          records.providerSessions
+            .filter((session) => session.status !== "stopped" && session.status !== "error")
+            .map((session) => session.id),
+        );
       }
 
       const movedThreadIds = moveSet.map((candidate) => candidate.id);
@@ -146,6 +163,17 @@ const make = Effect.gen(function* () {
           // The parent moves last, so a retry after a partial move still finds the children left.
           let last = { commandId: CommandId.make("thread-project-move:none"), sequence: 0 };
           for (const candidate of moveSet) {
+            for (const providerSessionId of liveSessions.get(candidate.id) ?? []) {
+              yield* threads
+                .dispatch({
+                  type: "provider-session.detach",
+                  commandId: CommandId.make(`thread-project-move:${yield* random.uuidV4()}`),
+                  threadId: candidate.id,
+                  providerSessionId,
+                  reason: "Thread moved to another project.",
+                })
+                .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+            }
             const commandId = CommandId.make(`thread-project-move:${yield* random.uuidV4()}`);
             const { sequence } = yield* threads
               .dispatch({
