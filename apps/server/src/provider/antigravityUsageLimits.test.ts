@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
+  AntigravityKeyringError,
   decodeGoKeyringSecret,
   makeAntigravityUsageProbe,
   readWindowsCliCredential,
@@ -72,6 +73,8 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     missingToken?: boolean;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
     keyringSecret?: string;
+    /** The keyring read fails instead of returning `keyringSecret`. */
+    keyringFails?: boolean;
     /** Reads the OS keyring instead of `keyringSecret`. */
     nativeKeyring?: boolean;
   } = {},
@@ -137,12 +140,19 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
       ),
     ),
   );
+  let keyringReads = 0;
+  const readKeyringSecret = Effect.suspend(() => {
+    keyringReads++;
+    return options.keyringFails
+      ? Effect.fail(new AntigravityKeyringError({ cause: new Error("keychain denied") }))
+      : Effect.succeed(options.keyringSecret);
+  });
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: options.authMethod ?? "oauth-personal",
-    ...(options.nativeKeyring ? {} : { readKeyringSecret: Effect.succeed(options.keyringSecret) }),
+    ...(options.nativeKeyring ? {} : { readKeyringSecret }),
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
-  return { ...usage, requests, writeToken, tokenPath };
+  return { ...usage, requests, writeToken, tokenPath, keyringReads: () => keyringReads };
 });
 
 describe("Antigravity subscription limits", () => {
@@ -691,20 +701,64 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect("reads a Google account keyring sign-in when the profile has none", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")));
+      const keyringSecret = JSON.stringify({
+        token: { access_token: "access-token", refresh_token: "r", expiry: "2026-10-09T14:00:00Z" },
+      });
+      // The CLI authenticates oauth-personal turns from the keyring when the profile has no file.
+      const personal = yield* fixture({
+        missingToken: true,
+        userId: "google-user-1",
+        keyringSecret,
+      });
+      const limits = yield* personal.probe;
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows).toHaveLength(4);
+      expect(limits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(personal.keyringReads()).toBe(1);
+      expect(personal.requests.some((request) => request.url.endsWith("/token"))).toBe(false);
+
+      const nothing = yield* fixture({ missingToken: true });
+      expect((yield* nothing.probe).unavailable).toEqual({
+        reason: "unsupported",
+        message: "Sign in with Google to see Antigravity limits.",
+      });
+      expect(nothing.requests).toEqual([]);
+
+      // A denied or missing keyring is not retried as a failed probe.
+      const denied = yield* fixture({ missingToken: true, keyringFails: true });
+      const deniedLimits = yield* denied.probe;
+      expect(deniedLimits.unavailable?.reason).toBe("unsupported");
+      expect(deniedLimits.unavailable?.message).toMatch(/system keyring/);
+      expect(denied.requests).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("prefers the profile's own Google sign-in over the shared keyring entry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { probe, tokenPath, keyringReads } = yield* fixture({
+        missingToken: true,
+        keyringSecret: JSON.stringify({ token: { access_token: "other-account-token" } }),
+      });
+      yield* fs.writeFileString(
+        path.join(path.dirname(tokenPath), "antigravity-oauth-token"),
+        JSON.stringify({ token: { access_token: "access-token", expiry: "2099-01-01T00:00:00Z" } }),
+      );
+      // The fixture's HTTP client rejects any bearer other than `access-token`.
+      expect((yield* probe).unavailable).toBeUndefined();
+      expect(keyringReads()).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("reads a Gemini Enterprise keyring sign-in and reports when it has expired", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")));
       const keyringSecret = (expiry: string) =>
         JSON.stringify({ token: { access_token: "access-token", refresh_token: "r", expiry } });
-      // Google account instances keep their own sign-in; the shared entry belongs to another app.
-      const personal = yield* fixture({
-        missingToken: true,
-        keyringSecret: keyringSecret("2026-10-09T14:00:00Z"),
-      });
-      expect((yield* personal.probe).unavailable?.message).toBe(
-        "Sign in with Google to see Antigravity limits.",
-      );
-      expect(personal.requests).toEqual([]);
 
       const signedIn = yield* fixture({
         authMethod: "oauth-business",

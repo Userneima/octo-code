@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -41,7 +42,8 @@ const TokenFile = Schema.Struct({
   project_id: Schema.optional(Schema.String),
 });
 // The 1.5.x CLI never writes acp_token.json: it keeps its sign-in in the OS keyring, or in
-// antigravity-oauth-token without one or when T3 bypasses the keyring. It stores no OAuth client, so T3 cannot refresh it.
+// antigravity-oauth-token without one or when it believes it runs over SSH. It stores no OAuth
+// client, so T3 cannot refresh it.
 const CliToken = Schema.Struct({
   token: Schema.Struct({
     access_token: Schema.NonEmptyString,
@@ -157,7 +159,7 @@ export function decodeGoKeyringSecret(secret: ArrayLike<number>): string {
   return text;
 }
 
-class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
+export class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
   "AntigravityKeyringError",
   { cause: Schema.Defect() },
 ) {
@@ -359,12 +361,28 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     let projectId: string | undefined;
     if (!(yield* fs.exists(tokenPath))) {
       cached = undefined;
-      // Google account instances bypass the keyring, whose one entry every profile shares.
-      const stored = (yield* fs.exists(cliTokenPath))
-        ? yield* fs.readFileString(cliTokenPath)
-        : input.authMethod === "oauth-business"
-          ? yield* readKeyringSecret
-          : undefined;
+      // Mirrors the CLI's ChainedAuth: the profile's own sign-in first, then the OS keyring entry.
+      // T3's SSH_CONNECTION only makes a new Google sign-in land in the profile; an existing keyring
+      // sign-in still authenticates turns. That entry is shared, so every Google account instance
+      // without its own sign-in reports the same account, as its turns also run on it.
+      let stored: string | undefined;
+      if (yield* fs.exists(cliTokenPath)) {
+        stored = yield* fs.readFileString(cliTokenPath);
+      } else if (input.authMethod === "oauth-business") {
+        stored = yield* readKeyringSecret;
+      } else {
+        const keyring = yield* Effect.result(readKeyringSecret);
+        if (Result.isFailure(keyring)) {
+          // Not probeFailed: its recovery retries could re-raise a denied keychain prompt.
+          return makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message:
+              "Could not read Antigravity's sign-in from the system keyring. Sign in with Google, or refresh provider status to retry.",
+          });
+        }
+        stored = keyring.success;
+      }
       if (stored === undefined) {
         return makeUnavailableUsageLimits({
           checkedAt,
