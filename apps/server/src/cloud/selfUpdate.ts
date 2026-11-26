@@ -35,6 +35,12 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
+  findNewestLocalForkBuild,
+  forkReleaseDir,
+  isForkBuildVersion,
+  stageLocalForkBuild,
+} from "./forkLocalBuild.ts";
+import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
   pinnedRuntimePaths,
@@ -67,6 +73,14 @@ export class ServerSelfUpdate extends Context.Service<
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
+    /** On a fork build, the newest newer fork build in `releaseDir` (default: the fork's release folder). */
+    readonly findForkLocalBuild: (input?: {
+      readonly releaseDir?: string | undefined;
+    }) => Effect.Effect<{ readonly version: string } | null>;
+    /** Unpacks that build and updates to it in place, like `update`. */
+    readonly installForkLocalBuild: (input?: {
+      readonly releaseDir?: string | undefined;
+    }) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
 
@@ -133,14 +147,33 @@ export function trackSwitchBlockReason(input: {
     : null;
 }
 
-/** Private fork builds (`-fork.N`) refuse in-app updates, which would install the official release over them. */
-export function forkBuildUpdateRefusal(serverVersion: string): string | undefined {
-  return /-fork\.\d+$/.test(serverVersion)
-    ? "This is a private fork build, so in-app updates are off. Run `t3 update` in a terminal to switch back to the official release."
-    : undefined;
+/**
+ * Private fork builds (`-fork.N`) refuse in-app updates to anything but another fork build already
+ * unpacked on this machine: an official release would replace the fork, and a fork build has no
+ * release server to download from.
+ */
+export function forkBuildUpdateRefusal(
+  serverVersion: string,
+  target?: { readonly version: string; readonly localRuntimeReady: boolean },
+): string | undefined {
+  if (!isForkBuildVersion(serverVersion)) return undefined;
+  if (target === undefined || !isForkBuildVersion(target.version)) {
+    return "This is a private fork build, so in-app updates are off. Run `t3 update` in a terminal to switch back to the official release.";
+  }
+  return target.localRuntimeReady
+    ? undefined
+    : `t3@${target.version} is not built on this machine. Build it with fork/scripts/build-mac.sh first.`;
 }
 
-export const make = Effect.fn("cloud.server_self_update.make")(function* () {
+/** Fork builds update only from runtimes already on disk; this client fails any request it is handed. */
+const offlineHttpClient = HttpClient.make((request) =>
+  Effect.die(`A fork build update tried to reach ${request.url}.`),
+);
+
+export const make = Effect.fn("cloud.server_self_update.make")(function* (
+  options: { readonly serverVersion?: string } = {},
+) {
+  const serverVersion = options.serverVersion ?? packageJson.version;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const desktopAppUpdate = yield* DesktopAppUpdate.DesktopAppUpdate;
   const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -170,18 +203,28 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const crossesTrackUnsafely = (input: ServerSelfUpdateInput) =>
     trackSwitchBlockReason({
-      serverVersion: packageJson.version,
+      serverVersion,
       targetVersion: input.targetVersion,
       targetDatabaseMigration: input.targetDatabaseMigration,
       databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
     });
 
+  const defaultForkReleaseDir = yield* forkReleaseDir;
+  const localBuildServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Architecture, arch),
+    );
+
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
-    const forkRefusal = forkBuildUpdateRefusal(packageJson.version);
-    if (forkRefusal !== undefined) {
-      return yield* failWith(forkRefusal);
+    const forkBuild = isForkBuildVersion(serverVersion);
+    if (forkBuild && !isForkBuildVersion(input.targetVersion.trim())) {
+      return yield* failWith(forkBuildUpdateRefusal(serverVersion) ?? "");
     }
     const policyRefusal = managedUpdateRefusal(
       policy.document,
@@ -224,6 +267,24 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
 
     return yield* Effect.gen(function* () {
+      if (forkBuild) {
+        const localRuntimeReady = yield* localBuildServices(
+          stageLocalForkBuild({
+            baseDir: serverConfig.baseDir,
+            releaseDir: defaultForkReleaseDir,
+            version: targetVersion,
+          }),
+        ).pipe(
+          Effect.mapError((error) =>
+            failWith(`Could not unpack the local build t3@${targetVersion}.`, error),
+          ),
+        );
+        const refusal = forkBuildUpdateRefusal(serverVersion, {
+          version: targetVersion,
+          localRuntimeReady,
+        });
+        if (refusal !== undefined) return yield* failWith(refusal);
+      }
       yield* reportProgress("downloading");
       const paths = yield* ensurePinnedRuntimeInstalled({
         baseDir: serverConfig.baseDir,
@@ -231,11 +292,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         fs,
         path,
         runner,
-        httpClient,
+        httpClient: forkBuild ? offlineHttpClient : httpClient,
         platform,
         arch,
-        releaseBaseUrl,
-        requirePublishedRelease: mirror !== undefined,
+        releaseBaseUrl: forkBuild ? undefined : releaseBaseUrl,
+        requirePublishedRelease: !forkBuild && mirror !== undefined,
         validate: (runtime) =>
           runStagedServicePreflight({
             runner,
@@ -303,8 +364,46 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }).pipe(Effect.onError(() => Ref.set(inFlight, false)));
   });
 
+  const findForkLocalBuild: ServerSelfUpdate["Service"]["findForkLocalBuild"] = Effect.fn(
+    "cloud.server_self_update.find_fork_local_build",
+  )(function* (input = {}) {
+    if (!isForkBuildVersion(serverVersion)) return null;
+    const version = yield* localBuildServices(
+      findNewestLocalForkBuild({
+        releaseDir: input.releaseDir ?? defaultForkReleaseDir,
+        currentVersion: serverVersion,
+      }),
+    );
+    return version === undefined ? null : { version };
+  });
+
+  const installForkLocalBuild: ServerSelfUpdate["Service"]["installForkLocalBuild"] = Effect.fn(
+    "cloud.server_self_update.install_fork_local_build",
+  )(function* (input = {}) {
+    if (!isForkBuildVersion(serverVersion)) {
+      return yield* failWith("Only a private fork build installs local builds.");
+    }
+    const releaseDir = input.releaseDir ?? defaultForkReleaseDir;
+    const found = yield* findForkLocalBuild({ releaseDir });
+    if (found === null) {
+      return yield* failWith(
+        `${releaseDir} has no fork build newer than t3@${serverVersion}. Build one with fork/scripts/build-mac.sh first.`,
+      );
+    }
+    yield* localBuildServices(
+      stageLocalForkBuild({ baseDir: serverConfig.baseDir, releaseDir, version: found.version }),
+    ).pipe(
+      Effect.mapError((error) =>
+        failWith(`Could not unpack the local build t3@${found.version}.`, error),
+      ),
+    );
+    return yield* update({ targetVersion: found.version });
+  });
+
   return ServerSelfUpdate.of({
     update,
+    findForkLocalBuild,
+    installForkLocalBuild,
     commitDesktopUpdate: Effect.fn("ServerSelfUpdate.commitDesktopUpdate")(
       function (requestId, onHandoffAccepted) {
         return desktopAppUpdate.commit(requestId, onHandoffAccepted);

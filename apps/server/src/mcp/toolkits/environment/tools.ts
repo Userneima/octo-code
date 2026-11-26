@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
+import * as ServerSelfUpdate from "../../../cloud/selfUpdate.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -36,6 +37,7 @@ const shared = {
     ServerEnvironment.ServerEnvironment,
     Settings.ServerSettingsService,
     ThreadCommandExecutor.ThreadCommandExecutor,
+    ServerSelfUpdate.ServerSelfUpdate,
   ],
 };
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
@@ -67,4 +69,22 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);
-export const EnvironmentToolkit = Toolkit.make(EnvironmentReadTool, EnvironmentPreferencesTool);
+const EnvironmentInstallLocalBuildTool = Tool.make("t3_environment_install_local_build", {
+  ...shared,
+  description:
+    "Fork builds only: install the newest local fork build (release folder or `releaseDir`) newer than this server. Restarts the server; running turns, this one included, continue after. Never downloads.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    releaseDir: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Folder holding `<version>/t3-<version>-<platform>.tar.gz`.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({ targetVersion: Schema.String }),
+}).annotate(Tool.Destructive, true);
+export const EnvironmentToolkit = Toolkit.make(
+  EnvironmentReadTool,
+  EnvironmentPreferencesTool,
+  EnvironmentInstallLocalBuildTool,
+);

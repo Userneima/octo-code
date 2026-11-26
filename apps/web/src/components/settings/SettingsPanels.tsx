@@ -40,6 +40,7 @@ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../..
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
+import { ForkLocalBuildRow } from "./ForkLocalBuildRow";
 import { OpenAtLoginSettingsRow } from "./OpenAtLoginSettingsRow";
 import {
   canCheckForUpdate,
@@ -2601,6 +2602,9 @@ export function AboutSettingsPanel() {
               description={gt("Current version of the application.")}
             />
           </>
+        )}
+        {primaryEnvironmentId === null ? null : (
+          <ForkLocalBuildRow environmentId={primaryEnvironmentId} />
         )}
         <MobileAppSettingsRow />
         {primaryEnvironmentId === null ? null : (

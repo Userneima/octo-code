@@ -4,6 +4,7 @@ import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
@@ -35,6 +36,10 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly serverVersion?: string;
+  readonly forkReleaseDir?: string;
+  /** The version the staged runtime's preflight reports. */
+  readonly preflightVersion?: string;
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
@@ -120,8 +125,16 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         preflightProtocols.push(named);
         const result =
           options.preflight === "blocked"
-            ? { status: "blocked", version: "1.1.0", reason: "local update required" }
-            : { status: "ready", version: "1.1.0", launcherProtocol: Number(named) };
+            ? {
+                status: "blocked",
+                version: options.preflightVersion ?? "1.1.0",
+                reason: "local update required",
+              }
+            : {
+                status: "ready",
+                version: options.preflightVersion ?? "1.1.0",
+                launcherProtocol: Number(named),
+              };
         return {
           stdout: JSON.stringify(result),
           stderr: "",
@@ -150,7 +163,9 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   const config = yield* ServerConfig.ServerConfig.pipe(
     Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
   );
-  const selfUpdate = yield* ServerSelfUpdate.make().pipe(
+  const selfUpdate = yield* ServerSelfUpdate.make(
+    options.serverVersion === undefined ? {} : { serverVersion: options.serverVersion },
+  ).pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(ServiceLauncherClient.ServiceLauncherClient, launcher),
     Effect.provideService(
@@ -170,6 +185,17 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
       Layer.merge(
         ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
         ManagedPolicy.layerTest(options.policy),
+      ).pipe(
+        Layer.merge(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env:
+                options.forkReleaseDir === undefined
+                  ? {}
+                  : { T3CODE_FORK_RELEASE_DIR: options.forkReleaseDir },
+            }),
+          ),
+        ),
       ),
     ),
   );
@@ -584,8 +610,128 @@ it("a host crosses tracks only to a release that knows its whole database", () =
   ).toContain("Cannot confirm");
 });
 
-it("refuses in-app updates only on private fork builds", () => {
-  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12-fork.1")).toContain("t3 update");
-  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12")).toBeUndefined();
-  expect(ServerSelfUpdate.forkBuildUpdateRefusal("0.1.12-nightly.20261125.5230")).toBeUndefined();
+it("lets a fork build update only to a fork build already unpacked on this machine", () => {
+  const refusal = ServerSelfUpdate.forkBuildUpdateRefusal;
+  expect(refusal("0.1.12-fork.1")).toContain("t3 update");
+  expect(refusal("0.1.12-fork.1", { version: "0.1.13", localRuntimeReady: true })).toContain(
+    "t3 update",
+  );
+  expect(
+    refusal("0.1.12-fork.1", { version: "0.1.12-fork.2", localRuntimeReady: false }),
+  ).toContain("not built on this machine");
+  expect(
+    refusal("0.1.12-fork.1", { version: "0.1.12-fork.2", localRuntimeReady: true }),
+  ).toBeUndefined();
+  expect(refusal("0.1.12")).toBeUndefined();
+  expect(refusal("0.1.12-nightly.20261125.5230")).toBeUndefined();
+});
+
+it.layer(NodeServices.layer)("fork build local updates", (it) => {
+  const forkHarness = Effect.fn("test.fork_harness")(function* (
+    versions: ReadonlyArray<string>,
+    policy?: ManagedPolicyDocument,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const releaseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-fork-release-test-" });
+    for (const version of versions) {
+      yield* fs.makeDirectory(path.join(releaseDir, version));
+      yield* fs.writeFileString(
+        path.join(releaseDir, version, `t3-${version}-linux-x64.tar.gz`),
+        "archive",
+      );
+    }
+    const requests: string[] = [];
+    const harness = yield* makeHarness({
+      serverVersion: "0.1.12-fork.1",
+      forkReleaseDir: releaseDir,
+      preflightVersion: versions.at(-1) ?? "0.1.12-fork.2",
+      ...(policy === undefined ? {} : { policy }),
+      // Counts every request; a fork build update must leave it at zero.
+      httpClient: HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(request.url);
+          return HttpClientResponse.fromWeb(request, new Response("unexpected", { status: 500 }));
+        }),
+      ),
+    });
+    return { ...harness, requests, releaseDir };
+  });
+
+  // An update mirror otherwise makes even a runtime already on disk check the mirror.
+  const mirrorPolicy: ManagedPolicyDocument = {
+    schemaVersion: 1,
+    organization: "Example Corp",
+    limits: {
+      updates: {
+        mode: "auto",
+        allowNightly: false,
+        feedUrl: "https://updates.example.com/t3code/",
+      },
+    },
+  };
+  it.effect.each([
+    { name: "no policy", policy: undefined },
+    { name: "an update mirror", policy: mirrorPolicy },
+  ])(
+    "unpacks the local build and hands it to the launcher with no network request ($name)",
+    ({ policy }) =>
+      Effect.gen(function* () {
+        const { selfUpdate, order, requests, baseDir } = yield* forkHarness(
+          ["0.1.12-fork.2"],
+          policy,
+        );
+        expect((yield* selfUpdate.update({ targetVersion: "0.1.12-fork.2" })).updateId).toBe(
+          "launcher-id",
+        );
+        expect(order).toEqual(["extract", "preflight", "accept"]);
+        expect(requests).toEqual([]);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        expect(
+          yield* fs.readFileString(
+            path.join(baseDir, "runtime", "versions", "0.1.12-fork.2", ".install-complete"),
+          ),
+        ).toBe("0.1.12-fork.2\n");
+      }),
+  );
+
+  it.effect("refuses a fork build that is not on this machine, and official releases", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, requests } = yield* forkHarness([]);
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "0.1.12-fork.2" }).pipe(Effect.flip)).reason,
+      ).toContain("not built on this machine");
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "0.1.13" }).pipe(Effect.flip)).reason,
+      ).toContain("private fork build");
+      expect(order).toEqual([]);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("installs the newest local build newer than the running one", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, requests } = yield* forkHarness([
+        "0.1.12-fork.0",
+        "0.1.12-fork.2",
+        "0.1.12-fork.10",
+      ]);
+      expect(yield* selfUpdate.findForkLocalBuild()).toEqual({ version: "0.1.12-fork.10" });
+      const result = yield* selfUpdate.installForkLocalBuild();
+      expect(result.targetVersion).toBe("0.1.12-fork.10");
+      expect(order).toEqual(["extract", "preflight", "accept"]);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("finds nothing when no local build is newer", () =>
+    Effect.gen(function* () {
+      const { selfUpdate } = yield* forkHarness(["0.1.12-fork.0"]);
+      expect(yield* selfUpdate.findForkLocalBuild()).toBeNull();
+      expect((yield* selfUpdate.installForkLocalBuild().pipe(Effect.flip)).reason).toContain(
+        "has no fork build newer than",
+      );
+    }),
+  );
 });

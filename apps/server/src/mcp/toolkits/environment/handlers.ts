@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure, type ServerSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as ServerSelfUpdate from "../../../cloud/selfUpdate.ts";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -69,6 +70,21 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return yield* scope.thread === undefined
         ? update
         : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  t3_environment_install_local_build: McpToolAccess.writesEnvironment(({ releaseDir }) =>
+    Effect.gen(function* () {
+      yield* access;
+      const selfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+      const result = yield* selfUpdate
+        .installForkLocalBuild(releaseDir === undefined ? {} : { releaseDir })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.reason }),
+          ),
+        );
+      return { targetVersion: result.targetVersion };
     }),
   ),
 });
