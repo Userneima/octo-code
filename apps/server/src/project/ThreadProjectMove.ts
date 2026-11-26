@@ -60,11 +60,8 @@ export class ThreadProjectMove extends Context.Service<
   }
 >()("t3/project/ThreadProjectMove") {}
 
-/**
- * The thread and its unlisted descendants (subagents, side chats, workflow steps) still in its
- * project, deepest first. A child delegated into another project stays there.
- */
-export const threadProjectMoveSet = (
+/** The thread and its unlisted descendants (subagents, side chats, workflow steps), in any project. */
+const threadWithUnlistedDescendants = (
   thread: OrchestrationV2ThreadShell,
   family: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): ReadonlyArray<OrchestrationV2ThreadShell> => {
@@ -83,8 +80,20 @@ export const threadProjectMoveSet = (
       }
     }
   }
-  return descendants.filter((candidate) => candidate.projectId === thread.projectId).toReversed();
+  return descendants;
 };
+
+/**
+ * The thread and its unlisted descendants still in its project, deepest first. A child
+ * delegated into another project stays there.
+ */
+export const threadProjectMoveSet = (
+  thread: OrchestrationV2ThreadShell,
+  family: ReadonlyArray<OrchestrationV2ThreadShell>,
+): ReadonlyArray<OrchestrationV2ThreadShell> =>
+  threadWithUnlistedDescendants(thread, family)
+    .filter((candidate) => candidate.projectId === thread.projectId)
+    .toReversed();
 
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -132,7 +141,8 @@ const make = Effect.gen(function* () {
       const family = yield* Effect.flatten(threads.readShellSnapshot({ familyOf: thread.id })).pipe(
         Effect.mapError(fail("Could not read the thread's subagents.")),
       );
-      const moveSet = threadProjectMoveSet(thread, [...family.threads, ...family.archivedThreads]);
+      const familyShells = [...family.threads, ...family.archivedThreads];
+      const moveSet = threadProjectMoveSet(thread, familyShells);
       // A live provider session keeps the folder it opened in, so each one is closed and the
       // next turn opens a new session (resuming the conversation) in the target root.
       const liveSessions = new Map<ThreadId, ReadonlyArray<ProviderSessionId>>();
@@ -168,6 +178,10 @@ const make = Effect.gen(function* () {
               threadIds: movedThreadIds,
               projectId: input.projectId,
               pauseTasksWithChecks: true,
+              // A child an earlier, failed attempt already moved is no longer in the move set.
+              familyThreadIds: threadWithUnlistedDescendants(thread, familyShells).map(
+                (candidate) => candidate.id,
+              ),
             })
             .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
           // The parent moves last, so a retry after a partial move still finds the children left.

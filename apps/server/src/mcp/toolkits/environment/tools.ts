@@ -72,14 +72,9 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
 const EnvironmentInstallLocalBuildTool = Tool.make("t3_environment_install_local_build", {
   ...shared,
   description:
-    "Fork builds only: install the newest local fork build (release folder or `releaseDir`) newer than this server. Restarts the server; running turns, this one included, continue after. Never downloads.",
+    "Fork builds only: install the newest fork build in the fork's local release folder newer than this server. Restarts the server; running turns, this one included, continue after. Never downloads.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    releaseDir: Schema.optionalKey(
-      Schema.String.annotate({
-        description: "Folder holding `<version>/t3-<version>-<platform>.tar.gz`.",
-      }),
-    ),
   }),
   success: Schema.Struct({ targetVersion: Schema.String }),
 }).annotate(Tool.Destructive, true);

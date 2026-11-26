@@ -725,6 +725,28 @@ it.layer(NodeServices.layer)("fork build local updates", (it) => {
     }),
   );
 
+  it.effect("unpacks nothing while another update is in flight", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, releaseDir, baseDir } = yield* forkHarness(["0.1.12-fork.2"]);
+      yield* selfUpdate.update({ targetVersion: "0.1.12-fork.2" });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(path.join(releaseDir, "0.1.12-fork.3"));
+      yield* fs.writeFileString(
+        path.join(releaseDir, "0.1.12-fork.3", "t3-0.1.12-fork.3-linux-x64.tar.gz"),
+        "archive",
+      );
+
+      expect((yield* selfUpdate.installForkLocalBuild().pipe(Effect.flip)).reason).toContain(
+        "already in progress",
+      );
+      expect(order).toEqual(["extract", "preflight", "accept"]);
+      expect(yield* fs.exists(path.join(baseDir, "runtime", "versions", "0.1.12-fork.3"))).toBe(
+        false,
+      );
+    }),
+  );
+
   it.effect("finds nothing when no local build is newer", () =>
     Effect.gen(function* () {
       const { selfUpdate } = yield* forkHarness(["0.1.12-fork.0"]);

@@ -72,12 +72,12 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         : executor.withLock(scope.thread.threadId, update);
     }),
   ),
-  t3_environment_install_local_build: McpToolAccess.writesEnvironment(({ releaseDir }) =>
+  t3_environment_install_local_build: McpToolAccess.writesEnvironment(() =>
     Effect.gen(function* () {
       yield* access;
       const selfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const result = yield* selfUpdate
-        .installForkLocalBuild(releaseDir === undefined ? {} : { releaseDir })
+        .installForkLocalBuild()
         .pipe(
           Effect.mapError(
             (error) =>

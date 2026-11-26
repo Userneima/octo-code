@@ -51,11 +51,15 @@ const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
 };
 const pendingUpdateEnvironmentIds = new Set<EnvironmentId>();
 
+/** Private fork builds install from a build already on the server's machine and never download. */
 export function serverUpdateStageLabel(
-  stage: ServerUpdateStage,
+  update: { readonly stage: ServerUpdateStage; readonly targetVersion: string },
   resolve: MessageResolver = m,
 ): string {
-  return resolve(UPDATE_STAGE_LABELS[stage]);
+  if (update.stage !== "resuming" && /-fork\.\d+$/.test(update.targetVersion)) {
+    return resolve(msg("Installing…"));
+  }
+  return resolve(UPDATE_STAGE_LABELS[update.stage]);
 }
 
 /** Why the environment's policy refuses server updates, read outside render. */
@@ -278,7 +282,7 @@ export function ServerUpdateProgress({
   return (
     <div className="mt-1 flex items-center gap-2 text-xs font-medium text-foreground">
       <span className="size-1.5 shrink-0 rounded-full bg-foreground" aria-hidden="true" />
-      <span>{serverUpdateStageLabel(state.stage, messages)}</span>
+      <span>{serverUpdateStageLabel(state, messages)}</span>
     </div>
   );
 }

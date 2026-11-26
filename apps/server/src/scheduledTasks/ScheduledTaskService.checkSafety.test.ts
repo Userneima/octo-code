@@ -33,6 +33,7 @@ const baseInput = {
   interactionMode: "default",
 };
 const BOUND_THREAD = ThreadId.make("thread-bound");
+const CHILD_THREAD = ThreadId.make("thread-bound-child");
 
 /** `checkStarted` resolves when a check looks up its project folder, just before it spawns. */
 const withService = <A, E>(
@@ -69,7 +70,7 @@ const withService = <A, E>(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: (threadId) =>
               Effect.succeed(
-                threadId === BOUND_THREAD
+                threadId === BOUND_THREAD || threadId === CHILD_THREAD
                   ? ({
                       id: threadId,
                       projectId: ProjectId.make("project-check"),
@@ -197,6 +198,87 @@ it.live("still reports tasks paused by an earlier move that failed before the th
 
       expect(first.pausedTasks).toEqual([{ id: withCheck.task.id, title: "Inbox notes" }]);
       expect(retry.pausedTasks).toEqual([{ id: withCheck.task.id, title: "Inbox notes" }]);
+    }),
+  ),
+);
+
+it.live("a retry still reports tasks a subagent's earlier, completed move paused", () =>
+  withService(({ service }) =>
+    Effect.gen(function* () {
+      const childTask = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, threadId: CHILD_THREAD, checkCommand: "ls" }),
+      );
+      const target = ProjectId.make("project-other");
+
+      yield* service.moveThreadTasks({
+        threadIds: [CHILD_THREAD, BOUND_THREAD],
+        projectId: target,
+        pauseTasksWithChecks: true,
+      });
+      // The subagent moved; its parent did not, so the retry moves only the parent.
+      const retry = yield* service.moveThreadTasks({
+        threadIds: [BOUND_THREAD],
+        projectId: target,
+        pauseTasksWithChecks: true,
+        familyThreadIds: [BOUND_THREAD, CHILD_THREAD],
+      });
+
+      expect(retry.pausedTasks).toEqual([{ id: childTask.task.id, title: "Inbox notes" }]);
+    }),
+  ),
+);
+
+it.live("a retry into another project still reports tasks the failed move paused", () =>
+  withService(({ service }) =>
+    Effect.gen(function* () {
+      const withCheck = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, threadId: BOUND_THREAD, checkCommand: "ls" }),
+      );
+      const move = { threadIds: [BOUND_THREAD], pauseTasksWithChecks: true };
+
+      yield* service.moveThreadTasks({ ...move, projectId: ProjectId.make("project-b") });
+      const retry = yield* service.moveThreadTasks({
+        ...move,
+        projectId: ProjectId.make("project-c"),
+      });
+
+      expect(retry.pausedTasks).toEqual([{ id: withCheck.task.id, title: "Inbox notes" }]);
+      const tasks = (yield* service.list()).tasks;
+      expect(tasks.find((task) => task.id === withCheck.task.id)).toMatchObject({
+        projectId: "project-c",
+        enabled: false,
+      });
+    }),
+  ),
+);
+
+it.live("does not report tasks paused by hand or re-enabled after a move", () =>
+  withService(({ service }) =>
+    Effect.gen(function* () {
+      const byHand = yield* service.upsert(
+        yield* decodeInput({
+          ...baseInput,
+          title: "Paused by hand",
+          enabled: false,
+          threadId: BOUND_THREAD,
+          checkCommand: "ls",
+        }),
+      );
+      const reenabled = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, threadId: BOUND_THREAD, checkCommand: "ls" }),
+      );
+      const move = { threadIds: [BOUND_THREAD], pauseTasksWithChecks: true };
+      yield* service.moveThreadTasks({ ...move, projectId: ProjectId.make("project-b") });
+      yield* service.setEnabled({ id: reenabled.task.id, enabled: true });
+      yield* service.setEnabled({ id: reenabled.task.id, enabled: false });
+
+      const retry = yield* service.moveThreadTasks({
+        ...move,
+        projectId: ProjectId.make("project-c"),
+      });
+
+      expect(byHand.task.enabled).toBe(false);
+      expect(retry.pausedTasks).toEqual([]);
     }),
   ),
 );

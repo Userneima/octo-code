@@ -73,14 +73,13 @@ export class ServerSelfUpdate extends Context.Service<
       requestId: string,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<never, ServerSelfUpdateError>;
-    /** On a fork build, the newest newer fork build in `releaseDir` (default: the fork's release folder). */
-    readonly findForkLocalBuild: (input?: {
-      readonly releaseDir?: string | undefined;
-    }) => Effect.Effect<{ readonly version: string } | null>;
-    /** Unpacks that build and updates to it in place, like `update`. */
-    readonly installForkLocalBuild: (input?: {
-      readonly releaseDir?: string | undefined;
-    }) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
+    /** On a fork build, the newest newer fork build in the fork's release folder. */
+    readonly findForkLocalBuild: () => Effect.Effect<{ readonly version: string } | null>;
+    /** Updates to that build in place, like `update` (which unpacks it). */
+    readonly installForkLocalBuild: () => Effect.Effect<
+      ServerSelfUpdateResult,
+      ServerSelfUpdateError
+    >;
   }
 >()("t3/cloud/selfUpdate/ServerSelfUpdate") {}
 
@@ -366,11 +365,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* (
 
   const findForkLocalBuild: ServerSelfUpdate["Service"]["findForkLocalBuild"] = Effect.fn(
     "cloud.server_self_update.find_fork_local_build",
-  )(function* (input = {}) {
+  )(function* () {
     if (!isForkBuildVersion(serverVersion)) return null;
     const version = yield* localBuildServices(
       findNewestLocalForkBuild({
-        releaseDir: input.releaseDir ?? defaultForkReleaseDir,
+        releaseDir: defaultForkReleaseDir,
         currentVersion: serverVersion,
       }),
     );
@@ -379,24 +378,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* (
 
   const installForkLocalBuild: ServerSelfUpdate["Service"]["installForkLocalBuild"] = Effect.fn(
     "cloud.server_self_update.install_fork_local_build",
-  )(function* (input = {}) {
+  )(function* () {
     if (!isForkBuildVersion(serverVersion)) {
       return yield* failWith("Only a private fork build installs local builds.");
     }
-    const releaseDir = input.releaseDir ?? defaultForkReleaseDir;
-    const found = yield* findForkLocalBuild({ releaseDir });
+    const found = yield* findForkLocalBuild();
     if (found === null) {
       return yield* failWith(
-        `${releaseDir} has no fork build newer than t3@${serverVersion}. Build one with fork/scripts/build-mac.sh first.`,
+        `${defaultForkReleaseDir} has no fork build newer than t3@${serverVersion}. Build one with fork/scripts/build-mac.sh first.`,
       );
     }
-    yield* localBuildServices(
-      stageLocalForkBuild({ baseDir: serverConfig.baseDir, releaseDir, version: found.version }),
-    ).pipe(
-      Effect.mapError((error) =>
-        failWith(`Could not unpack the local build t3@${found.version}.`, error),
-      ),
-    );
+    // update() unpacks the build itself, inside its in-flight guard.
     return yield* update({ targetVersion: found.version });
   });
 

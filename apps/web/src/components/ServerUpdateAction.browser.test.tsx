@@ -62,6 +62,7 @@ import {
   ServerUpdateAction,
   ServerUpdatesAction,
   type ServerUpdateTarget,
+  serverUpdateStageLabel,
 } from "./ServerUpdateAction";
 
 const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
@@ -178,6 +179,16 @@ describe("ServerUpdateAction", () => {
     expect(button(screen, "Update")!.disabled).toBe(true);
     await click(screen, "Update");
     expect(testState.updateServer).not.toHaveBeenCalled();
+  });
+
+  it("never says downloading while a fork build installs from this machine", () => {
+    const fork = { targetVersion: "0.1.12-fork.61" };
+    expect(serverUpdateStageLabel({ ...fork, stage: "downloading" })).toBe("Installing…");
+    expect(serverUpdateStageLabel({ ...fork, stage: "installing" })).toBe("Installing…");
+    expect(serverUpdateStageLabel({ ...fork, stage: "resuming" })).toBe("Restarting…");
+    expect(serverUpdateStageLabel({ targetVersion: "0.1.12", stage: "downloading" })).toBe(
+      "Downloading…",
+    );
   });
 });
 

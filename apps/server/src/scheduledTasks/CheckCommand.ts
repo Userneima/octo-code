@@ -35,6 +35,17 @@ export const ensureCheckTables = Effect.fn("ScheduledTaskChecks.ensureTables")(f
     CREATE INDEX IF NOT EXISTS fork_scheduled_task_check_runs_task
     ON fork_scheduled_task_check_runs (task_id, id)
   `;
+  // Tasks a thread move paused, so a retried move still reports them; cleared when re-enabled.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_scheduled_task_move_pauses (task_id TEXT PRIMARY KEY)
+  `;
+});
+
+export const clearMovePause = Effect.fn("ScheduledTaskChecks.clearMovePause")(function* (
+  sql: SqlClient.SqlClient,
+  taskId: string,
+) {
+  yield* sql`DELETE FROM fork_scheduled_task_move_pauses WHERE task_id = ${taskId}`;
 });
 
 const KEPT_CHECKS_PER_TASK = 20;
@@ -135,6 +146,7 @@ export const deleteChecks = Effect.fn("ScheduledTaskChecks.delete")(function* (
 ) {
   yield* sql`DELETE FROM fork_scheduled_task_check_commands WHERE task_id = ${taskId}`;
   yield* sql`DELETE FROM fork_scheduled_task_check_runs WHERE task_id = ${taskId}`;
+  yield* clearMovePause(sql, taskId);
 });
 
 export interface CheckResult {

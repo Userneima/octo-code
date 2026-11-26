@@ -312,14 +312,16 @@ export class ScheduledTaskService extends Context.Service<
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
     /**
      * Points tasks bound to these threads at the project the threads moved to. With
-     * `pauseTasksWithChecks`, enabled tasks that run a check command are paused, since the
-     * command would otherwise run in the new project's folder. Callers pass threads that have
-     * not moved yet, so the reported tasks include ones a failed earlier move left paused.
+     * `pauseTasksWithChecks`, tasks with a check command are paused (it would run in the new
+     * folder) and reported, along with ones an earlier failed move of these threads (or of
+     * `familyThreadIds`) paused, so a retry into any project still reports them.
      */
     readonly moveThreadTasks: (input: {
       readonly threadIds: ReadonlyArray<ThreadId>;
       readonly projectId: ProjectId;
       readonly pauseTasksWithChecks?: boolean;
+      /** Threads of the same family that an earlier attempt may already have moved. */
+      readonly familyThreadIds?: ReadonlyArray<ThreadId>;
     }) => Effect.Effect<
       {
         readonly pausedTasks: ReadonlyArray<{
@@ -1877,6 +1879,7 @@ export const layer = Layer.effect(
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
+      if (input.enabled) yield* Checks.clearMovePause(sql, id).pipe(Effect.ignore);
       if (input.checkCommand !== undefined) {
         yield* Checks.saveCheckCommand(sql, id, input.checkCommand).pipe(
           Effect.mapError((cause) =>
@@ -1936,6 +1939,7 @@ export const layer = Layer.effect(
       if (updated.length === 0) {
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
+      if (input.enabled) yield* Checks.clearMovePause(sql, input.id).pipe(Effect.ignore);
       yield* notifyChanged;
       return {
         task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
@@ -2022,33 +2026,39 @@ export const layer = Layer.effect(
       const { paused, moved } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            // A task already in the target project while its thread is still being moved was
-            // moved by an earlier attempt that failed before the thread moved. Report the ones
-            // it paused again, or a retry would succeed without saying they are paused.
-            const pausedEarlier = input.pauseTasksWithChecks
-              ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
-                  SELECT task_id, title FROM scheduled_tasks
-                  WHERE project_id = ${input.projectId} AND enabled = 0
-                    AND thread_id IN ${sql.in(input.threadIds)}
-                    AND task_id IN (SELECT task_id FROM fork_scheduled_task_check_commands)
-                `
-              : [];
             const pausedNow = input.pauseTasksWithChecks
-              ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
+              ? yield* sql<{ task_id: ScheduledTaskId }>`
                   UPDATE scheduled_tasks
                   SET enabled = 0, next_run_at = NULL, updated_at = ${nowIso}
                   WHERE project_id != ${input.projectId} AND enabled = 1
                     AND thread_id IN ${sql.in(input.threadIds)}
                     AND task_id IN (SELECT task_id FROM fork_scheduled_task_check_commands)
-                  RETURNING task_id, title
+                  RETURNING task_id
                 `
               : [];
+            for (const { task_id } of pausedNow) {
+              yield* sql`
+                INSERT OR IGNORE INTO fork_scheduled_task_move_pauses (task_id) VALUES (${task_id})
+              `;
+            }
             const moved = yield* sql<{ task_id: ScheduledTaskId }>`
               UPDATE scheduled_tasks SET project_id = ${input.projectId}, updated_at = ${nowIso}
               WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
               RETURNING task_id
             `;
-            return { paused: [...pausedEarlier, ...pausedNow], moved };
+            const reportThreadIds = [
+              ...new Set([...input.threadIds, ...(input.familyThreadIds ?? [])]),
+            ];
+            const paused = input.pauseTasksWithChecks
+              ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
+                  SELECT task_id, title FROM scheduled_tasks
+                  WHERE enabled = 0 AND thread_id IN ${sql.in(reportThreadIds)}
+                    AND task_id IN (SELECT task_id FROM fork_scheduled_task_move_pauses)
+                    AND task_id IN (SELECT task_id FROM fork_scheduled_task_check_commands)
+                  ORDER BY rowid
+                `
+              : [];
+            return { paused, moved };
           }),
         )
         .pipe(
