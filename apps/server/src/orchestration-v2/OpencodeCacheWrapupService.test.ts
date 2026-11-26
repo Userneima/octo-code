@@ -183,6 +183,18 @@ describe("OpencodeCacheWrapupService", () => {
       data: projection({ messageText: OPENCODE_CACHE_WRAPUP_TEXT }),
       dispatches: 0,
     },
+    {
+      name: "a thread with idle compaction off",
+      data: projection(),
+      settings: { idleCompaction: "off" as const },
+      dispatches: 0,
+    },
+    {
+      name: "a project that disables the OpenCode instance",
+      data: projection(),
+      settings: { projectDisabled: true },
+      dispatches: 0,
+    },
   ])("wraps up $name shortly before the cache expires", (scenario) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -200,6 +212,7 @@ describe("OpencodeCacheWrapupService", () => {
           return span;
         },
       });
+      const withSettings = "settings" in scenario ? scenario.settings : undefined;
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.make(runCompletedEvent()),
@@ -218,7 +231,10 @@ describe("OpencodeCacheWrapupService", () => {
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
-            idleCompaction: "onReturn",
+            idleCompaction:
+              withSettings !== undefined && "idleCompaction" in withSettings
+                ? withSettings.idleCompaction
+                : "onReturn",
             providerInstances: {
               [instanceId]: {
                 driver: ProviderDriverKind.make("opencode"),
@@ -226,6 +242,14 @@ describe("OpencodeCacheWrapupService", () => {
                 config: {},
               },
             },
+            projectSettingsOverrides:
+              withSettings !== undefined && "projectDisabled" in withSettings
+                ? {
+                    [scenario.data.thread.projectId]: {
+                      providerInstances: { [instanceId]: { enabled: false } },
+                    },
+                  }
+                : {},
           }),
         }),
       );

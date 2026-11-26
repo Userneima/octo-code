@@ -3,6 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import type { OpenCodeSettings } from "../settings.ts";
 
 /** OpenCode's documented cache TTLs are hours; anything outside this is a typo, not a policy. */
 const MIN_TTL_MS = 60_000;
@@ -14,12 +15,26 @@ const MAX_TTL_MS = 30 * 24 * 60 * 60_000;
  */
 export const DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS = 20 * 60_000;
 
-const DURATION_PATTERN = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)$/iu;
-const UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+const NUMBER = String.raw`\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?`;
+const DURATION_PATTERN = new RegExp(
+  `^(${NUMBER})\\s*(ms|s|m|h|d|milliseconds?|seconds?|minutes?|hours?|days?)$`,
+  "iu",
+);
+const BARE_NUMBER_PATTERN = new RegExp(`^(${NUMBER})$`, "u");
+
+function unitMillis(unit: string): number | undefined {
+  const normalized = unit.toLowerCase();
+  if (normalized.startsWith("ms") || normalized.startsWith("millisecond")) return 1;
+  if (normalized.startsWith("s")) return 1_000;
+  if (normalized.startsWith("m")) return 60_000;
+  if (normalized.startsWith("h")) return 3_600_000;
+  if (normalized.startsWith("d")) return 86_400_000;
+  return undefined;
+}
 
 /**
- * A TTL from an OpenCode config value: "24h", "90m", "1d", or a bare number of seconds, which is
- * how HTTP cache directives read. Invalid or out-of-range values are ignored.
+ * A TTL from an OpenCode config value: "24h", "4 minutes", "1d", or a bare number of seconds,
+ * which is how HTTP cache directives read. Invalid or out-of-range values are ignored.
  */
 export function parseOpenCodeCacheTtl(value: unknown): number | undefined {
   const raw =
@@ -33,8 +48,14 @@ export function parseOpenCodeCacheTtl(value: unknown): number | undefined {
   if (typeof raw === "number") {
     ms = raw * 1_000;
   } else {
+    const bare = BARE_NUMBER_PATTERN.exec(raw);
     const match = DURATION_PATTERN.exec(raw);
-    ms = match === null ? Number.NaN : Number(match[1]) * UNIT_MS[match[2] as keyof typeof UNIT_MS];
+    ms =
+      match !== null
+        ? Number(match[1]) * (unitMillis(match[2]!) ?? Number.NaN)
+        : bare !== null
+          ? Number(bare[1]) * 1_000
+          : Number.NaN;
   }
   if (!Number.isFinite(ms)) return undefined;
   const clamped = Math.round(ms);
@@ -171,5 +192,25 @@ export const loadOpenCodePromptCacheTtlMs = Effect.fn("loadOpenCodePromptCacheTt
       if (ttl !== undefined) return ttl;
     }
     return undefined;
+  },
+);
+
+/**
+ * The one TTL both OpenCode adapters report: the OpenCode config's `cache.ttl`, else the
+ * instance's "Prompt cache TTL" setting, else the measured default.
+ */
+export const resolveOpenCodePromptCacheTtlMs = Effect.fn("resolveOpenCodePromptCacheTtlMs")(
+  function* (input: {
+    readonly config: Pick<OpenCodeSettings, "cacheTtlMinutes">;
+    readonly environment: Readonly<Record<string, string | undefined>>;
+    readonly homeDirectory: string;
+  }) {
+    const configured = yield* loadOpenCodePromptCacheTtlMs({
+      environment: input.environment,
+      homeDirectory: input.homeDirectory,
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (configured !== undefined) return configured;
+    const minutes = input.config.cacheTtlMinutes.trim();
+    return minutes === "" ? DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS : Number(minutes) * 60_000;
   },
 );

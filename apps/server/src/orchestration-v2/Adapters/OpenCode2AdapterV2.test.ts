@@ -340,6 +340,7 @@ const resumed = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    readonly promptCacheTtlMs?: number;
     readonly onPrompt?: (input: unknown) => void;
   },
 ) =>
@@ -390,6 +391,9 @@ const resumed = (
         ...(options?.resolveExtractedTextPath === undefined
           ? {}
           : { resolveExtractedTextPath: options.resolveExtractedTextPath }),
+        ...(options?.promptCacheTtlMs === undefined
+          ? {}
+          : { promptCacheTtlMs: options.promptCacheTtlMs }),
       },
     );
     const thread = yield* runtime.resumeThread({
@@ -553,6 +557,50 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       assert.isUndefined(
         settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : "missing",
+      );
+    }),
+  );
+
+  it.effect("reports the estimated prompt cache TTL with a completed turn's usage", () =>
+    Effect.gen(function* () {
+      const promptCacheTtlMs = 24 * 60 * 60_000;
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.step.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 0 } },
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { promptCacheTtlMs },
+      );
+      const collected = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const seen = yield* Fiber.join(collected);
+      const settled = seen.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+      );
+      assert.equal(
+        settled?.type === "provider_turn.updated"
+          ? settled.providerTurn.tokenUsage?.promptCacheTtlMs
+          : null,
+        promptCacheTtlMs,
+      );
+      assert.equal(
+        settled?.type === "provider_turn.updated"
+          ? settled.providerTurn.tokenUsage?.usedTokens
+          : null,
+        1200 + 300 + 40,
       );
     }),
   );

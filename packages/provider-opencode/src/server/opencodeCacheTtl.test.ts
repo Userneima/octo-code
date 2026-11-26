@@ -11,6 +11,7 @@ import {
   loadOpenCodePromptCacheTtlMs,
   parseOpenCodeCacheTtl,
   resolveOpenCodeCacheTtlFromConfigText,
+  resolveOpenCodePromptCacheTtlMs,
 } from "./opencodeCacheTtl.ts";
 
 describe("parseOpenCodeCacheTtl", () => {
@@ -20,8 +21,15 @@ describe("parseOpenCodeCacheTtl", () => {
     expect(parseOpenCodeCacheTtl("1d")).toBe(24 * 60 * 60_000);
     expect(parseOpenCodeCacheTtl(3_600)).toBe(60 * 60_000);
     expect(parseOpenCodeCacheTtl("0.5h")).toBe(30 * 60_000);
+    expect(parseOpenCodeCacheTtl(".5h")).toBe(30 * 60_000);
+    expect(parseOpenCodeCacheTtl("+24h")).toBe(24 * 60 * 60_000);
+    expect(parseOpenCodeCacheTtl("1e2s")).toBe(100_000);
+    expect(parseOpenCodeCacheTtl("4 minutes")).toBe(4 * 60_000);
+    expect(parseOpenCodeCacheTtl("1 hour")).toBe(60 * 60_000);
+    expect(parseOpenCodeCacheTtl("30m")).toBe(30 * 60_000);
+    expect(parseOpenCodeCacheTtl("3600")).toBe(60 * 60_000);
     expect(parseOpenCodeCacheTtl("soon")).toBeUndefined();
-    expect(parseOpenCodeCacheTtl(0.1)).toBeUndefined();
+    expect(parseOpenCodeCacheTtl("0.1")).toBeUndefined();
     expect(parseOpenCodeCacheTtl(true)).toBeUndefined();
   });
 });
@@ -116,6 +124,42 @@ describe("loadOpenCodePromptCacheTtlMs", () => {
             homeDirectory: home,
           }),
         ).toBe(2 * 60 * 60_000);
+      }),
+    ),
+  );
+
+  it.effect("uses the config TTL, else the instance setting, else the measured default", () =>
+    useTempHome((home) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = path.join(home, ".config", "opencode");
+        yield* fs.makeDirectory(configDir, { recursive: true });
+        expect(
+          yield* resolveOpenCodePromptCacheTtlMs({
+            config: { cacheTtlMinutes: "45" },
+            environment: {},
+            homeDirectory: home,
+          }),
+        ).toBe(45 * 60_000);
+        expect(
+          yield* resolveOpenCodePromptCacheTtlMs({
+            config: { cacheTtlMinutes: "" },
+            environment: {},
+            homeDirectory: home,
+          }),
+        ).toBe(DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS);
+        yield* fs.writeFileString(
+          path.join(configDir, "opencode.json"),
+          JSON.stringify({ providers: { "opencode-go": { settings: { cache: { ttl: "24h" } } } } }),
+        );
+        expect(
+          yield* resolveOpenCodePromptCacheTtlMs({
+            config: { cacheTtlMinutes: "45" },
+            environment: {},
+            homeDirectory: home,
+          }),
+        ).toBe(24 * 60 * 60_000);
       }),
     ),
   );

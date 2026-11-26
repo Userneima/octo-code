@@ -40,10 +40,7 @@ import {
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
-import {
-  DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS,
-  loadOpenCodePromptCacheTtlMs,
-} from "./opencodeCacheTtl.ts";
+import { resolveOpenCodePromptCacheTtlMs } from "./opencodeCacheTtl.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -4525,15 +4522,11 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
         input.environment,
         hostEnvironment,
       );
-      const configuredMinutes = input.config.cacheTtlMinutes.trim();
-      const promptCacheTtlMs =
-        (yield* loadOpenCodePromptCacheTtlMs({
-          environment,
-          homeDirectory: yield* HostProcess.HomeDirectory,
-        }).pipe(Effect.orElseSucceed(() => undefined))) ??
-        (configuredMinutes === ""
-          ? DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS
-          : Number(configuredMinutes) * 60_000);
+      const promptCacheTtlMs = yield* resolveOpenCodePromptCacheTtlMs({
+        config: input.config,
+        environment,
+        homeDirectory: yield* HostProcess.HomeDirectory,
+      });
       return yield* makeOpenCodeAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },

@@ -836,7 +836,13 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
       };
 };
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  options?: {
+    /** How long OpenCode keeps its prompt cache, so T3 Code can estimate when it expires. */
+    readonly promptCacheTtlMs?: number | undefined;
+  },
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -2484,6 +2490,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 cachedInputTokens: lastStep.cache.read,
                 outputTokens: lastStep.output,
                 reasoningOutputTokens: lastStep.reasoning,
+                ...(options?.promptCacheTtlMs === undefined
+                  ? {}
+                  : { promptCacheTtlMs: options.promptCacheTtlMs }),
                 updatedAt: DateTime.formatIso(completedAt),
               },
             }),
