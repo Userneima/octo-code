@@ -600,6 +600,14 @@ describe("rendered Markdown task saves", () => {
     expect(state.writeFile).not.toHaveBeenCalled();
   });
 
+  it("renders markdown by default when the preference was never set", async () => {
+    using _settings = setup();
+    localStorage.removeItem("t3code.renderMarkdown");
+    await using screen = await render(markdownPreview(false));
+    // Rendered markdown turns the task item into a checkbox instead of showing "- [ ]" literally.
+    await expect.element(screen.getByRole("checkbox")).toBeInTheDocument();
+  });
+
   it("still toggles and saves tasks from a complete read", async () => {
     using _settings = setup();
     await using screen = await render(markdownPreview(false));
