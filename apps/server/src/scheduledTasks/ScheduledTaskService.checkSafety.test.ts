@@ -178,3 +178,25 @@ it.live("pauses moved tasks that run a check command and reports them", () =>
     }),
   ),
 );
+
+it.live("still reports tasks paused by an earlier move that failed before the thread moved", () =>
+  withService(({ service }) =>
+    Effect.gen(function* () {
+      const withCheck = yield* service.upsert(
+        yield* decodeInput({ ...baseInput, threadId: BOUND_THREAD, checkCommand: "ls" }),
+      );
+      const move = {
+        threadIds: [BOUND_THREAD],
+        projectId: ProjectId.make("project-other"),
+        pauseTasksWithChecks: true,
+      };
+
+      const first = yield* service.moveThreadTasks(move);
+      // The thread itself failed to move, so the caller retries with the same thread.
+      const retry = yield* service.moveThreadTasks(move);
+
+      expect(first.pausedTasks).toEqual([{ id: withCheck.task.id, title: "Inbox notes" }]);
+      expect(retry.pausedTasks).toEqual([{ id: withCheck.task.id, title: "Inbox notes" }]);
+    }),
+  ),
+);

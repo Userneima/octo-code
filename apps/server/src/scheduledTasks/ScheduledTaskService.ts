@@ -313,7 +313,8 @@ export class ScheduledTaskService extends Context.Service<
     /**
      * Points tasks bound to these threads at the project the threads moved to. With
      * `pauseTasksWithChecks`, enabled tasks that run a check command are paused, since the
-     * command would otherwise run in the new project's folder.
+     * command would otherwise run in the new project's folder. Callers pass threads that have
+     * not moved yet, so the reported tasks include ones a failed earlier move left paused.
      */
     readonly moveThreadTasks: (input: {
       readonly threadIds: ReadonlyArray<ThreadId>;
@@ -2021,7 +2022,18 @@ export const layer = Layer.effect(
       const { paused, moved } = yield* sql
         .withTransaction(
           Effect.gen(function* () {
-            const paused = input.pauseTasksWithChecks
+            // A task already in the target project while its thread is still being moved was
+            // moved by an earlier attempt that failed before the thread moved. Report the ones
+            // it paused again, or a retry would succeed without saying they are paused.
+            const pausedEarlier = input.pauseTasksWithChecks
+              ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
+                  SELECT task_id, title FROM scheduled_tasks
+                  WHERE project_id = ${input.projectId} AND enabled = 0
+                    AND thread_id IN ${sql.in(input.threadIds)}
+                    AND task_id IN (SELECT task_id FROM fork_scheduled_task_check_commands)
+                `
+              : [];
+            const pausedNow = input.pauseTasksWithChecks
               ? yield* sql<{ task_id: ScheduledTaskId; title: string }>`
                   UPDATE scheduled_tasks
                   SET enabled = 0, next_run_at = NULL, updated_at = ${nowIso}
@@ -2036,7 +2048,7 @@ export const layer = Layer.effect(
               WHERE project_id != ${input.projectId} AND thread_id IN ${sql.in(input.threadIds)}
               RETURNING task_id
             `;
-            return { paused, moved };
+            return { paused: [...pausedEarlier, ...pausedNow], moved };
           }),
         )
         .pipe(
