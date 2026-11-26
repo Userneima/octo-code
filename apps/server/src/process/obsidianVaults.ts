@@ -32,11 +32,13 @@ export const findObsidianVault = Effect.fn("obsidianVaults.findObsidianVault")(f
     Effect.orElseSucceed(() => null),
   );
   if (config === null) return none;
-  // Match the way Obsidian resolves `open?path=`: a literal, case-sensitive prefix ending at a
-  // separator, without resolving symlinks.
+  // Match the way Obsidian resolves `open?path=`: it runs `path.resolve` on the target (so `..`
+  // segments count by where they land), then takes the vault whose path, as stored, is a
+  // literal, case-sensitive prefix ending at a separator, without resolving symlinks.
+  const target = path.resolve(targetPath);
   for (const vault of Object.values(config.vaults)) {
-    const root = vault.path.endsWith(path.sep) ? vault.path.slice(0, -1) : vault.path;
-    if (root !== "" && (targetPath === root || targetPath.startsWith(root + path.sep))) {
+    const root = vault.path;
+    if (root !== "" && (target === root || target.startsWith(root + path.sep))) {
       return { vaultPath: vault.path, isDirectory };
     }
   }

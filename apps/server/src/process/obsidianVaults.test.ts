@@ -42,9 +42,10 @@ it.effect("finds the vault holding a file or folder by its literal path", () =>
       isDirectory: false,
     });
     assert.deepEqual(yield* lookup(vault), { vaultPath: vault, isDirectory: true });
+    // Obsidian compares the stored vault path as is, so a trailing separator matches nothing.
     yield* writeConfig({ a: { path: vault + path.sep } });
     assert.deepEqual(yield* lookup(path.join(vault, "日记")), {
-      vaultPath: vault + path.sep,
+      vaultPath: null,
       isDirectory: true,
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -70,6 +71,25 @@ it.effect("does not count symlinked, differently cased, or sibling paths as insi
 
     yield* writeConfig({ a: { path: path.join(home, "vault-link") } });
     yield* outside(path.join(vault, "日记", "today.md"));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// Obsidian runs `path.resolve` on the target before the prefix match, so `..` segments count by
+// where they land, not by how the path starts. (`path.join` would normalize them away here.)
+it.effect("resolves `..` in the target the way Obsidian does", () =>
+  Effect.gen(function* () {
+    const { path, home, vault, writeConfig, lookup } = yield* setup();
+    yield* writeConfig({ a: { path: vault } });
+    const sep = path.sep;
+
+    assert.deepEqual(yield* lookup(`${vault}${sep}..${sep}Developer${sep}repo${sep}todo.md`), {
+      vaultPath: null,
+      isDirectory: false,
+    });
+    assert.deepEqual(
+      yield* lookup(`${home}${sep}Developer${sep}..${sep}Notes Vault${sep}日记${sep}today.md`),
+      { vaultPath: vault, isDirectory: false },
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
