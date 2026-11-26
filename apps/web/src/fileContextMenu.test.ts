@@ -8,11 +8,17 @@ const state = vi.hoisted(() => ({
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
+  availableEditors: ["cursor", "file-manager"] as string[],
+  vaultPath: null as string | null,
+  lookupObsidianVault: vi.fn(async (_target: unknown) => ({
+    _tag: "Success",
+    value: { vaultPath: state.vaultPath },
+  })),
 }));
 
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
+    availableEditors: state.availableEditors,
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "xdg-open",
     environment: { platform: { os: "linux" } },
@@ -28,6 +34,9 @@ vi.mock(import("./state/session"), async (original) => ({
 }));
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
+vi.mock("./state/use-atom-query-runner", () => ({
+  useAtomQueryRunner: () => state.lookupObsidianVault,
+}));
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
@@ -84,7 +93,7 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([]);
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([]);
     await menu.activate("open", BASE_TARGET);
     await menu.activate("editor:vscode", BASE_TARGET);
     expect(state.openInEditor).not.toHaveBeenCalled();
@@ -99,7 +108,7 @@ describe("useFileContextMenu", () => {
     state.openRemoteEditorUrl.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([
       {
         id: "open-with",
         label: "Open with",
@@ -121,7 +130,7 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET).map((item) => item.id)).toEqual([
+    expect((await menu.buildItems(BASE_TARGET)).map((item) => item.id)).toEqual([
       "open",
       "reveal-in-folder",
       "open-with",
@@ -138,12 +147,45 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    const openWith = menu.buildItems(BASE_TARGET).find((item) => item.id === "open-with");
+    const openWith = (await menu.buildItems(BASE_TARGET)).find((item) => item.id === "open-with");
     expect(openWith?.children?.[0]).toEqual({ id: "editor:file-manager", label: "Default app" });
     await menu.activate("editor:file-manager", BASE_TARGET);
     expect(state.openInEditor).toHaveBeenCalledWith({
       environmentId: BASE_TARGET.environmentId,
       input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
+    });
+  });
+
+  it("disables Obsidian for files outside every Obsidian vault", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.availableEditors = ["file-manager", "obsidian"];
+    state.vaultPath = null;
+    state.lookupObsidianVault.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const openWith = (await menu.buildItems(BASE_TARGET)).find((item) => item.id === "open-with");
+    expect(openWith?.children?.find((item) => item.id === "editor:obsidian")).toEqual({
+      id: "editor:obsidian",
+      label: "Obsidian",
+      disabled: true,
+      detail: "Not in any Obsidian vault",
+    });
+    expect(state.lookupObsidianVault).toHaveBeenCalledWith({
+      environmentId: BASE_TARGET.environmentId,
+      input: { path: "/workspace/project/src/index.ts" },
+    });
+  });
+
+  it("enables Obsidian for files inside an Obsidian vault", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.availableEditors = ["file-manager", "obsidian"];
+    state.vaultPath = "/workspace/project";
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const openWith = (await menu.buildItems(BASE_TARGET)).find((item) => item.id === "open-with");
+    expect(openWith?.children?.find((item) => item.id === "editor:obsidian")).toEqual({
+      id: "editor:obsidian",
+      label: "Obsidian",
     });
   });
 });

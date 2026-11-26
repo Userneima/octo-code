@@ -13041,5 +13041,6 @@
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "8749389b0ad56cc7": "No date matches this rule, such as February 31. Change the day or month.",
-  "1f46d6368bc7a020": "On. This build sends anonymous usage data to T3 Code."
+  "1f46d6368bc7a020": "On. This build sends anonymous usage data to T3 Code.",
+  "fe7c52fd60086734": "Not in any Obsidian vault"
 }

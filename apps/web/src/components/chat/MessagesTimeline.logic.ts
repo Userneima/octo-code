@@ -2956,3 +2956,27 @@ export function sameRowsInput(
   }
   return Object.keys(left).length === Object.keys(right).length;
 }
+
+/**
+ * Fork: scrolling within half a viewport of the top loads the next page of earlier turns.
+ * `requestedAtFirstRowId` is the first row when the last automatic load was asked for, so a
+ * page is requested once until it lands, and a failed or empty page is not retried in a loop.
+ */
+export function shouldAutoLoadEarlierHistory(input: {
+  readonly hasMoreHistory: boolean;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly scrollTop: number;
+  readonly viewportHeight: number;
+  readonly firstRowId: string | null;
+  readonly requestedAtFirstRowId: string | null | undefined;
+}): boolean {
+  return (
+    input.hasMoreHistory &&
+    !input.loading &&
+    input.error === null &&
+    input.viewportHeight > 0 &&
+    input.scrollTop <= input.viewportHeight / 2 &&
+    input.firstRowId !== input.requestedAtFirstRowId
+  );
+}

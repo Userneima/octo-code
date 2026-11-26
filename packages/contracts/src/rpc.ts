@@ -86,7 +86,12 @@ import {
   AcpRegistrySetProviderInput,
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
-import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
+import {
+  ExternalLauncherError,
+  LaunchEditorInput,
+  ObsidianVaultLookupInput,
+  ObsidianVaultLookupResult,
+} from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -502,6 +507,7 @@ export const WS_METHODS = {
   threadsMoveToProject: "threads.moveToProject",
 
   shellOpenInEditor: "shell.openInEditor",
+  shellObsidianVault: "shell.obsidianVault",
 
   filesystemBrowse: "filesystem.browse",
   workspaceListFolders: "workspace.listFolders",
@@ -1702,6 +1708,12 @@ const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
 });
 
+const WsShellObsidianVaultRpc = Rpc.make(WS_METHODS.shellObsidianVault, {
+  payload: ObsidianVaultLookupInput,
+  success: ObsidianVaultLookupResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsFilesystemGetMetadataRpc = Rpc.make(WS_METHODS.filesystemGetMetadata, {
   payload: FilesystemGetMetadataInput,
   success: FilesystemGetMetadataResult,
@@ -2648,6 +2660,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
+  WsShellObsidianVaultRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,

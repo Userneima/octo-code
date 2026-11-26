@@ -92,6 +92,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  shouldAutoLoadEarlierHistory,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -1060,12 +1061,33 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
 
+  const autoHistoryRequestedAtRowId = useRef<string | null | undefined>(undefined);
+  // Fork: reaching the top loads earlier turns; the anchored list keeps the reader's row in place.
+  const autoLoadEarlierHistory = () => {
+    const scrollNode = listRef.current?.getScrollableNode();
+    if (!historyControls || !scrollNode || findActive || citationPositioning) return;
+    const firstRowId = rows[0]?.id ?? null;
+    if (
+      !shouldAutoLoadEarlierHistory({
+        ...historyControls,
+        scrollTop: scrollNode.scrollTop,
+        viewportHeight: scrollNode.clientHeight,
+        firstRowId,
+        requestedAtFirstRowId: autoHistoryRequestedAtRowId.current,
+      })
+    ) {
+      return;
+    }
+    autoHistoryRequestedAtRowId.current = firstRowId;
+    historyControls.onLoadEarlier();
+  };
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
     }
+    autoLoadEarlierHistory();
     scheduleMinimapRefresh();
   };
 

@@ -27,6 +27,7 @@ import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
+  shouldAutoLoadEarlierHistory,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
@@ -5282,5 +5283,38 @@ describe("workEntryReadOutput", () => {
         "/workspace/t3code",
       ),
     ).toBe("/workspace/t3code/src/app.ts\n~/.claude/CLAUDE.md\n~/.gitconfig");
+  });
+});
+
+describe("shouldAutoLoadEarlierHistory", () => {
+  const nearTop = {
+    hasMoreHistory: true,
+    loading: false,
+    error: null,
+    scrollTop: 120,
+    viewportHeight: 800,
+    firstRowId: "row-1",
+    requestedAtFirstRowId: undefined,
+  };
+
+  it("loads earlier turns when the reader scrolls within half a viewport of the top", () => {
+    expect(shouldAutoLoadEarlierHistory(nearTop)).toBe(true);
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, scrollTop: 0 })).toBe(true);
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, scrollTop: 401 })).toBe(false);
+  });
+
+  it("does not request the same page twice while it loads or after it fails", () => {
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, loading: true })).toBe(false);
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, requestedAtFirstRowId: "row-1" })).toBe(
+      false,
+    );
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, error: "failed" })).toBe(false);
+    // The landed page moved the first row, so the next page may load.
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, requestedAtFirstRowId: "row-9" })).toBe(true);
+  });
+
+  it("stops when there is no earlier history or the list is not laid out", () => {
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, hasMoreHistory: false })).toBe(false);
+    expect(shouldAutoLoadEarlierHistory({ ...nearTop, viewportHeight: 0 })).toBe(false);
   });
 });

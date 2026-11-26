@@ -644,6 +644,10 @@ function useChatMarkdownState(
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
+  const lookupObsidianVault = useAtomQueryRunner(shellEnvironment.obsidianVault, {
+    reportFailure: false,
+    refresh: true,
+  });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -1072,6 +1076,19 @@ function useChatMarkdownState(
                     .filter((id) => id !== "file-manager")
                     .map((id) => ({ id, label: editorLabelForPlatform(id, "", messages) })),
                 ],
+                ...(availableEditors.includes("obsidian")
+                  ? {
+                      unavailableReasons: async () => {
+                        const vault = await lookupObsidianVault({
+                          environmentId,
+                          input: { path: (await resolveHostPath()).absolutePath },
+                        });
+                        return vault._tag === "Success" && vault.value.vaultPath !== null
+                          ? {}
+                          : { obsidian: gt("Not in any Obsidian vault") };
+                      },
+                    }
+                  : {}),
                 open: async (editor) => {
                   const hostPath = await resolveHostPath();
                   return openInEditor({

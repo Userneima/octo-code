@@ -55,6 +55,8 @@ interface MarkdownFileLinkProps {
     | {
         readonly apps: ReadonlyArray<{ readonly id: EditorId; readonly label: string }>;
         readonly open: (editor: EditorId) => Promise<AtomCommandResult<unknown, unknown>>;
+        /** Apps to show disabled for this file, each with the reason as its detail. */
+        readonly unavailableReasons?: () => Promise<Partial<Record<EditorId, string>>>;
       }
     | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
@@ -271,16 +273,21 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
+      const unavailable = (await openWith?.unavailableReasons?.()) ?? {};
       const openWithItems: ContextMenuItem<`open-with:${EditorId}` | "open-with">[] =
         openWith && openWith.apps.length > 0
           ? [
               {
                 id: "open-with",
                 label: gt("Open with"),
-                children: openWith.apps.map((app) => ({
-                  id: `open-with:${app.id}` as const,
-                  label: app.label,
-                })),
+                children: openWith.apps.map((app) => {
+                  const reason = unavailable[app.id];
+                  return {
+                    id: `open-with:${app.id}` as const,
+                    label: app.label,
+                    ...(reason === undefined ? {} : { disabled: true, detail: reason }),
+                  };
+                }),
               },
             ]
           : [];
