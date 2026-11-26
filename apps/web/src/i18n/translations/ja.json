@@ -1,4 +1,8 @@
 {
+  "5e56d75abf6f95e8": "Local build {build}",
+  "ffc607c4754b0d41": "Built on this machine. Installing restarts only the server; running threads continue afterwards.",
+  "6cb5fd71ea78d8b8": "Local server",
+  "3a8af2abdcb9f00c": "Install {build}",
   "7065ed3cb54fd318": "Usage data",
   "7de53fc3a43dc164": "Off. This build sends no usage data to T3 Code.",
   "4bcfa3b976a421cf": "サイドチャット",

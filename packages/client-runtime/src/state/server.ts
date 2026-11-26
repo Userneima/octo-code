@@ -1630,6 +1630,11 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 60_000,
       refreshIntervalMs: 5 * 60_000,
     }),
+    forkLocalBuild: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:fork-local-build",
+      tag: WS_METHODS.serverGetForkLocalBuild,
+      staleTimeMs: 30_000,
+    }),
     processDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,

@@ -1040,6 +1040,10 @@ export const ServerNpmRelease = Schema.Struct({
 });
 export type ServerNpmRelease = typeof ServerNpmRelease.Type;
 
+/** A private fork build newer than the running one, built on the server's machine (fork/). */
+export const ServerForkLocalBuild = Schema.Struct({ version: Schema.String });
+export type ServerForkLocalBuild = typeof ServerForkLocalBuild.Type;
+
 export class ServerNpmReleaseError extends Schema.TaggedError<ServerNpmReleaseError>()(
   "ServerNpmReleaseError",
   { reason: Schema.String },
