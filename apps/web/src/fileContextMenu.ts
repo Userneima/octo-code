@@ -25,6 +25,7 @@ import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
+import { useAtomQueryRunner } from "./state/use-atom-query-runner";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { toastManager } from "./components/ui/toast";
 import { useAtomValue } from "@effect/atom-react";
@@ -75,6 +76,8 @@ function buildFileContextMenuItems(input: {
   readonly hasAbsolutePath: boolean;
   readonly capabilities: FileContextMenuCapabilities;
   readonly editorIcons: ReadonlyMap<EditorId, string>;
+  /** Editors shown disabled for this target, each with the reason as its detail. */
+  readonly unavailableReasons?: Partial<Record<EditorId, string>>;
   readonly resolve: MessageResolver;
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
   if (!input.hasAbsolutePath) return [];
@@ -109,10 +112,14 @@ function buildFileContextMenuItems(input: {
           : []),
         ...editorIds.map((editorId) => {
           const iconImage = input.editorIcons.get(editorId);
+          const unavailableReason = input.unavailableReasons?.[editorId];
           return {
             id: `editor:${editorId}` as FileContextMenuAction,
             label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
             ...(iconImage === undefined ? {} : { iconImage }),
+            ...(unavailableReason === undefined
+              ? {}
+              : { disabled: true, detail: unavailableReason }),
           };
         }),
       ],
@@ -123,6 +130,10 @@ function buildFileContextMenuItems(input: {
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const lookupObsidianVault = useAtomQueryRunner(shellEnvironment.obsidianVault, {
+    reportFailure: false,
+    refresh: true,
+  });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
 
@@ -210,18 +221,41 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  // Obsidian opens only files inside one of its vaults; elsewhere it shows "Vault not found".
+  const unavailableReasons = async (
+    target: FileContextMenuTarget,
+  ): Promise<Partial<Record<EditorId, string>>> => {
+    const absolutePath = resolveFileContextMenuAbsolutePath(target);
+    if (
+      absolutePath === null ||
+      environmentId === null ||
+      remoteHost !== null ||
+      !capabilities.editorIds.includes("obsidian")
+    ) {
+      return {};
+    }
+    const vault = await lookupObsidianVault({ environmentId, input: { path: absolutePath } });
+    return vault._tag === "Success" && vault.value.vaultPath !== null
+      ? {}
+      : { obsidian: resolve(msg("Not in any Obsidian vault")) };
+  };
+
+  const buildItems = async (target: FileContextMenuTarget) =>
+    buildFileContextMenuItems({
+      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      capabilities,
+      editorIcons,
+      unavailableReasons: await unavailableReasons(target),
+      resolve,
+    });
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = await buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -229,13 +263,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

@@ -174,6 +174,15 @@ export const LaunchEditorInput = Schema.Struct({
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
+/** Fork: which Obsidian vault, if any, holds a host path; drives the "Open with → Obsidian" entry. */
+export const ObsidianVaultLookupInput = Schema.Struct({ path: TrimmedNonEmptyString });
+export type ObsidianVaultLookupInput = typeof ObsidianVaultLookupInput.Type;
+export const ObsidianVaultLookupResult = Schema.Struct({
+  /** Null when no vault holds the path or Obsidian's vault list cannot be read. */
+  vaultPath: Schema.NullOr(Schema.String),
+});
+export type ObsidianVaultLookupResult = typeof ObsidianVaultLookupResult.Type;
+
 const remoteSchemeOf = (editor: EditorDefinition): string | undefined =>
   editor.remoteScheme ?? (editor.jetbrainsProductCode === undefined ? undefined : "jetbrains");
 
