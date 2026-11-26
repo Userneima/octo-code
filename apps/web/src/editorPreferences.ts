@@ -20,6 +20,7 @@ import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hoo
 import { m } from "./i18n/messages";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
+import { toastManager } from "./components/ui/toast";
 import { readEnvironmentScope } from "./state/session";
 
 const LAST_EDITOR_KEY = "t3code:last-editor";
@@ -88,14 +89,35 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
   return editor ?? null;
 }
 
+/**
+ * Fork: `shell.openInEditor` that says so when the server opened an Obsidian target with the default
+ * app because no Obsidian vault holds it.
+ */
+export function useOpenInEditor(options?: Parameters<typeof useAtomCommand>[1]) {
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, options);
+  return async (...args: Parameters<typeof openInEditor>) => {
+    const result = await openInEditor(...args);
+    if (
+      result._tag === "Success" &&
+      args[0].input.editor === "obsidian" &&
+      result.value?.editor === "file-manager"
+    ) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Not in any Obsidian vault")),
+        description: m(msg("Opened with the default app instead.")),
+      });
+    }
+    return result;
+  };
+}
+
 export function useOpenInPreferredEditor(
   environmentId: EnvironmentId | null,
   availableEditors: readonly EditorId[],
   projectRoot?: string,
 ) {
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
-    reportFailure: false,
-  });
+  const openInEditor = useOpenInEditor({ reportFailure: false });
   type OpenInEditorError = AtomCommandFailure<Awaited<ReturnType<typeof openInEditor>>>;
 
   return async (

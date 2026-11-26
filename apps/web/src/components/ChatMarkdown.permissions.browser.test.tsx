@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   openExternal: vi.fn(),
   copy: vi.fn(),
   pullRequests: [] as ThreadPullRequestLink[],
+  preferredEditor: "vscode" as EditorId,
 }));
 
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
@@ -66,9 +67,17 @@ vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make(() => serverConfig);
+  const obsidianConfig = Atom.make(() => ({
+    ...serverConfig,
+    availableEditors: ["vscode", "file-manager", "obsidian"],
+  }));
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => config) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id: EnvironmentId | null) =>
+        id === obsidianThreadRef.environmentId ? obsidianConfig : config) as never,
+    },
     environmentServerConfigsAtom: Atom.make(
       () => new Map([[threadRef.environmentId, serverConfig]]),
     ) as never,
@@ -85,8 +94,8 @@ vi.mock(import("../remoteOpen"), async (original) => ({
 }));
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
-  useLocalStorage: (() => ["vscode", vi.fn()]) as never,
-  getLocalStorageItem: (() => "vscode") as never,
+  useLocalStorage: (() => [state.preferredEditor, vi.fn()]) as never,
+  getLocalStorageItem: (() => state.preferredEditor) as never,
 }));
 vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
@@ -108,6 +117,10 @@ import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 
 const threadRef = {
   environmentId: EnvironmentId.make("selected"),
+  threadId: ThreadId.make("thread"),
+};
+const obsidianThreadRef = {
+  environmentId: EnvironmentId.make("obsidian"),
   threadId: ThreadId.make("thread"),
 };
 const projectId = ProjectId.make("project");
@@ -133,6 +146,7 @@ function setup() {
   state.allowed = true;
   state.listeners.clear();
   state.pullRequests = [];
+  state.preferredEditor = "vscode";
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -154,8 +168,8 @@ function setup() {
   return stack.move();
 }
 
-async function renderMarkdown(text: string) {
-  const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);
+async function renderMarkdown(text: string, ref = threadRef) {
+  const screen = await render(<ChatMarkdown cwd="/work" threadRef={ref} text={text} />);
   const anchor = () => screen.container.querySelector("a")!;
   return Object.assign(screen, {
     anchor,
@@ -339,4 +353,50 @@ it("opens an editor link over the desktop bridge on a click and on a middle-clic
     expect(state.openExternal).toHaveBeenLastCalledWith(href);
   }
   expect(state.openExternal).toHaveBeenCalledTimes(2);
+});
+
+it("disables Obsidian, also as the preferred editor, for a relative link outside every vault", async () => {
+  using _setup = setup();
+  state.preferredEditor = "obsidian";
+  state.search.mockImplementation(async (request: { input: { path?: string } }) =>
+    AsyncResult.success(request.input.path === undefined ? { entries: [] } : { vaultPath: null }),
+  );
+  await using screen = await renderMarkdown("[todo](fork/todo.md)", obsidianThreadRef);
+  await screen.openContextMenu();
+  expect(state.search).toHaveBeenCalledWith(
+    expect.objectContaining({ input: { path: "/work/fork/todo.md" } }),
+  );
+  const items = state.choose.mock.lastCall![0] as Array<{
+    id: string;
+    disabled?: boolean;
+    detail?: string;
+    children?: Array<{ id: string; disabled?: boolean; detail?: string }>;
+  }>;
+  expect(items[0]).toMatchObject({
+    id: "open",
+    label: "Open in Obsidian",
+    disabled: true,
+    detail: "Not in any Obsidian vault",
+  });
+  const openWith = items.find((item) => item.id === "open-with")?.children ?? [];
+  expect(openWith.find((item) => item.id === "open-with:obsidian")).toMatchObject({
+    disabled: true,
+    detail: "Not in any Obsidian vault",
+  });
+  expect(openWith.find((item) => item.id === "open-with:vscode")?.disabled).toBeUndefined();
+});
+
+it("keeps Obsidian enabled as the preferred editor for a file inside a vault", async () => {
+  using _setup = setup();
+  state.preferredEditor = "obsidian";
+  state.search.mockImplementation(async (request: { input: { path?: string } }) =>
+    AsyncResult.success(
+      request.input.path === undefined ? { entries: [] } : { vaultPath: "/work" },
+    ),
+  );
+  await using screen = await renderMarkdown("[todo](fork/todo.md)", obsidianThreadRef);
+  await screen.openContextMenu();
+  const items = state.choose.mock.lastCall![0] as Array<{ id: string; disabled?: boolean }>;
+  expect(items[0]).toMatchObject({ id: "open", label: "Open in Obsidian" });
+  expect(items[0]?.disabled).toBeUndefined();
 });

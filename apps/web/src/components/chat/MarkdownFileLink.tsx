@@ -63,6 +63,8 @@ interface MarkdownFileLinkProps {
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
+  /** The app `onOpen` uses; the first menu item is disabled when `openWith` reports it unavailable. */
+  openInEditorId?: EditorId | undefined;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
@@ -88,6 +90,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   openWith,
   onOpenInPanel,
   openInEditorMenuLabel,
+  openInEditorId,
   onOpenInBrowser,
   onOpenMedia,
   onReveal,
@@ -274,6 +277,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     try {
       const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
       const unavailable = (await openWith?.unavailableReasons?.()) ?? {};
+      const openUnavailableReason =
+        openInEditorId === undefined ? undefined : unavailable[openInEditorId];
       const openWithItems: ContextMenuItem<`open-with:${EditorId}` | "open-with">[] =
         openWith && openWith.apps.length > 0
           ? [
@@ -294,7 +299,17 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
-          ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
+          ...(onOpen
+            ? ([
+                {
+                  id: "open",
+                  label: openInEditorMenuLabel,
+                  ...(openUnavailableReason === undefined
+                    ? {}
+                    : { disabled: true, detail: openUnavailableReason }),
+                },
+              ] as const)
+            : []),
           ...openWithItems,
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt("Open in integrated browser") }] as const)
@@ -471,6 +486,8 @@ function areMarkdownFileLinkPropsEqual(
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
+    previous.openInEditorId === next.openInEditorId &&
+    previous.openWith === next.openWith &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&
     previous.onReveal === next.onReveal &&

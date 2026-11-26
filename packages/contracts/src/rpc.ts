@@ -89,6 +89,7 @@ import {
 import {
   ExternalLauncherError,
   LaunchEditorInput,
+  LaunchEditorResult,
   ObsidianVaultLookupInput,
   ObsidianVaultLookupResult,
 } from "./editor.ts";
@@ -1713,6 +1714,8 @@ const WsThreadsMoveToProjectRpc = Rpc.make(WS_METHODS.threadsMoveToProject, {
 
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
+  // Fork: undefined from servers that predate the result.
+  success: Schema.UndefinedOr(LaunchEditorResult),
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
 });
 

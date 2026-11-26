@@ -174,6 +174,10 @@ export const LaunchEditorInput = Schema.Struct({
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
+/** Fork: the app that actually opened the target; Obsidian falls back to the default app outside its vaults. */
+export const LaunchEditorResult = Schema.Struct({ editor: EditorId });
+export type LaunchEditorResult = typeof LaunchEditorResult.Type;
+
 /** Fork: which Obsidian vault, if any, holds a host path; drives the "Open with → Obsidian" entry. */
 export const ObsidianVaultLookupInput = Schema.Struct({ path: TrimmedNonEmptyString });
 export type ObsidianVaultLookupInput = typeof ObsidianVaultLookupInput.Type;

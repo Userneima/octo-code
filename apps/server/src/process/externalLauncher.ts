@@ -13,6 +13,7 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
+  type LaunchEditorResult,
 } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,6 +32,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
+import { findObsidianVault } from "./obsidianVaults.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -542,7 +544,9 @@ export class ExternalLauncher extends Context.Service<
     /** Requires file-manager in resolveAvailableEditors; Linux relies on its directory-handler probe. */
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
-    readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
+    readonly launchEditor: (
+      input: LaunchEditorInput,
+    ) => Effect.Effect<LaunchEditorResult, ExternalLauncherError>;
   }
 >()("t3/process/externalLauncher") {}
 
@@ -615,6 +619,10 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
             onSome: (parsed) => parsed.path,
           })
         : target;
+    // Fork: outside every vault the obsidian:// URL shows "Vault not found", so use the default app.
+    if ((yield* findObsidianVault(path)).vaultPath === null) {
+      return yield* resolveEditorLaunch({ cwd: path, editor: "file-manager" });
+    }
     return {
       editor: editorDef.id,
       target,
@@ -870,13 +878,15 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
       launch.command === "xdg-open" &&
       (yield* tryRevealLinuxItem(launch.target))
     ) {
-      return;
+      return { editor: launch.editor };
     }
     if (platform === "win32" && (yield* hasStockFolderVerb)) {
-      return yield* revealWindowsItem(launch.target);
+      yield* revealWindowsItem(launch.target);
+      return { editor: launch.editor };
     }
   }
   yield* launchEditorProcess(launch);
+  return { editor: launch.editor };
 });
 
 const GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([

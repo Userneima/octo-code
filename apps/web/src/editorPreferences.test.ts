@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   getPreference: vi.fn(),
   setPreference: vi.fn(),
+  toast: vi.fn(),
 }));
 
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
@@ -21,6 +22,7 @@ vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
 }));
+vi.mock("./components/ui/toast", () => ({ toastManager: { add: state.toast } }));
 vi.mock("./hooks/useLocalStorage", () => ({
   getLocalStorageItem: state.getPreference,
   setLocalStorageItem: state.setPreference,
@@ -37,6 +39,7 @@ beforeEach(() => {
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.getPreference.mockReset().mockReturnValue(null);
   state.setPreference.mockReset();
+  state.toast.mockReset();
 });
 
 it("does not use another environment's grant or change preferences when denied", async () => {
@@ -117,3 +120,26 @@ it("keeps the file manager as the default over Obsidian when no editor was chose
   await open("/work/notes");
   expect(state.run.mock.calls[0]?.[0]).toMatchObject({ input: { editor: "file-manager" } });
 });
+
+it.each([
+  [{ editor: "file-manager" }, 1],
+  [{ editor: "obsidian" }, 0],
+  [undefined, 0],
+] as const)(
+  "tells the user when the server opens an Obsidian target with the default app (%o)",
+  async (opened, toasts) => {
+    state.allowed.add(primary);
+    state.getPreference.mockReturnValue("obsidian");
+    state.run.mockResolvedValue(AsyncResult.success(opened));
+    const open = useOpenInPreferredEditor(primary, ["file-manager", "obsidian"]);
+    expect(await open("/repo/fork/todo.md")).toMatchObject({ _tag: "Success", value: "obsidian" });
+    expect(state.run.mock.calls[0]?.[0]).toMatchObject({ input: { editor: "obsidian" } });
+    expect(state.toast).toHaveBeenCalledTimes(toasts);
+    if (toasts > 0) {
+      expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
+        type: "info",
+        title: "Not in any Obsidian vault",
+      });
+    }
+  },
+);

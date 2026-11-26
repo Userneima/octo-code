@@ -1602,7 +1602,7 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
   }),
 );
 
-it.effect("opens files in Obsidian through its URL handler on macOS", () =>
+it.effect("opens vault files in Obsidian and other files in the default app on macOS", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1611,15 +1611,26 @@ it.effect("opens files in Obsidian through its URL handler on macOS", () =>
     yield* fs.makeDirectory(path.join(home, "bin"));
     yield* fs.writeFileString(path.join(home, "bin/open"), "#!/bin/sh\n");
     yield* fs.chmod(path.join(home, "bin/open"), 0o755);
+    const configDir = path.join(home, "Library/Application Support/obsidian");
+    yield* fs.makeDirectory(configDir, { recursive: true });
+    yield* fs.writeFileString(
+      path.join(configDir, "obsidian.json"),
+      JSON.stringify({ vaults: { a: { path: "/notes" } } }),
+    );
 
     const spawned: Array<ChildProcess.StandardCommand> = [];
-    const editors = yield* Effect.gen(function* () {
+    const { available, opened } = yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       const available = yield* launcher.resolveAvailableEditors();
-      yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/My Vault/日记.md:12" });
-      yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/a:1.md", position: {} });
-      return available;
+      const opened = [
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/My Vault/日记.md:12" }),
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/a:1.md", position: {} }),
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/repo/fork/待办.md:3" }),
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/repo" }),
+      ];
+      return { available, opened };
     }).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provide(
         layerTest({
           platform: "darwin",
@@ -1631,12 +1642,18 @@ it.effect("opens files in Obsidian through its URL handler on macOS", () =>
       ),
     );
 
-    assert.include(editors, "obsidian");
+    assert.include(available, "obsidian");
+    assert.deepEqual(
+      opened.map((result) => result.editor),
+      ["obsidian", "obsidian", "file-manager", "file-manager"],
+    );
     assert.deepEqual(
       spawned.map((command) => [command.command, ...command.args]),
       [
         ["open", `obsidian://open?path=${encodeURIComponent("/notes/My Vault/日记.md")}`],
         ["open", `obsidian://open?path=${encodeURIComponent("/notes/a:1.md")}`],
+        ["open", "/repo/fork/待办.md"],
+        ["open", "/repo"],
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
