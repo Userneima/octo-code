@@ -14,7 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, shouldOfferResumeCompaction } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -22,6 +22,8 @@ const claude = ProviderInstanceId.make("claudeAgent");
 const claudeWork = ProviderInstanceId.make("claude_work");
 const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
 const codex = ProviderInstanceId.make("codex");
+const opencode = ProviderInstanceId.make("opencode");
+const opencodeModel = "opencode-go/deepseek-v4.1-flash";
 const lastTurnAt = "2026-10-30T14:23:02.000Z";
 const returnedAt = "2026-10-30T23:03:21.000Z";
 
@@ -48,13 +50,14 @@ function sendInput(
   const source = overrides.source ?? claude;
   const sourceSelection = {
     instanceId: source,
-    model: source === codex ? "gpt-5.4" : "claude-opus-4-6",
+    model: source === codex ? "gpt-5.4" : source === opencode ? opencodeModel : "claude-opus-4-6",
   };
   const providers = [
     { instanceId: claude, driver: "claudeAgent", groupKey: "claude:~/.claude" },
     { instanceId: claudeWork, driver: "claudeAgent", groupKey: "claude:~/.claude" },
     { instanceId: claudeOtherHome, driver: "claudeAgent", groupKey: "claude:~/.claude-other" },
     { instanceId: codex, driver: "codex", groupKey: "codex:~/.codex" },
+    { instanceId: opencode, driver: "opencode", groupKey: "opencode:~/.config/opencode" },
   ].map(({ instanceId, driver, groupKey }) => ({
     instanceId,
     driver: ProviderDriverKind.make(driver),
@@ -181,6 +184,89 @@ function sendInput(
   };
 }
 
+describe("shouldOfferResumeCompaction", () => {
+  const base = { usedTokens: 250_000, updatedAt: "2026-11-26T10:00:00.000Z" };
+  it("compacts an OpenCode thread once its estimated cache TTL has passed", () => {
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        provider: "opencode",
+        promptCacheTtlMs: 20 * 60_000,
+        now: "2026-11-26T10:21:00.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        provider: "opencode",
+        promptCacheTtlMs: 20 * 60_000,
+        now: "2026-11-26T10:19:00.000Z",
+      }),
+    ).toBe(false);
+  });
+
+  it("needs an estimated TTL for OpenCode, which never reports an expiry", () => {
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        provider: "opencode",
+        now: "2026-11-26T23:00:00.000Z",
+      }),
+    ).toBe(false);
+  });
+
+  it("uses the same 80% threshold on a smaller window as the wrap-up", () => {
+    expect(
+      shouldOfferResumeCompaction({
+        provider: "opencode",
+        usedTokens: 170_000,
+        maxTokens: 200_000,
+        updatedAt: "2026-11-26T10:00:00.000Z",
+        promptCacheTtlMs: 20 * 60_000,
+        now: "2026-11-26T10:21:00.000Z",
+      }),
+    ).toBe(true);
+    expect(
+      shouldOfferResumeCompaction({
+        provider: "opencode",
+        usedTokens: 150_000,
+        maxTokens: 200_000,
+        updatedAt: "2026-11-26T10:00:00.000Z",
+        promptCacheTtlMs: 20 * 60_000,
+        now: "2026-11-26T10:21:00.000Z",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps Claude's 1h fallback and skips other providers", () => {
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        provider: "claudeAgent",
+        now: "2026-11-26T11:11:00.000Z",
+      }),
+    ).toBe(true);
+    // Claude keeps its flat 200K threshold even on a 200K window.
+    expect(
+      shouldOfferResumeCompaction({
+        provider: "claudeAgent",
+        usedTokens: 170_000,
+        maxTokens: 200_000,
+        updatedAt: "2026-11-26T10:00:00.000Z",
+        now: "2026-11-26T11:11:00.000Z",
+      }),
+    ).toBe(false);
+    expect(
+      shouldOfferResumeCompaction({
+        ...base,
+        provider: "codex",
+        promptCacheTtlMs: 20 * 60_000,
+        now: "2026-11-26T23:00:00.000Z",
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("compactBeforeSendTokens", () => {
   it.each([
     { name: "a stale Claude thread over 200K", expected: true },
@@ -217,6 +303,38 @@ describe("compactBeforeSendTokens", () => {
       expected: false,
     },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
+    {
+      name: "on a stale OpenCode thread past its estimated TTL",
+      source: opencode,
+      selected: opencode,
+      promptCacheTtlMs: 20 * 60_000,
+      now: "2026-10-30T14:45:00.000Z",
+      expected: true,
+    },
+    {
+      name: "on an OpenCode thread within its estimated TTL",
+      source: opencode,
+      selected: opencode,
+      promptCacheTtlMs: 20 * 60_000,
+      now: "2026-10-30T14:30:00.000Z",
+      expected: false,
+    },
+    {
+      name: "on an OpenCode thread whose server reported no TTL",
+      source: opencode,
+      selected: opencode,
+      now: "2026-10-30T23:03:21.000Z",
+      expected: false,
+    },
+    {
+      name: "on an OpenCode thread without /compact in its command list",
+      source: opencode,
+      selected: opencode,
+      slashCommands: [],
+      promptCacheTtlMs: 20 * 60_000,
+      now: "2026-10-30T14:45:00.000Z",
+      expected: true,
+    },
     {
       name: "after switching a stale Codex thread to Claude",
       source: codex,

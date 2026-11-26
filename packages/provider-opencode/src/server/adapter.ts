@@ -40,6 +40,10 @@ import {
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
+import {
+  DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS,
+  loadOpenCodePromptCacheTtlMs,
+} from "./opencodeCacheTtl.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -47,7 +51,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -271,6 +277,7 @@ function openCodeContextUsage(
   lastStep: OpenCodeStepUsage | null,
   contextWindow: number | undefined,
   completedAt: DateTime.Utc,
+  promptCacheTtlMs: number | undefined,
 ): Pick<OrchestrationV2ProviderTurn, "tokenUsage"> {
   if (lastStep === null) return {};
   const { tokens } = lastStep;
@@ -283,6 +290,7 @@ function openCodeContextUsage(
       cachedInputTokens: tokens.cache.read,
       outputTokens: tokens.output,
       reasoningOutputTokens: tokens.reasoning,
+      ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),
       updatedAt: DateTime.formatIso(completedAt),
     },
   };
@@ -474,6 +482,8 @@ export interface OpenCodeAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: OpenCodeSettings;
   readonly environment: NodeJS.ProcessEnv;
+  /** How long OpenCode keeps its prompt cache, so T3 Code can estimate when it expires. */
+  readonly promptCacheTtlMs?: number;
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
 }
 
@@ -1313,6 +1323,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     turn.usage.lastStep,
                     variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
                     completedAt,
+                    options.promptCacheTtlMs,
                   ),
                 }),
           };
@@ -4495,7 +4506,9 @@ export type OpenCodeAdapterV2DriverEnv =
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | ProviderEventLoggers.ProviderEventLoggers
-  | ProviderHost.ProviderHost;
+  | ProviderHost.ProviderHost
+  | FileSystem.FileSystem
+  | Path.Path;
 
 export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
   OpenCodeSettings,
@@ -4508,10 +4521,24 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
     function* (input: ProviderAdapterDriverCreateInput<OpenCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+      const environment = yield* mergeProviderInstanceEnvironment(
+        input.environment,
+        hostEnvironment,
+      );
+      const configuredMinutes = input.config.cacheTtlMinutes.trim();
+      const promptCacheTtlMs =
+        (yield* loadOpenCodePromptCacheTtlMs({
+          environment,
+          homeDirectory: yield* HostProcess.HomeDirectory,
+        }).pipe(Effect.orElseSucceed(() => undefined))) ??
+        (configuredMinutes === ""
+          ? DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS
+          : Number(configuredMinutes) * 60_000);
       return yield* makeOpenCodeAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment,
+        promptCacheTtlMs,
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),

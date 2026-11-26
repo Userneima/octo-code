@@ -1,4 +1,5 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { providerSupportsCompaction } from "@t3tools/client-runtime/state/context-window";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
@@ -10,7 +11,9 @@ import {
 function providerSupportsManualCompaction(
   provider: ProviderInstanceEntry | null | undefined,
 ): boolean {
-  return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;
+  return provider === null || provider === undefined
+    ? false
+    : providerSupportsCompaction(provider.snapshot);
 }
 
 export function hasAvailableCompactionProvider(input: {

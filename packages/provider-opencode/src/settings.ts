@@ -54,9 +54,21 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    cacheTtlMinutes: TrimmedString.check(Schema.isPattern(/^(?:|[1-9]\d{0,6})$/)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Prompt cache TTL",
+        description:
+          "Minutes OpenCode keeps its prompt cache after the last request. T3 Code wraps a large idle thread up shortly before it expires. A cache.ttl in your OpenCode config wins; leave empty for 20 minutes.",
+        providerSettingsForm: {
+          placeholder: "e.g. 20",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serverPassword", "cacheTtlMinutes"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

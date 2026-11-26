@@ -11,6 +11,7 @@ import {
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   COMPACTION_SUGGESTION_MIN_TOKENS,
+  compactionThresholdTokens,
   isClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
@@ -21,9 +22,26 @@ import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 // Fallback TTL: Claude's 1h cache plus slack.
 const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
+// Providers whose prompt cache expires after their last request. OpenCode never reports an
+// expiry, so the server estimates one and reports it as the turn's `promptCacheTtlMs`.
+const RESUME_COMPACTION_PROVIDERS: ReadonlySet<string> = new Set(["claudeAgent", "opencode"]);
+
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
 export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
+
+/**
+ * Whether a provider can compact on request. OpenCode's `/compact` is handled by its adapter
+ * (session.summarize), so it is not always listed in the command inventory.
+ */
+export function providerSupportsCompaction(
+  provider: Pick<ServerProvider, "driver" | "slashCommands">,
+): boolean {
+  return (
+    provider.driver === "opencode" ||
+    provider.slashCommands.some((command) => command.name === "compact")
+  );
+}
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -259,23 +277,32 @@ export function hasDismissedResumeCompaction(
 export function shouldOfferResumeCompaction(input: {
   readonly provider: string | null | undefined;
   readonly usedTokens: number | null | undefined;
+  readonly maxTokens?: number | null | undefined;
   readonly updatedAt: string | null | undefined;
   readonly promptCacheTtlMs?: number | undefined;
   readonly now: string;
 }): boolean {
-  if (
-    input.provider !== "claudeAgent" ||
-    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
-  ) {
+  const provider = input.provider ?? "";
+  // Claude's idle compaction threshold is a flat 200K; OpenCode follows the model's window.
+  const threshold =
+    provider === "opencode"
+      ? compactionThresholdTokens(input.maxTokens)
+      : COMPACTION_SUGGESTION_MIN_TOKENS;
+  if (!RESUME_COMPACTION_PROVIDERS.has(provider) || (input.usedTokens ?? 0) < threshold) {
     return false;
   }
 
   const updatedAt = Date.parse(input.updatedAt ?? "");
   const now = Date.parse(input.now);
+  // Claude always behaves as if its 1h cache; OpenCode only knows the TTL the server estimated.
+  const cacheTtlMs =
+    input.promptCacheTtlMs ??
+    (provider === "claudeAgent" ? CLAUDE_RESUME_COMPACTION_FALLBACK_MS : undefined);
   return (
+    cacheTtlMs !== undefined &&
     Number.isFinite(updatedAt) &&
     Number.isFinite(now) &&
-    now - updatedAt >= (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS)
+    now - updatedAt >= cacheTtlMs
   );
 }
 
@@ -314,7 +341,7 @@ export function compactBeforeSendTokens(input: {
     !input.threadIdle ||
     COMPACT_COMMAND_PATTERN.test(input.text) ||
     resolveIdleCompaction(input.settings, provider.instanceId) === "off" ||
-    !provider.slashCommands.some((command) => command.name === "compact") ||
+    !providerSupportsCompaction(provider) ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
     projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
@@ -357,6 +384,7 @@ export function compactBeforeSendTokens(input: {
     shouldOfferResumeCompaction({
       provider: provider.driver,
       usedTokens: contextWindow.usedTokens,
+      maxTokens: contextWindow.maxTokens,
       updatedAt: contextWindow.updatedAt,
       promptCacheTtlMs: liveUsage?.promptCacheTtlMs,
       now: input.now,

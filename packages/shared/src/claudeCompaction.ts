@@ -44,3 +44,14 @@ export function claudeResumeCompactionAge(questionAnswer: {
  * idleCompaction default of 200K.
  */
 export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
+/**
+ * Context size at which T3 wraps up and compacts: 200K, or 80% of a smaller model's
+ * window, since a 128K model never reaches 200K before it overflows. OpenCode uses
+ * this; Claude keeps its flat 200K default.
+ */
+export function compactionThresholdTokens(maxTokens: number | null | undefined): number {
+  return maxTokens !== null && maxTokens !== undefined && maxTokens > 0
+    ? Math.min(COMPACTION_SUGGESTION_MIN_TOKENS, Math.round(maxTokens * 0.8))
+    : COMPACTION_SUGGESTION_MIN_TOKENS;
+}

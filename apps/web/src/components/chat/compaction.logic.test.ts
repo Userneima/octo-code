@@ -73,6 +73,26 @@ describe("hasAvailableCompactionProvider", () => {
       }),
     ).toBe(true);
   });
+
+  it("offers OpenCode compaction even when /compact is not in its command list", () => {
+    const opencode = ProviderInstanceId.make("opencode");
+    const providers = deriveProviderInstanceEntries([
+      {
+        ...claudeProvider({ instanceId: opencode, continuationGroupKey: "opencode:cfg:/home" }),
+        driver: ProviderDriverKind.make("opencode"),
+        slashCommands: [],
+      },
+    ]);
+
+    expect(
+      hasAvailableCompactionProvider({
+        providers,
+        driverKind: ProviderDriverKind.make("opencode"),
+        instanceId: opencode,
+        lockedInstanceId: null,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("hasDismissedResumeCompaction", () => {
