@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 // Fork: `obsidian://open?path=` shows "Vault not found" for files outside every vault,
-// so the "Open with → Obsidian" entry is enabled only for paths a registered vault holds.
+// so Obsidian is offered only for paths a registered vault holds.
 const ObsidianConfig = Schema.Struct({
   vaults: Schema.Record(Schema.String, Schema.Struct({ path: Schema.String })),
 });
@@ -18,26 +18,26 @@ export const obsidianConfigPath = (path: Path.Path, home: string) =>
 export const findObsidianVault = Effect.fn("obsidianVaults.findObsidianVault")(function* (
   targetPath: string,
 ): Effect.fn.Return<ObsidianVaultLookupResult, never, FileSystem.FileSystem | Path.Path> {
-  const none = { vaultPath: null };
-  const home = yield* HostProcess.HomeDirectory;
-  if ((yield* HostProcess.Platform) !== "darwin" || !home) return none;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const isDirectory = yield* fs.stat(targetPath).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.orElseSucceed(() => false),
+  );
+  const none = { vaultPath: null, isDirectory };
+  const home = yield* HostProcess.HomeDirectory;
+  if ((yield* HostProcess.Platform) !== "darwin" || !home) return none;
   const config = yield* fs.readFileString(obsidianConfigPath(path, home)).pipe(
     Effect.flatMap(decodeObsidianConfig),
     Effect.orElseSucceed(() => null),
   );
   if (config === null) return none;
-  // Symlinked vaults or targets resolve to the same real folder; a missing path keeps its lexical form.
-  const canonical = (value: string) =>
-    fs.realPath(path.resolve(value)).pipe(Effect.orElseSucceed(() => path.resolve(value)));
-  // macOS volumes are case-insensitive by default.
-  const fold = (value: string) => value.normalize("NFC").toLowerCase();
-  const target = fold(yield* canonical(targetPath));
+  // Match the way Obsidian resolves `open?path=`: a literal, case-sensitive prefix ending at a
+  // separator, without resolving symlinks.
   for (const vault of Object.values(config.vaults)) {
-    const root = fold(yield* canonical(vault.path));
-    if (target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) {
-      return { vaultPath: vault.path };
+    const root = vault.path.endsWith(path.sep) ? vault.path.slice(0, -1) : vault.path;
+    if (root !== "" && (targetPath === root || targetPath.startsWith(root + path.sep))) {
+      return { vaultPath: vault.path, isDirectory };
     }
   }
   return none;

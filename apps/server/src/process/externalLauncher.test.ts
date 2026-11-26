@@ -1602,7 +1602,7 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
   }),
 );
 
-it.effect("opens vault files in Obsidian and other files in the default app on macOS", () =>
+it.effect("opens vault files in Obsidian and reveals other targets in Finder on macOS", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1617,6 +1617,10 @@ it.effect("opens vault files in Obsidian and other files in the default app on m
       path.join(configDir, "obsidian.json"),
       JSON.stringify({ vaults: { a: { path: "/notes" } } }),
     );
+    const repo = path.join(home, "repo");
+    const todo = path.join(repo, "fork", "待办.md");
+    yield* fs.makeDirectory(path.dirname(todo), { recursive: true });
+    yield* fs.writeFileString(todo, "# todo\n");
 
     const spawned: Array<ChildProcess.StandardCommand> = [];
     const { available, opened } = yield* Effect.gen(function* () {
@@ -1625,8 +1629,8 @@ it.effect("opens vault files in Obsidian and other files in the default app on m
       const opened = [
         yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/My Vault/日记.md:12" }),
         yield* launcher.launchEditor({ editor: "obsidian", cwd: "/notes/a:1.md", position: {} }),
-        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/repo/fork/待办.md:3" }),
-        yield* launcher.launchEditor({ editor: "obsidian", cwd: "/repo" }),
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: `${todo}:3` }),
+        yield* launcher.launchEditor({ editor: "obsidian", cwd: repo }),
       ];
       return { available, opened };
     }).pipe(
@@ -1647,13 +1651,14 @@ it.effect("opens vault files in Obsidian and other files in the default app on m
       opened.map((result) => result.editor),
       ["obsidian", "obsidian", "file-manager", "file-manager"],
     );
+    // The default app for .md can be Obsidian itself, so files outside every vault are revealed.
     assert.deepEqual(
       spawned.map((command) => [command.command, ...command.args]),
       [
         ["open", `obsidian://open?path=${encodeURIComponent("/notes/My Vault/日记.md")}`],
         ["open", `obsidian://open?path=${encodeURIComponent("/notes/a:1.md")}`],
-        ["open", "/repo/fork/待办.md"],
-        ["open", "/repo"],
+        ["open", "-R", todo],
+        ["open", repo],
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

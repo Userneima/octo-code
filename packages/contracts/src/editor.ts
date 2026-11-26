@@ -174,7 +174,7 @@ export const LaunchEditorInput = Schema.Struct({
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
-/** Fork: the app that actually opened the target; Obsidian falls back to the default app outside its vaults. */
+/** Fork: the app that actually opened the target; outside every vault Obsidian falls back to the file manager. */
 export const LaunchEditorResult = Schema.Struct({ editor: EditorId });
 export type LaunchEditorResult = typeof LaunchEditorResult.Type;
 
@@ -184,6 +184,8 @@ export type ObsidianVaultLookupInput = typeof ObsidianVaultLookupInput.Type;
 export const ObsidianVaultLookupResult = Schema.Struct({
   /** Null when no vault holds the path or Obsidian's vault list cannot be read. */
   vaultPath: Schema.NullOr(Schema.String),
+  /** Fork: outside every vault, folders open in the file manager and files open in T3 Code. */
+  isDirectory: Schema.Boolean,
 });
 export type ObsidianVaultLookupResult = typeof ObsidianVaultLookupResult.Type;
 

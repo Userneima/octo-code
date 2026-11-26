@@ -400,3 +400,26 @@ it("keeps Obsidian enabled as the preferred editor for a file inside a vault", a
   expect(items[0]).toMatchObject({ id: "open", label: "Open in Obsidian" });
   expect(items[0]?.disabled).toBeUndefined();
 });
+
+it("opens a modifier-clicked link outside every vault in T3 Code, not Obsidian or the default app", async () => {
+  using _setup = setup();
+  state.preferredEditor = "obsidian";
+  state.search.mockImplementation(async (request: { input: { path?: string } }) =>
+    AsyncResult.success(
+      request.input.path === undefined ? { entries: [] } : { vaultPath: null, isDirectory: false },
+    ),
+  );
+  await using screen = await renderMarkdown("[todo](fork/todo.md)", obsidianThreadRef);
+  const mac = /Mac/i.test(navigator.platform);
+  await act(async () =>
+    screen
+      .anchor()
+      .dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: mac, ctrlKey: !mac }),
+      ),
+  );
+  await vi.waitFor(() =>
+    expect(state.openFile).toHaveBeenCalledWith(obsidianThreadRef, "/work/fork/todo.md", undefined),
+  );
+  expect(state.openEditor).not.toHaveBeenCalled();
+});

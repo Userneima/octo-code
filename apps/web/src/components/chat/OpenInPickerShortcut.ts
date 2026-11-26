@@ -7,7 +7,11 @@ import {
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
-import { useOpenInEditor, usePreferredEditor } from "../../editorPreferences";
+import {
+  openedInRequestedEditor,
+  useOpenInEditor,
+  usePreferredEditor,
+} from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 import { m } from "../../i18n/messages";
@@ -94,7 +98,9 @@ export function useOpenFavoriteEditorShortcut({
           editor: preferredEditor,
         },
       }).then((result) => {
-        if (result._tag === "Success") announce(m(msg("Opened in {editor}", { editor: label })));
+        if (openedInRequestedEditor(result, preferredEditor)) {
+          announce(m(msg("Opened in {editor}", { editor: label })));
+        }
       });
     };
     window.addEventListener("keydown", handler);

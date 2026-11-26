@@ -1011,6 +1011,16 @@ function useChatMarkdownState(
     const panelPath =
       fileLinkMeta.workspaceRelativePath ??
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
+    // Fork: a file outside every Obsidian vault opens here instead of in Obsidian.
+    const editorFallback = threadRef
+      ? {
+          openInT3: (absolutePath: string) => {
+            if (canPreviewMedia) openMarkdownMedia(mediaPath, absolutePath);
+            else useRightPanelStore.getState().openFile(threadRef, absolutePath, fileLinkMeta.line);
+            return true;
+          },
+        }
+      : undefined;
 
     return (
       <MarkdownFileLink
@@ -1049,6 +1059,7 @@ function useChatMarkdownState(
               ? async () =>
                   openInPreferredEditor(
                     markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
+                    editorFallback,
                   )
               : undefined
         }
@@ -1090,16 +1101,19 @@ function useChatMarkdownState(
                   : {}),
                 open: async (editor) => {
                   const hostPath = await resolveHostPath();
-                  return openInEditor({
-                    environmentId,
-                    input: {
-                      cwd:
-                        editor === "file-manager"
-                          ? hostPath.absolutePath
-                          : markdownFileEditorTarget(fileLinkMeta, hostPath),
-                      editor,
+                  return openInEditor(
+                    {
+                      environmentId,
+                      input: {
+                        cwd:
+                          editor === "file-manager"
+                            ? hostPath.absolutePath
+                            : markdownFileEditorTarget(fileLinkMeta, hostPath),
+                        editor,
+                      },
                     },
-                  });
+                    editorFallback,
+                  );
                 },
               }
             : undefined

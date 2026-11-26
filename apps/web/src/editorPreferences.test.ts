@@ -13,11 +13,13 @@ const state = vi.hoisted(() => ({
   getPreference: vi.fn(),
   setPreference: vi.fn(),
   toast: vi.fn(),
+  lookup: vi.fn(),
 }));
 
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+vi.mock("./state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.lookup }));
 vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),
@@ -40,6 +42,9 @@ beforeEach(() => {
   state.getPreference.mockReset().mockReturnValue(null);
   state.setPreference.mockReset();
   state.toast.mockReset();
+  state.lookup
+    .mockReset()
+    .mockResolvedValue(AsyncResult.success({ vaultPath: null, isDirectory: false }));
 });
 
 it("does not use another environment's grant or change preferences when denied", async () => {
@@ -121,25 +126,76 @@ it("keeps the file manager as the default over Obsidian when no editor was chose
   expect(state.run.mock.calls[0]?.[0]).toMatchObject({ input: { editor: "file-manager" } });
 });
 
+function openWithObsidianPreferred() {
+  state.allowed.add(primary);
+  state.getPreference.mockReturnValue("obsidian");
+  return useOpenInPreferredEditor(primary, ["file-manager", "obsidian"]);
+}
+
+function toastDescriptions() {
+  return state.toast.mock.calls.map(([toast]) => [toast.title, toast.description]);
+}
+
+it("opens a file outside every Obsidian vault in T3 Code when the caller can show it", async () => {
+  const open = openWithObsidianPreferred();
+  const openInT3 = vi.fn(() => true);
+  expect(await open("/repo/fork/todo.md:12", { openInT3 })).toMatchObject({ _tag: "Success" });
+  expect(state.lookup).toHaveBeenCalledWith({
+    environmentId: primary,
+    input: { path: "/repo/fork/todo.md" },
+  });
+  expect(openInT3).toHaveBeenCalledExactlyOnceWith("/repo/fork/todo.md");
+  expect(state.run).not.toHaveBeenCalled();
+  expect(toastDescriptions()).toEqual([
+    ["Not in any Obsidian vault", "Opened in T3 Code instead."],
+  ]);
+});
+
+it.each([
+  ["a file T3 Code cannot show", false, (): boolean => false, { reveal: true }],
+  ["a file with no T3 Code surface", false, undefined, { reveal: true }],
+  ["a folder", true, (): boolean => true, {}],
+] as const)(
+  "shows %s outside every Obsidian vault in Finder, never through the default app",
+  async (_name, isDirectory, openInT3, reveal) => {
+    state.lookup.mockResolvedValue(AsyncResult.success({ vaultPath: null, isDirectory }));
+    const open = openWithObsidianPreferred();
+    await open("/repo/fork/todo.md:12", openInT3 ? { openInT3 } : undefined);
+    expect(state.run).toHaveBeenCalledExactlyOnceWith({
+      environmentId: primary,
+      input: { cwd: "/repo/fork/todo.md", editor: "file-manager", ...reveal },
+    });
+    expect(toastDescriptions()).toEqual([
+      ["Not in any Obsidian vault", "Shown in Finder instead."],
+    ]);
+  },
+);
+
+it("opens files inside a vault in Obsidian without a notice", async () => {
+  state.lookup.mockResolvedValue(AsyncResult.success({ vaultPath: "/notes", isDirectory: false }));
+  state.run.mockResolvedValue(AsyncResult.success({ editor: "obsidian" }));
+  const open = openWithObsidianPreferred();
+  const openInT3 = vi.fn(() => true);
+  await open("/notes/today.md", { openInT3 });
+  expect(state.run.mock.calls[0]?.[0]).toMatchObject({
+    input: { cwd: "/notes/today.md", editor: "obsidian" },
+  });
+  expect(openInT3).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
 it.each([
   [{ editor: "file-manager" }, 1],
   [{ editor: "obsidian" }, 0],
   [undefined, 0],
 ] as const)(
-  "tells the user when the server opens an Obsidian target with the default app (%o)",
+  "reports the server's own Finder fallback when the vault lookup failed (%o)",
   async (opened, toasts) => {
-    state.allowed.add(primary);
-    state.getPreference.mockReturnValue("obsidian");
+    state.lookup.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("offline"))));
     state.run.mockResolvedValue(AsyncResult.success(opened));
-    const open = useOpenInPreferredEditor(primary, ["file-manager", "obsidian"]);
+    const open = openWithObsidianPreferred();
     expect(await open("/repo/fork/todo.md")).toMatchObject({ _tag: "Success", value: "obsidian" });
     expect(state.run.mock.calls[0]?.[0]).toMatchObject({ input: { editor: "obsidian" } });
     expect(state.toast).toHaveBeenCalledTimes(toasts);
-    if (toasts > 0) {
-      expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
-        type: "info",
-        title: "Not in any Obsidian vault",
-      });
-    }
   },
 );

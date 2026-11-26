@@ -32,33 +32,44 @@ const setup = Effect.fn(function* () {
   return { path, home, vault, writeConfig, lookup };
 });
 
-it.effect("finds the vault holding a file, through symlinks on either side", () =>
+it.effect("finds the vault holding a file or folder by its literal path", () =>
   Effect.gen(function* () {
-    const { path, home, vault, writeConfig, lookup } = yield* setup();
+    const { path, vault, writeConfig, lookup } = yield* setup();
     yield* writeConfig({ a: { path: vault } });
 
-    assert.deepEqual(yield* lookup(path.join(vault, "日记", "today.md")), { vaultPath: vault });
-    assert.deepEqual(yield* lookup(vault), { vaultPath: vault });
-    assert.deepEqual(yield* lookup(path.join(home, "vault-link", "日记", "today.md")), {
-      vaultPath: vault,
-    });
-
-    yield* writeConfig({ a: { path: path.join(home, "vault-link") } });
     assert.deepEqual(yield* lookup(path.join(vault, "日记", "today.md")), {
-      vaultPath: path.join(home, "vault-link"),
+      vaultPath: vault,
+      isDirectory: false,
+    });
+    assert.deepEqual(yield* lookup(vault), { vaultPath: vault, isDirectory: true });
+    yield* writeConfig({ a: { path: vault + path.sep } });
+    assert.deepEqual(yield* lookup(path.join(vault, "日记")), {
+      vaultPath: vault + path.sep,
+      isDirectory: true,
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("finds no vault for files outside every vault", () =>
+// Obsidian matches `open?path=` against vault paths literally; anything looser would send a
+// path Obsidian answers with "Vault not found".
+it.effect("does not count symlinked, differently cased, or sibling paths as inside a vault", () =>
   Effect.gen(function* () {
     const { path, home, vault, writeConfig, lookup } = yield* setup();
     yield* writeConfig({ a: { path: vault } });
+    const outside = (target: string, isDirectory = false) =>
+      Effect.map(lookup(target), (result) =>
+        assert.deepEqual(result, { vaultPath: null, isDirectory }),
+      );
 
-    assert.deepEqual(yield* lookup(path.join(home, "Developer", "repo", "todo.md")), {
-      vaultPath: null,
-    });
-    assert.deepEqual(yield* lookup(path.join(home, "Notes Vault 2", "x.md")), { vaultPath: null });
+    yield* outside(path.join(home, "vault-link", "日记", "today.md"));
+    yield* outside(path.join(home, "notes vault", "日记", "today.md"));
+    yield* outside(path.join(home, "Notes Vault 2", "x.md"));
+    yield* outside(path.join(home, "Notes Vault 2"), true);
+    yield* outside(path.join(home, "Developer", "repo", "todo.md"));
+    yield* outside(path.join(home, "Developer", "repo"), true);
+
+    yield* writeConfig({ a: { path: path.join(home, "vault-link") } });
+    yield* outside(path.join(vault, "日记", "today.md"));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -68,10 +79,10 @@ it.effect("finds no vault when Obsidian's vault list is missing or unreadable", 
     const { path, home, vault, lookup } = yield* setup();
     const file = path.join(vault, "日记", "today.md");
 
-    assert.deepEqual(yield* lookup(file), { vaultPath: null });
+    assert.deepEqual(yield* lookup(file), { vaultPath: null, isDirectory: false });
     yield* fs.makeDirectory(path.dirname(obsidianConfigPath(path, home)), { recursive: true });
     yield* fs.writeFileString(obsidianConfigPath(path, home), "{not json");
-    assert.deepEqual(yield* lookup(file), { vaultPath: null });
+    assert.deepEqual(yield* lookup(file), { vaultPath: null, isDirectory: false });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -82,6 +93,7 @@ it.effect("finds no vault off macOS, where Obsidian is not offered", () =>
 
     assert.deepEqual(yield* lookup(path.join(vault, "日记", "today.md"), "linux"), {
       vaultPath: null,
+      isDirectory: false,
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

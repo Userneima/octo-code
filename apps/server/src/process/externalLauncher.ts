@@ -619,9 +619,15 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
             onSome: (parsed) => parsed.path,
           })
         : target;
-    // Fork: outside every vault the obsidian:// URL shows "Vault not found", so use the default app.
-    if ((yield* findObsidianVault(path)).vaultPath === null) {
-      return yield* resolveEditorLaunch({ cwd: path, editor: "file-manager" });
+    // Fork: outside every vault the obsidian:// URL shows "Vault not found". The default app for a
+    // file such as .md may be Obsidian itself, so folders open in Finder and files are revealed there.
+    const vault = yield* findObsidianVault(path);
+    if (vault.vaultPath === null) {
+      return yield* resolveEditorLaunch({
+        cwd: path,
+        editor: "file-manager",
+        ...(vault.isDirectory ? {} : { reveal: true }),
+      });
     }
     return {
       editor: editorDef.id,

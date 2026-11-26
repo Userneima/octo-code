@@ -12,7 +12,11 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { useOpenInEditor, usePreferredEditor } from "../../editorPreferences";
+import {
+  openedInRequestedEditor,
+  useOpenInEditor,
+  usePreferredEditor,
+} from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
@@ -144,9 +148,8 @@ export const OpenInPicker = memo(function OpenInPicker({
       },
     });
     setPreferredEditor(editor);
-    const opened = await result;
-    // An Obsidian fallback to the default app is announced by its own toast.
-    return opened._tag === "Success" && (opened.value?.editor ?? editor) === editor;
+    // A fallback away from Obsidian is announced by its own toast.
+    return openedInRequestedEditor(await result, editor);
   };
 
   const openFavoriteEditorShortcutLabel = shortcutLabelForCommand(
