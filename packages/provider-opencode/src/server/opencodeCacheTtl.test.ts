@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 
 import {
   DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS,
+  MIN_OPENCODE_PROMPT_CACHE_TTL_MS,
   findOpenCodeCacheTtl,
   loadOpenCodePromptCacheTtlMs,
   parseOpenCodeCacheTtl,
@@ -23,13 +24,16 @@ describe("parseOpenCodeCacheTtl", () => {
     expect(parseOpenCodeCacheTtl("0.5h")).toBe(30 * 60_000);
     expect(parseOpenCodeCacheTtl(".5h")).toBe(30 * 60_000);
     expect(parseOpenCodeCacheTtl("+24h")).toBe(24 * 60 * 60_000);
-    expect(parseOpenCodeCacheTtl("1e2s")).toBe(100_000);
-    expect(parseOpenCodeCacheTtl("4 minutes")).toBe(4 * 60_000);
+    expect(parseOpenCodeCacheTtl("1e2s")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
+    expect(parseOpenCodeCacheTtl("1e4s")).toBe(10_000_000);
+    expect(parseOpenCodeCacheTtl("4 minutes")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
     expect(parseOpenCodeCacheTtl("1 hour")).toBe(60 * 60_000);
     expect(parseOpenCodeCacheTtl("30m")).toBe(30 * 60_000);
     expect(parseOpenCodeCacheTtl("3600")).toBe(60 * 60_000);
     expect(parseOpenCodeCacheTtl("soon")).toBeUndefined();
-    expect(parseOpenCodeCacheTtl("0.1")).toBeUndefined();
+    // Below the wrap-up's lead time it would fire after every large turn.
+    expect(parseOpenCodeCacheTtl("0.1")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
+    expect(parseOpenCodeCacheTtl("2m")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
     expect(parseOpenCodeCacheTtl(true)).toBeUndefined();
   });
 });
@@ -149,6 +153,13 @@ describe("loadOpenCodePromptCacheTtlMs", () => {
             homeDirectory: home,
           }),
         ).toBe(DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS);
+        expect(
+          yield* resolveOpenCodePromptCacheTtlMs({
+            config: { cacheTtlMinutes: "1" },
+            environment: {},
+            homeDirectory: home,
+          }),
+        ).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
         yield* fs.writeFileString(
           path.join(configDir, "opencode.json"),
           JSON.stringify({ providers: { "opencode-go": { settings: { cache: { ttl: "24h" } } } } }),

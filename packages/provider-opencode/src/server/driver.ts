@@ -23,6 +23,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as OpenCode2TextGeneration from "./v2/textGeneration.ts";
 import { makeOpenCodeTextGeneration } from "./textGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -364,24 +365,23 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
-    const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
-      instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
+    // Resolved once for both adapters: his OpenCode is 2.x, so the v2 adapter is the one that runs,
+    // and a value only the v1 factory knows would leave the wrap-up inert.
+    const promptCacheTtlMs = yield* resolveOpenCodePromptCacheTtlMs({
       config: effectiveConfig,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build OpenCode orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+      environment: processEnv,
+      homeDirectory: yield* HostProcess.HomeDirectory,
+    });
+    const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+    const openCodeV1Adapter = yield* OpenCodeAdapterV2.makeOpenCodeAdapterV2({
+      instanceId,
+      settings: { ...effectiveConfig, enabled },
+      environment: processEnv,
+      promptCacheTtlMs,
+      ...(providerEventLoggers.native === undefined
+        ? {}
+        : { nativeEventLogger: providerEventLoggers.native }),
+    });
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
@@ -395,11 +395,6 @@ export const OpenCodeDriver: ProviderDriver<
         yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
       ),
     );
-    const promptCacheTtlMs = yield* resolveOpenCodePromptCacheTtlMs({
-      config: effectiveConfig,
-      environment: processEnv,
-      homeDirectory: yield* HostProcess.HomeDirectory,
-    });
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
       resolve: resolveRuntime,

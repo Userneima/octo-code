@@ -236,6 +236,8 @@ interface OpenCodeTurnTokenUsageAccumulator {
   hasSubagents: boolean;
   complete: boolean;
   lastStep: OpenCodeStepUsage | null;
+  // When the last step's request went out, so the wrap-up can estimate the cache's expiry.
+  lastStepStartedAt: DateTime.Utc | null;
 }
 
 function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumulator {
@@ -252,6 +254,7 @@ function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumula
     hasSubagents: false,
     complete: true,
     lastStep: null,
+    lastStepStartedAt: null,
   };
 }
 
@@ -273,7 +276,7 @@ function accumulateOpenCodeStepUsage(
 function openCodeContextUsage(
   lastStep: OpenCodeStepUsage | null,
   contextWindow: number | undefined,
-  completedAt: DateTime.Utc,
+  updatedAt: DateTime.Utc,
   promptCacheTtlMs: number | undefined,
 ): Pick<OrchestrationV2ProviderTurn, "tokenUsage"> {
   if (lastStep === null) return {};
@@ -288,7 +291,7 @@ function openCodeContextUsage(
       outputTokens: tokens.output,
       reasoningOutputTokens: tokens.reasoning,
       ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),
-      updatedAt: DateTime.formatIso(completedAt),
+      updatedAt: DateTime.formatIso(updatedAt),
     },
   };
 }
@@ -1319,7 +1322,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   ...openCodeContextUsage(
                     turn.usage.lastStep,
                     variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
-                    completedAt,
+                    // The last step's request started the cache, not the turn's completion.
+                    turn.usage.lastStepStartedAt ?? completedAt,
                     options.promptCacheTtlMs,
                   ),
                 }),
@@ -2746,6 +2750,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (part.type === "text" && state.messageRoles.get(part.messageID) === "user") {
             if (!turn.isRoot) yield* projectChildUserPart(state, turn, part);
             return;
+          }
+          if (part.type === "step-start") {
+            // The step's request refreshes the prompt cache; remember when it went out.
+            turn.usage.lastStepStartedAt = yield* DateTime.now;
           }
           if (part.type === "step-finish") {
             const usage = turn.usage;

@@ -45,6 +45,20 @@ import {
   replayOpenCodeServer,
 } from "./probeResponses.fixture.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { vi } from "vite-plus/test";
+
+// The v2 adapter is what runs on OpenCode 2.x; the driver must hand it the TTL it resolved.
+const v2AdapterCreations = vi.hoisted(() => ({ options: [] as Array<unknown> }));
+vi.mock("./v2/adapter.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./v2/adapter.ts")>();
+  return {
+    ...actual,
+    make: (...args: Parameters<typeof actual.make>) => {
+      v2AdapterCreations.options.push(args[1]);
+      return actual.make(...args);
+    },
+  };
+});
 
 it("only probes a locally configured OpenCode server's installed CLI", () => {
   assert.isTrue(isLocalOpenCodeServerUrl("http://127.0.0.1:35768"));
@@ -370,6 +384,21 @@ const lazyMiseShim = {
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
+  it.effect("hands the resolved prompt-cache TTL to the v2 adapter", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      v2AdapterCreations.options.length = 0;
+      yield* create({ cacheTtlMinutes: "45" }, noHttp).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, { HOME: home }),
+      );
+      assert.deepStrictEqual(v2AdapterCreations.options.at(-1), {
+        promptCacheTtlMs: 45 * 60_000,
+      });
+    }),
+  );
+
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
       serverStarts.length = 0;

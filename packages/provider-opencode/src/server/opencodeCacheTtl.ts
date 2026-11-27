@@ -5,8 +5,10 @@ import * as Path from "effect/Path";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type { OpenCodeSettings } from "../settings.ts";
 
-/** OpenCode's documented cache TTLs are hours; anything outside this is a typo, not a policy. */
-const MIN_TTL_MS = 60_000;
+// T3 sends its wrap-up two minutes before the estimate, so a shorter TTL would turn every large
+// turn into a wrap-up. OpenCode's documented cache TTLs are hours; anything outside this range is
+// a typo, not a policy.
+export const MIN_OPENCODE_PROMPT_CACHE_TTL_MS = 5 * 60_000;
 const MAX_TTL_MS = 30 * 24 * 60 * 60_000;
 
 /**
@@ -34,7 +36,8 @@ function unitMillis(unit: string): number | undefined {
 
 /**
  * A TTL from an OpenCode config value: "24h", "4 minutes", "1d", or a bare number of seconds,
- * which is how HTTP cache directives read. Invalid or out-of-range values are ignored.
+ * which is how HTTP cache directives read. Clamped to the range the wrap-up can work with;
+ * nonsense is ignored.
  */
 export function parseOpenCodeCacheTtl(value: unknown): number | undefined {
   const raw =
@@ -58,8 +61,7 @@ export function parseOpenCodeCacheTtl(value: unknown): number | undefined {
           : Number.NaN;
   }
   if (!Number.isFinite(ms)) return undefined;
-  const clamped = Math.round(ms);
-  return clamped < MIN_TTL_MS || clamped > MAX_TTL_MS ? undefined : clamped;
+  return Math.min(Math.max(Math.round(ms), MIN_OPENCODE_PROMPT_CACHE_TTL_MS), MAX_TTL_MS);
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -211,6 +213,8 @@ export const resolveOpenCodePromptCacheTtlMs = Effect.fn("resolveOpenCodePromptC
     }).pipe(Effect.orElseSucceed(() => undefined));
     if (configured !== undefined) return configured;
     const minutes = input.config.cacheTtlMinutes.trim();
-    return minutes === "" ? DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS : Number(minutes) * 60_000;
+    return minutes === ""
+      ? DEFAULT_OPENCODE_PROMPT_CACHE_TTL_MS
+      : Math.max(Number(minutes) * 60_000, MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
   },
 );

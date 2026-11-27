@@ -30,6 +30,7 @@ const returnedAt = "2026-10-30T23:03:21.000Z";
 function sendInput(
   overrides: {
     readonly usedTokens?: number;
+    readonly maxTokens?: number;
     readonly promptCacheTtlMs?: number;
     readonly now?: string;
     readonly settings?: Partial<ServerSettings>;
@@ -105,6 +106,7 @@ function sendInput(
         ),
         tokenUsage: {
           usedTokens: overrides.usedTokens ?? 293_611,
+          maxTokens: overrides.maxTokens ?? null,
           updatedAt: lastTurnAt,
           ...(overrides.promptCacheTtlMs === undefined
             ? {}
@@ -304,12 +306,32 @@ describe("compactBeforeSendTokens", () => {
     },
     { name: "on a Codex thread", source: codex, selected: codex, expected: false },
     {
-      name: "on a stale OpenCode thread past its estimated TTL",
+      name: "on an OpenCode thread past its estimated TTL",
       source: opencode,
       selected: opencode,
       promptCacheTtlMs: 20 * 60_000,
       now: "2026-10-30T14:45:00.000Z",
       expected: true,
+    },
+    {
+      name: "on an OpenCode thread at 80% of a 200K window",
+      source: opencode,
+      selected: opencode,
+      usedTokens: 170_000,
+      maxTokens: 200_000,
+      promptCacheTtlMs: 20 * 60_000,
+      now: "2026-10-30T14:45:00.000Z",
+      expected: true,
+    },
+    {
+      name: "on an OpenCode thread under 80% of a 200K window",
+      source: opencode,
+      selected: opencode,
+      usedTokens: 150_000,
+      maxTokens: 200_000,
+      promptCacheTtlMs: 20 * 60_000,
+      now: "2026-10-30T14:45:00.000Z",
+      expected: false,
     },
     {
       name: "on an OpenCode thread within its estimated TTL",
@@ -375,8 +397,9 @@ describe("compactBeforeSendTokens", () => {
     { name: "with no conversation but /compact", onlyCompactMessages: true, expected: false },
     { name: "for a typed /compact", text: "/compact keep the plan", expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
-    expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
-      expected ? 293_611 : null,
+    const input = overrides as NonNullable<Parameters<typeof sendInput>[0]>;
+    expect(compactBeforeSendTokens(sendInput(input))).toBe(
+      expected ? (input.usedTokens ?? 293_611) : null,
     );
   });
 });

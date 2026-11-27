@@ -564,10 +564,18 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   it.effect("reports the estimated prompt cache TTL with a completed turn's usage", () =>
     Effect.gen(function* () {
       const promptCacheTtlMs = 24 * 60 * 60_000;
+      const stepStartedAt = 1790747099406;
       const { runtime, thread } = yield* resumed(
         [
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
+          event("session.step.started", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+            agent: "build",
+            model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+            started: stepStartedAt,
+          }),
           event("session.step.ended", {
             sessionID: SESSION,
             assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
@@ -590,18 +598,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         (event) =>
           event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
       );
-      assert.equal(
-        settled?.type === "provider_turn.updated"
-          ? settled.providerTurn.tokenUsage?.promptCacheTtlMs
-          : null,
-        promptCacheTtlMs,
-      );
-      assert.equal(
-        settled?.type === "provider_turn.updated"
-          ? settled.providerTurn.tokenUsage?.usedTokens
-          : null,
-        1200 + 300 + 40,
-      );
+      const usage =
+        settled?.type === "provider_turn.updated" ? settled.providerTurn.tokenUsage : undefined;
+      assert.equal(usage?.promptCacheTtlMs, promptCacheTtlMs);
+      assert.equal(usage?.usedTokens, 1200 + 300 + 40);
+      // The cache was refreshed by the last step's request, not when the turn finished.
+      assert.equal(usage?.updatedAt, DateTime.formatIso(DateTime.makeUnsafe(stepStartedAt)));
     }),
   );
 

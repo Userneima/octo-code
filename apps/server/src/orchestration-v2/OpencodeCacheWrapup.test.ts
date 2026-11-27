@@ -187,6 +187,7 @@ describe("opencodeCacheWrapupWindow", () => {
         NOW_MS,
       ),
     ).toBeNull();
+    expect(opencodeCacheWrapupWindow(records({}, { messageText: "/compact" }), NOW_MS)).toBeNull();
     const otherInstance = records({});
     otherInstance.thread = {
       ...otherInstance.thread,
@@ -196,6 +197,35 @@ describe("opencodeCacheWrapupWindow", () => {
     const archived = records({});
     archived.thread = { ...archived.thread, archivedAt: at() };
     expect(opencodeCacheWrapupWindow(archived, NOW_MS)).toBeNull();
+  });
+
+  it("treats a compaction newer than the usage as the current context", () => {
+    const compaction = (completedAtMs: number) => ({
+      id: TurnItemId.make(`compaction-${completedAtMs}`),
+      threadId,
+      runId,
+      nodeId: NodeId.make("compaction-node"),
+      providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Context compacted",
+      startedAt: at(completedAtMs - MINUTE_MS),
+      completedAt: at(completedAtMs),
+      updatedAt: at(completedAtMs),
+      type: "compaction" as const,
+      driver: ProviderDriverKind.make("opencode"),
+      afterTokenCount: 20_000,
+    });
+    const afterUsage = records({ updatedAtMs: -10 * MINUTE_MS });
+    afterUsage.turnItems = [compaction(-5 * MINUTE_MS)];
+    expect(opencodeCacheWrapupWindow(afterUsage, NOW_MS)).toBeNull();
+    // Usage reported after the compaction describes the compacted context.
+    const beforeUsage = records({ updatedAtMs: -5 * MINUTE_MS });
+    beforeUsage.turnItems = [compaction(-10 * MINUTE_MS)];
+    expect(opencodeCacheWrapupWindow(beforeUsage, NOW_MS)).not.toBeNull();
   });
 
   it("skips a thread with background work still to report", () => {

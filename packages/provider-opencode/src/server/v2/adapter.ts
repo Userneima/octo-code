@@ -264,6 +264,8 @@ interface ActiveTurn {
   steps: number;
   readonly models: Set<string>;
   lastStep: Tokens | undefined;
+  // When the last step's request went out, so the wrap-up can estimate the cache's expiry.
+  lastStepStartedAt: DateTime.Utc | undefined;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
   compactions: number;
@@ -1742,6 +1744,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       steps: 0,
       models: new Set(),
       lastStep: undefined,
+      lastStepStartedAt: undefined,
       before: undefined,
       compaction: undefined,
       compactions: 0,
@@ -2493,7 +2496,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
                 ...(options?.promptCacheTtlMs === undefined
                   ? {}
                   : { promptCacheTtlMs: options.promptCacheTtlMs }),
-                updatedAt: DateTime.formatIso(completedAt),
+                // The last step's request started the cache, not the turn's completion.
+                updatedAt: DateTime.formatIso(turn.lastStepStartedAt ?? completedAt),
               },
             }),
       });
@@ -3059,6 +3063,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           return yield* emitCompaction(state, turn, "failed");
         case "session.step.started":
           turn.startedSteps += 1;
+          // `started` is when the step's request went out, which is what refreshes the cache.
+          turn.lastStepStartedAt = DateTime.makeUnsafe(event.data.started);
           turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
           return;
         case "session.step.ended":

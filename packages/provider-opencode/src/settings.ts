@@ -59,7 +59,7 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Prompt cache TTL",
         description:
-          "Minutes OpenCode keeps its prompt cache after the last request. Unless idle compaction is set to Never, T3 Code sends one wrap-up turn shortly before it expires. A cache.ttl in your OpenCode config wins; leave empty for 20 minutes.",
+          "Minutes OpenCode keeps its prompt cache after the last request, at least 5. Unless idle compaction is set to Never, T3 Code sends one wrap-up turn shortly before it expires. A cache.ttl in your OpenCode config wins; leave empty for 20 minutes.",
         providerSettingsForm: {
           placeholder: "e.g. 20",
           clearWhenEmpty: "omit",

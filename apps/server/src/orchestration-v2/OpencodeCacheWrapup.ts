@@ -76,8 +76,10 @@ export function opencodeCacheWrapupWindow(
     );
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
+  // A compaction is not a conversation turn; wrapping it up would compact a compaction.
+  if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
   // The wrap-up's own turn leaves the thread quiet until someone writes again.
-  if (message === undefined || isOpencodeCacheWrapupMessage(message)) return null;
+  if (isOpencodeCacheWrapupMessage(message)) return null;
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -114,6 +116,21 @@ export function opencodeCacheWrapupWindow(
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
   if (usage === undefined) return null;
+  // OpenCode clears the usage of the turn that compacted, so an old large usage can outlive the
+  // compaction that shrank the context. A newer completed compaction means there is nothing to
+  // wrap up; the next real turn reports fresh usage.
+  const latestCompactionAt = turnItems
+    .filter(
+      (item) =>
+        item.type === "compaction" &&
+        item.status === "completed" &&
+        (item.providerThreadId === null || item.providerThreadId === providerThread.id),
+    )
+    .reduce<number | null>((latest, item) => {
+      const at = DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+      return latest === null || at > latest ? at : latest;
+    }, null);
+  if (latestCompactionAt !== null && latestCompactionAt > Date.parse(usage.updatedAt)) return null;
   if (usage.usedTokens < compactionThresholdTokens(usage.maxTokens)) return null;
   const requestedAtMs = Date.parse(usage.updatedAt);
   // A turn from before the adapter reported TTLs says nothing about when this cache expires.
