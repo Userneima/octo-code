@@ -220,7 +220,7 @@ type TerminalTurnStatus = Extract<
 
 type OpenCodeStepUsage = Pick<
   Extract<OpenCodePart, { readonly type: "step-finish" }>,
-  "id" | "tokens"
+  "id" | "messageID" | "tokens"
 >;
 
 interface OpenCodeTurnTokenUsageAccumulator {
@@ -236,8 +236,9 @@ interface OpenCodeTurnTokenUsageAccumulator {
   hasSubagents: boolean;
   complete: boolean;
   lastStep: OpenCodeStepUsage | null;
-  // When the last step's request went out, so the wrap-up can estimate the cache's expiry.
-  lastStepStartedAt: DateTime.Utc | null;
+  // When each assistant message's request went out, so the wrap-up can estimate the cache's
+  // expiry from the last step's own message rather than a late, unrelated one.
+  readonly requestStartedAtByMessageId: Map<string, DateTime.Utc>;
 }
 
 function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumulator {
@@ -254,7 +255,7 @@ function makeOpenCodeTurnTokenUsageAccumulator(): OpenCodeTurnTokenUsageAccumula
     hasSubagents: false,
     complete: true,
     lastStep: null,
-    lastStepStartedAt: null,
+    requestStartedAtByMessageId: new Map(),
   };
 }
 
@@ -1322,8 +1323,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   ...openCodeContextUsage(
                     turn.usage.lastStep,
                     variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
-                    // The last step's request started the cache, not the turn's completion.
-                    turn.usage.lastStepStartedAt ?? completedAt,
+                    // The last step's own request started the cache, not the turn's completion.
+                    turn.usage.lastStep === null
+                      ? completedAt
+                      : (turn.usage.requestStartedAtByMessageId.get(
+                          turn.usage.lastStep.messageID,
+                        ) ?? completedAt),
                     options.promptCacheTtlMs,
                   ),
                 }),
@@ -2696,6 +2701,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (message.role === "assistant") {
             const usage = state.activeTurn?.usage;
             if (usage === undefined) return;
+            // The assistant message's creation time is when its request went out; keep it per
+            // message so an older message's parts cannot overwrite this turn's own timing.
+            usage.requestStartedAtByMessageId.set(
+              message.id,
+              dateTimeFromEpoch(message.time.created, yield* DateTime.now),
+            );
             const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
               prior !== undefined && prior !== "unknown"
@@ -2751,10 +2762,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             if (!turn.isRoot) yield* projectChildUserPart(state, turn, part);
             return;
           }
-          if (part.type === "step-start") {
-            // The step's request refreshes the prompt cache; remember when it went out.
-            turn.usage.lastStepStartedAt = yield* DateTime.now;
-          }
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
@@ -2766,7 +2773,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               const steps =
                 usage.unresolvedStepsByMessageId.get(part.messageID) ??
                 new Map<string, OpenCodeStepUsage>();
-              steps.set(part.id, { id: part.id, tokens: part.tokens });
+              steps.set(part.id, {
+                id: part.id,
+                messageID: part.messageID,
+                tokens: part.tokens,
+              });
               usage.unresolvedStepsByMessageId.set(part.messageID, steps);
             }
             return;

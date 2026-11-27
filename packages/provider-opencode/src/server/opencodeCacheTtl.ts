@@ -60,7 +60,8 @@ export function parseOpenCodeCacheTtl(value: unknown): number | undefined {
           ? Number(bare[1]) * 1_000
           : Number.NaN;
   }
-  if (!Number.isFinite(ms)) return undefined;
+  // Zero or negative values are typos, not a TTL; treat them as absent so the setting applies.
+  if (!Number.isFinite(ms) || ms <= 0) return undefined;
   return Math.min(Math.max(Math.round(ms), MIN_OPENCODE_PROMPT_CACHE_TTL_MS), MAX_TTL_MS);
 }
 

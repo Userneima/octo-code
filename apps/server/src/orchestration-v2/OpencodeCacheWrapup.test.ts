@@ -39,6 +39,7 @@ function records(
     readonly driver?: string;
     readonly messageText?: string;
     readonly messageCreatedBy?: "user" | "agent";
+    readonly messageAttachments?: number;
   } = {},
 ): { -readonly [Key in keyof OpencodeCacheWrapupRecords]: OpencodeCacheWrapupRecords[Key] } {
   const messageId = MessageId.make("message-1");
@@ -94,7 +95,12 @@ function records(
         nodeId,
         role: "user",
         text: overrides.messageText ?? "Explain this code",
-        attachments: [],
+        attachments:
+          overrides.messageAttachments === undefined
+            ? []
+            : (Array.from({ length: overrides.messageAttachments }, (_, index) => ({
+                id: `attachment-${index}`,
+              })) as never),
         streaming: false,
         createdBy: overrides.messageCreatedBy ?? "user",
         creationSource: overrides.messageCreatedBy === "agent" ? "server" : "web",
@@ -188,6 +194,16 @@ describe("opencodeCacheWrapupWindow", () => {
       ),
     ).toBeNull();
     expect(opencodeCacheWrapupWindow(records({}, { messageText: "/compact" }), NOW_MS)).toBeNull();
+    // Only the exact, attachment-free prompt the adapters compact is skipped.
+    expect(
+      opencodeCacheWrapupWindow(records({}, { messageText: "/COMPACT" }), NOW_MS),
+    ).not.toBeNull();
+    expect(
+      opencodeCacheWrapupWindow(
+        records({}, { messageText: "/compact", messageAttachments: 1 }),
+        NOW_MS,
+      ),
+    ).not.toBeNull();
     const otherInstance = records({});
     otherInstance.thread = {
       ...otherInstance.thread,
@@ -220,11 +236,11 @@ describe("opencodeCacheWrapupWindow", () => {
       afterTokenCount: 20_000,
     });
     const afterUsage = records({ updatedAtMs: -10 * MINUTE_MS });
-    afterUsage.turnItems = [compaction(-5 * MINUTE_MS)];
+    afterUsage.completedCompactions = [compaction(-5 * MINUTE_MS)];
     expect(opencodeCacheWrapupWindow(afterUsage, NOW_MS)).toBeNull();
     // Usage reported after the compaction describes the compacted context.
     const beforeUsage = records({ updatedAtMs: -5 * MINUTE_MS });
-    beforeUsage.turnItems = [compaction(-10 * MINUTE_MS)];
+    beforeUsage.completedCompactions = [compaction(-10 * MINUTE_MS)];
     expect(opencodeCacheWrapupWindow(beforeUsage, NOW_MS)).not.toBeNull();
   });
 

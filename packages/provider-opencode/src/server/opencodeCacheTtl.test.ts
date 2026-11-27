@@ -34,6 +34,10 @@ describe("parseOpenCodeCacheTtl", () => {
     // Below the wrap-up's lead time it would fire after every large turn.
     expect(parseOpenCodeCacheTtl("0.1")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
     expect(parseOpenCodeCacheTtl("2m")).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
+    // Zero and negatives are typos, so the instance setting applies instead.
+    expect(parseOpenCodeCacheTtl(0)).toBeUndefined();
+    expect(parseOpenCodeCacheTtl(-1)).toBeUndefined();
+    expect(parseOpenCodeCacheTtl("-2h")).toBeUndefined();
     expect(parseOpenCodeCacheTtl(true)).toBeUndefined();
   });
 });
@@ -160,6 +164,18 @@ describe("loadOpenCodePromptCacheTtlMs", () => {
             homeDirectory: home,
           }),
         ).toBe(MIN_OPENCODE_PROMPT_CACHE_TTL_MS);
+        // An invalid config value is treated as absent, so the instance setting applies.
+        yield* fs.writeFileString(
+          path.join(configDir, "opencode.json"),
+          JSON.stringify({ providers: { "opencode-go": { settings: { cache: { ttl: -1 } } } } }),
+        );
+        expect(
+          yield* resolveOpenCodePromptCacheTtlMs({
+            config: { cacheTtlMinutes: "45" },
+            environment: {},
+            homeDirectory: home,
+          }),
+        ).toBe(45 * 60_000);
         yield* fs.writeFileString(
           path.join(configDir, "opencode.json"),
           JSON.stringify({ providers: { "opencode-go": { settings: { cache: { ttl: "24h" } } } } }),

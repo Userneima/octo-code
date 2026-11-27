@@ -12,6 +12,7 @@ import {
   ProviderTurnId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -159,6 +160,28 @@ function projection(
   };
 }
 
+function compactionItem(completedAtMs: number) {
+  return {
+    id: TurnItemId.make("auto-compaction"),
+    threadId,
+    runId,
+    nodeId: NodeId.make("compaction-node"),
+    providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: "Context compacted",
+    startedAt: at(completedAtMs - MINUTE_MS),
+    completedAt: at(completedAtMs),
+    updatedAt: at(completedAtMs),
+    type: "compaction" as const,
+    driver: ProviderDriverKind.make("opencode"),
+    afterTokenCount: 20_000,
+  };
+}
+
 function runCompletedEvent() {
   return {
     id: EventId.make("completed-1"),
@@ -195,6 +218,12 @@ describe("OpencodeCacheWrapupService", () => {
       settings: { projectDisabled: true },
       dispatches: 0,
     },
+    {
+      name: "a thread OpenCode just compacted on its own",
+      data: projection(),
+      completedCompactions: [compactionItem(NOW_MS)],
+      dispatches: 0,
+    },
   ])("wraps up $name shortly before the cache expires", (scenario) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -226,7 +255,16 @@ describe("OpencodeCacheWrapupService", () => {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: () => Effect.succeed(scenario.data.thread),
-          getThreadRecords: () => Effect.succeed(scenario.data),
+          // The service reads completed compactions separately: they are not active items.
+          getThreadRecords: (_threadId, _fields, options) =>
+            Effect.succeed({
+              ...scenario.data,
+              turnItems: options?.turnItemTypes?.includes("compaction")
+                ? "completedCompactions" in scenario
+                  ? scenario.completedCompactions
+                  : []
+                : scenario.data.turnItems,
+            }),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.succeed({

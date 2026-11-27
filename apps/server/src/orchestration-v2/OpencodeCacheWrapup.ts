@@ -27,7 +27,12 @@ export type OpencodeCacheWrapupRecords = Pick<
   | "runtimeRequests"
   | "turnItems"
   | "contextTransfers"
->;
+> & {
+  /** Compactions older than the loaded active items; a completed one can shrink the context. */
+  readonly completedCompactions?: ReadonlyArray<
+    OrchestrationV2ThreadProjection["turnItems"][number]
+  >;
+};
 
 function isOpencodeCacheWrapupMessage(message: {
   readonly text: string;
@@ -56,6 +61,7 @@ export function opencodeCacheWrapupWindow(
     runtimeRequests,
     turnItems,
     contextTransfers,
+    completedCompactions = [],
   }: OpencodeCacheWrapupRecords,
   nowMs: number,
 ): {
@@ -76,8 +82,10 @@ export function opencodeCacheWrapupWindow(
     );
   if (latestRun?.status !== "completed" || latestRun.completedAt === null) return null;
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
-  // A compaction is not a conversation turn; wrapping it up would compact a compaction.
-  if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
+  if (message === undefined) return null;
+  // Exactly the prompt the adapters treat as a compaction: a sent /compact turn is not a
+  // conversation, and a prompt merely starting with it still is.
+  if (message.text.trim() === "/compact" && message.attachments.length === 0) return null;
   // The wrap-up's own turn leaves the thread quiet until someone writes again.
   if (isOpencodeCacheWrapupMessage(message)) return null;
   if (
@@ -117,13 +125,12 @@ export function opencodeCacheWrapupWindow(
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
   if (usage === undefined) return null;
   // OpenCode clears the usage of the turn that compacted, so an old large usage can outlive the
-  // compaction that shrank the context. A newer completed compaction means there is nothing to
-  // wrap up; the next real turn reports fresh usage.
-  const latestCompactionAt = turnItems
+  // compaction that shrank the context (including one OpenCode ran on its own). A newer completed
+  // compaction means there is nothing to wrap up; the next real turn reports fresh usage.
+  const latestCompactionAt = completedCompactions
     .filter(
       (item) =>
         item.type === "compaction" &&
-        item.status === "completed" &&
         (item.providerThreadId === null || item.providerThreadId === providerThread.id),
     )
     .reduce<number | null>((latest, item) => {

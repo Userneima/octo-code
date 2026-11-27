@@ -60,6 +60,19 @@ vi.mock("./v2/adapter.ts", async (importOriginal) => {
   };
 });
 
+// Both adapters get the same value; keep the v1 side observable too.
+const v1AdapterOptions = vi.hoisted(() => ({ options: [] as Array<unknown> }));
+vi.mock("./adapter.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./adapter.ts")>();
+  return {
+    ...actual,
+    makeOpenCodeAdapterV2: (...args: Parameters<typeof actual.makeOpenCodeAdapterV2>) => {
+      v1AdapterOptions.options.push(args[0]);
+      return actual.makeOpenCodeAdapterV2(...args);
+    },
+  };
+});
+
 it("only probes a locally configured OpenCode server's installed CLI", () => {
   assert.isTrue(isLocalOpenCodeServerUrl("http://127.0.0.1:35768"));
   assert.isTrue(isLocalOpenCodeServerUrl("http://127.255.255.254:4096"));
@@ -389,6 +402,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped();
       v2AdapterCreations.options.length = 0;
+      v1AdapterOptions.options.length = 0;
       yield* create({ cacheTtlMinutes: "45" }, noHttp).pipe(
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provideService(HostProcess.Environment, { HOME: home }),
@@ -396,6 +410,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       assert.deepStrictEqual(v2AdapterCreations.options.at(-1), {
         promptCacheTtlMs: 45 * 60_000,
       });
+      // The v1 adapter is built from the driver's value too, not one it resolved on its own.
+      const v1Options = v1AdapterOptions.options.at(-1) as
+        | { promptCacheTtlMs?: number }
+        | undefined;
+      assert.equal(v1Options?.promptCacheTtlMs, 45 * 60_000);
     }),
   );
 

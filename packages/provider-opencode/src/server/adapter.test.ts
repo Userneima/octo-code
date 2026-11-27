@@ -1014,6 +1014,93 @@ describe("OpenCodeAdapterV2", () => {
       }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect("stamps usage with the last step's own request time", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      let promptId = "";
+      const harness = yield* makeOpenCodeRuntimeHarness("usage-request-time", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        provider: {
+          list: async () => ({
+            data: {
+              all: [
+                {
+                  id: "anthropic",
+                  models: { "claude-sonnet": { limit: { context: 200_000, output: 8_000 } } },
+                },
+              ],
+            },
+          }),
+        },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async (input: { messageID: string }) => {
+            promptId = input.messageID;
+            return { data: true };
+          },
+          abort: async () => ({ data: true }),
+          children: async () => ({ data: [] }),
+        },
+      });
+      yield* harness.startTurn();
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const push = (event: unknown) => Effect.promise(() => nativeEvents.push(event as never));
+      const assistantMessage = (id: string, parentID: string, created: number) => ({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id, role: "assistant", time: { created }, parentID },
+        },
+      });
+      const stepFinish = (id: string, messageID: string) => ({
+        type: "message.part.updated",
+        properties: {
+          part: {
+            type: "step-finish",
+            id,
+            sessionID: "root",
+            messageID,
+            reason: "stop",
+            cost: 0.01,
+            tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 4 } },
+          },
+        },
+      });
+      const requestedAt = 1_000_000_000_000;
+      yield* push({
+        type: "message.updated",
+        properties: {
+          sessionID: "root",
+          info: { id: promptId, role: "user", time: { created: 1 } },
+        },
+      });
+      yield* push(assistantMessage("assistant", promptId, requestedAt));
+      yield* push(stepFinish("one", "assistant"));
+      // An older message's step arrives afterwards; it must not move this turn's anchor.
+      yield* push(assistantMessage("old-assistant", "old-prompt", requestedAt + 900_000));
+      yield* push(stepFinish("old", "old-assistant"));
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "busy" } },
+      });
+      yield* push({
+        type: "session.status",
+        properties: { sessionID: "root", status: { type: "idle" } },
+      });
+      const events = yield* Fiber.join(received);
+      const completed = events.findLast((event) => event.type === "provider_turn.updated");
+      assert.isNotNull(completed?.providerTurn.completedAt);
+      assert.equal(
+        completed?.providerTurn.tokenUsage?.updatedAt,
+        DateTime.formatIso(DateTime.makeUnsafe(requestedAt)),
+      );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   // OpenCode 1.18.18 reports a context overflow as session.error, then auto-compacts and continues.
   it.effect("keeps a turn running through a context overflow that OpenCode auto-compacts", () =>
     Effect.gen(function* () {

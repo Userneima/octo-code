@@ -104,7 +104,17 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = opencodeCacheWrapupWindow(records, nowMs);
+        // A completed compaction is not among the active items above, and OpenCode reports no
+        // usage for it, so an old large usage would otherwise schedule a wrap-up on a session
+        // that was just compacted (by the user, or by OpenCode itself).
+        const completedCompactions = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["compaction"],
+          turnItemStatuses: ["completed"],
+        });
+        const window = opencodeCacheWrapupWindow(
+          { ...records, completedCompactions: completedCompactions.turnItems },
+          nowMs,
+        );
         if (window?.runId !== runId) return;
         if (nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
