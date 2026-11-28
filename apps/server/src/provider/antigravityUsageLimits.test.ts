@@ -14,8 +14,10 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import {
   AntigravityKeyringError,
   decodeGoKeyringSecret,
+  grantAntigravityKeychainReadPermit,
   makeAntigravityUsageProbe,
   readWindowsCliCredential,
+  takeAntigravityKeychainReadPermit,
 } from "./antigravityUsageLimits.ts";
 
 const summary = {
@@ -77,6 +79,8 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     keyringFails?: boolean;
     /** Reads the OS keyring instead of `keyringSecret`. */
     nativeKeyring?: boolean;
+    /** Stands in for the user-initiated Settings refresh that permits a keychain read. */
+    allowKeychainRead?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -84,6 +88,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   const profileDirectory = yield* fs.makeTempDirectoryScoped();
   yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"));
   const tokenPath = path.join(profileDirectory, "antigravity-acp", "acp_token.json");
+  const cliTokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
   const writeToken = (refreshToken: string) =>
     fs.writeFileString(
       tokenPath,
@@ -151,8 +156,16 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     profileDirectory,
     authMethod: options.authMethod ?? "oauth-personal",
     ...(options.nativeKeyring ? {} : { readKeyringSecret }),
+    allowKeychainRead: Effect.suspend(() => Effect.succeed(options.allowKeychainRead === true)),
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
-  return { ...usage, requests, writeToken, tokenPath, keyringReads: () => keyringReads };
+  return {
+    ...usage,
+    requests,
+    writeToken,
+    tokenPath,
+    cliTokenPath,
+    keyringReads: () => keyringReads,
+  };
 });
 
 describe("Antigravity subscription limits", () => {
@@ -704,6 +717,7 @@ describe("Antigravity subscription limits", () => {
   it.effect("reads a Google account keyring sign-in when the profile has none", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")));
+      const fs = yield* FileSystem.FileSystem;
       const keyringSecret = JSON.stringify({
         token: { access_token: "access-token", refresh_token: "r", expiry: "2026-10-09T14:00:00Z" },
       });
@@ -712,6 +726,7 @@ describe("Antigravity subscription limits", () => {
         missingToken: true,
         userId: "google-user-1",
         keyringSecret,
+        allowKeychainRead: true,
       });
       const limits = yield* personal.probe;
       expect(limits.unavailable).toBeUndefined();
@@ -719,6 +734,10 @@ describe("Antigravity subscription limits", () => {
       expect(limits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
       expect(personal.keyringReads()).toBe(1);
       expect(personal.requests.some((request) => request.url.endsWith("/token"))).toBe(false);
+      // The read lands in the CLI's own sign-in file, so later probes never touch the keychain.
+      expect(yield* fs.readFileString(personal.cliTokenPath)).toBe(keyringSecret);
+      yield* personal.probe;
+      expect(personal.keyringReads()).toBe(1);
 
       const nothing = yield* fixture({ missingToken: true });
       expect((yield* nothing.probe).unavailable).toEqual({
@@ -728,11 +747,69 @@ describe("Antigravity subscription limits", () => {
       expect(nothing.requests).toEqual([]);
 
       // A denied or missing keyring is not retried as a failed probe.
-      const denied = yield* fixture({ missingToken: true, keyringFails: true });
+      const denied = yield* fixture({
+        missingToken: true,
+        keyringFails: true,
+        allowKeychainRead: true,
+      });
       const deniedLimits = yield* denied.probe;
       expect(deniedLimits.unavailable?.reason).toBe("unsupported");
       expect(deniedLimits.unavailable?.message).toMatch(/system keyring/);
       expect(denied.requests).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("leaves the keychain alone unless the user refreshed provider status", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")));
+      const fs = yield* FileSystem.FileSystem;
+      const { probe, keyringReads, cliTokenPath } = yield* fixture({
+        missingToken: true,
+        userId: "google-user-1",
+        keyringSecret: JSON.stringify({
+          token: {
+            access_token: "access-token",
+            refresh_token: "r",
+            expiry: "2026-10-09T14:00:00Z",
+          },
+        }),
+      });
+      // A pending macOS keychain prompt drops this machine's remote connections, so a background
+      // probe reports the missing sign-in instead of asking for it.
+      expect((yield* probe).unavailable?.message).toBe(
+        "Sign in with Google to see Antigravity limits.",
+      );
+      expect(keyringReads()).toBe(0);
+      expect(yield* fs.exists(cliTokenPath)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("renews a stale profile sign-in from the keychain only on a refresh", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")));
+      const fs = yield* FileSystem.FileSystem;
+      const stale = JSON.stringify({
+        token: { access_token: "stale", refresh_token: "r", expiry: "2026-10-09T11:00:00Z" },
+      });
+      const fresh = JSON.stringify({
+        token: { access_token: "access-token", refresh_token: "r", expiry: "2026-10-09T14:00:00Z" },
+      });
+
+      const background = yield* fixture({ missingToken: true, keyringSecret: fresh });
+      yield* fs.writeFileString(background.cliTokenPath, stale);
+      expect((yield* background.probe).unavailable?.reason).toBe("probeFailed");
+      expect(background.keyringReads()).toBe(0);
+      expect(yield* fs.readFileString(background.cliTokenPath)).toBe(stale);
+
+      const refreshed = yield* fixture({
+        missingToken: true,
+        keyringSecret: fresh,
+        allowKeychainRead: true,
+      });
+      yield* fs.writeFileString(refreshed.cliTokenPath, stale);
+      expect((yield* refreshed.probe).unavailable).toBeUndefined();
+      expect(refreshed.keyringReads()).toBe(1);
+      expect(yield* fs.readFileString(refreshed.cliTokenPath)).toBe(fresh);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
@@ -765,6 +842,7 @@ describe("Antigravity subscription limits", () => {
         missingToken: true,
         userId: "google-user-1",
         keyringSecret: keyringSecret("2026-10-09T14:00:00.123456789+01:00"),
+        allowKeychainRead: true,
       });
       const limits = yield* signedIn.probe;
       expect(limits.unavailable).toBeUndefined();
@@ -775,6 +853,7 @@ describe("Antigravity subscription limits", () => {
         authMethod: "oauth-business",
         missingToken: true,
         keyringSecret: keyringSecret("2026-10-09T12:00:30Z"),
+        allowKeychainRead: true,
       });
       expect((yield* expired.probe).unavailable?.reason).toBe("probeFailed");
       expect(expired.requests).toEqual([]);
@@ -826,6 +905,16 @@ describe("Antigravity subscription limits", () => {
     expect(
       decodeGoKeyringSecret(bytes(`go-keyring-encoded:${Buffer.from(value).toString("hex")}`)),
     ).toBe(value);
+  });
+
+  it("permits one keychain read per Settings refresh, within a minute", () => {
+    expect(takeAntigravityKeychainReadPermit(1_000_000)).toBe(false);
+    grantAntigravityKeychainReadPermit(1_000_000);
+    expect(takeAntigravityKeychainReadPermit(1_030_000)).toBe(true);
+    // The refresh triggers several probes; only the first may touch the keychain.
+    expect(takeAntigravityKeychainReadPermit(1_030_000)).toBe(false);
+    grantAntigravityKeychainReadPermit(2_000_000);
+    expect(takeAntigravityKeychainReadPermit(2_061_000)).toBe(false);
   });
 
   it.effect("does not make network requests for API keys or missing sign-ins", () =>

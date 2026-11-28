@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
+import { grantAntigravityKeychainReadPermit } from "./provider/antigravityUsageLimits.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
@@ -2636,6 +2637,9 @@ export const layerWsRpc = (
             if (input.reloadSecrets === true && input.instanceId === undefined) {
               yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
             }
+            // A manual refresh may read the Antigravity keychain, which can prompt; background
+            // probes never may, because a pending prompt drops this machine's remote connections.
+            if (input.reloadSecrets === true) grantAntigravityKeychainReadPermit();
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;

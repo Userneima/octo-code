@@ -244,6 +244,26 @@ const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Ar
     catch: (cause) => new AntigravityKeyringError({ cause }),
   });
 
+// Reading the CLI's keychain entry can make macOS ask for the login password, and a pending
+// keychain prompt drops this machine's remote connections. Only a user-initiated refresh may ask;
+// the read is then stored in the profile, so later probes never touch the keychain again.
+const KEYCHAIN_READ_PERMIT_MS = 60_000;
+// Monotonic: the permit is a short window, never a persisted deadline.
+const keychainReadPermitNow = () => performance.now();
+let keychainReadPermitExpiresAt = Number.NEGATIVE_INFINITY;
+
+/** Called from the Settings refresh handler; covers the probes it triggers. */
+export function grantAntigravityKeychainReadPermit(now = keychainReadPermitNow()) {
+  keychainReadPermitExpiresAt = now + KEYCHAIN_READ_PERMIT_MS;
+}
+
+/** One refresh can run several probes; the first one to need the keychain takes the permit. */
+export function takeAntigravityKeychainReadPermit(now = keychainReadPermitNow()): boolean {
+  if (now >= keychainReadPermitExpiresAt) return false;
+  keychainReadPermitExpiresAt = Number.NEGATIVE_INFINITY;
+  return true;
+}
+
 /** Keys an account by its Google ID, which matches across machines and hubs; refresh tokens do not. */
 export const antigravityAccountFingerprint = (userInfo: unknown) =>
   decodeUserInfo(userInfo).pipe(Effect.flatMap((info) => sha256(`google-account\0${info.id}`)));
@@ -323,6 +343,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly readKeyringSecret?: Effect.Effect<string | undefined, AntigravityKeyringError>;
+  /** Overrides the user-refresh permit; tests pass a fixed answer. */
+  readonly allowKeychainRead?: Effect.Effect<boolean>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -337,6 +359,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
+  const allowKeychainRead =
+    input.allowKeychainRead ?? Effect.sync(() => takeAntigravityKeychainReadPermit());
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
     | undefined;
@@ -361,33 +385,63 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     let projectId: string | undefined;
     if (!(yield* fs.exists(tokenPath))) {
       cached = undefined;
-      // Mirrors the CLI's ChainedAuth: the profile's own sign-in first, then the OS keyring entry.
-      // T3's SSH_CONNECTION only makes a new Google sign-in land in the profile; an existing keyring
-      // sign-in still authenticates turns. That entry is shared, so every Google account instance
-      // without its own sign-in reports the same account, as its turns also run on it.
-      let stored: string | undefined;
-      if (yield* fs.exists(cliTokenPath)) {
-        stored = yield* fs.readFileString(cliTokenPath);
-      } else if (input.authMethod === "oauth-business") {
-        stored = yield* readKeyringSecret;
-      } else {
-        const keyring = yield* Effect.result(readKeyringSecret);
-        if (Result.isFailure(keyring)) {
-          // Not probeFailed: its recovery retries could re-raise a denied keychain prompt.
-          return makeUnavailableUsageLimits({
-            checkedAt,
-            reason: "unsupported",
-            message:
-              "Could not read Antigravity's sign-in from the system keyring. Sign in with Google, or refresh provider status to retry.",
-          });
+      // The CLI's ChainedAuth uses the profile's own sign-in first, then the shared OS keyring
+      // entry (T3's SSH_CONNECTION only decides where a new sign-in lands). Reading the keyring can
+      // prompt for the login password, and a pending prompt drops remote connections, so only a
+      // user-initiated refresh may ask for it.
+      const profileSignIn = yield* fs
+        .exists(cliTokenPath)
+        .pipe(
+          Effect.flatMap((exists) =>
+            exists
+              ? fs.readFileString(cliTokenPath)
+              : Effect.succeed<string | undefined>(undefined),
+          ),
+        );
+      const profileIsFresh =
+        profileSignIn !== undefined &&
+        (yield* decodeCliToken(profileSignIn).pipe(
+          Effect.map(({ token }) => Date.parse(token.expiry ?? "") > now + 60_000),
+          Effect.orElseSucceed(() => false),
+        ));
+      let stored = profileIsFresh ? profileSignIn : undefined;
+      if (stored === undefined && (yield* allowKeychainRead)) {
+        // The CLI renews this entry as it runs, so a stale profile copy is refreshed from it too.
+        if (input.authMethod === "oauth-business") {
+          stored = yield* readKeyringSecret;
+        } else {
+          const keyring = yield* Effect.result(readKeyringSecret);
+          if (Result.isFailure(keyring)) {
+            // Not probeFailed: its recovery retries could re-raise a denied keychain prompt.
+            return makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "unsupported",
+              message:
+                "Could not read Antigravity's sign-in from the system keyring. Sign in with Google, or refresh provider status to retry.",
+            });
+          }
+          stored = keyring.success;
         }
-        stored = keyring.success;
+        if (stored !== undefined) {
+          // Keep the CLI's own file current so a later background probe reads the file, not the keychain.
+          yield* fs.writeFileString(cliTokenPath, stored).pipe(
+            Effect.andThen(fs.chmod(cliTokenPath, 0o600)),
+            Effect.catch((cause) =>
+              Effect.logWarning("Antigravity sign-in could not be copied from the keyring.", {
+                cause,
+              }),
+            ),
+          );
+        }
       }
       if (stored === undefined) {
         return makeUnavailableUsageLimits({
           checkedAt,
-          reason: "unsupported",
-          message: "Sign in with Google to see Antigravity limits.",
+          reason: profileSignIn === undefined ? "unsupported" : "probeFailed",
+          message:
+            profileSignIn === undefined
+              ? "Sign in with Google to see Antigravity limits."
+              : "Antigravity's saved sign-in has expired. Start an Antigravity turn to renew it, then refresh limits.",
         });
       }
       const { token } = yield* decodeCliToken(stored);
