@@ -17,6 +17,7 @@ import {
   grantAntigravityKeychainReadPermit,
   makeAntigravityUsageProbe,
   readWindowsCliCredential,
+  revokeAntigravityKeychainReadPermit,
   takeAntigravityKeychainReadPermit,
 } from "./antigravityUsageLimits.ts";
 
@@ -915,6 +916,10 @@ describe("Antigravity subscription limits", () => {
     expect(takeAntigravityKeychainReadPermit(1_030_000)).toBe(false);
     grantAntigravityKeychainReadPermit(2_000_000);
     expect(takeAntigravityKeychainReadPermit(2_061_000)).toBe(false);
+    // A refresh that failed clears its permit so no later background probe can take it.
+    grantAntigravityKeychainReadPermit(3_000_000);
+    revokeAntigravityKeychainReadPermit();
+    expect(takeAntigravityKeychainReadPermit(3_010_000)).toBe(false);
   });
 
   it.effect("does not make network requests for API keys or missing sign-ins", () =>

@@ -264,6 +264,11 @@ export function takeAntigravityKeychainReadPermit(now = keychainReadPermitNow())
   return true;
 }
 
+/** A refresh that failed must not leave a permit a later background probe could take. */
+export function revokeAntigravityKeychainReadPermit() {
+  keychainReadPermitExpiresAt = Number.NEGATIVE_INFINITY;
+}
+
 /** Keys an account by its Google ID, which matches across machines and hubs; refresh tokens do not. */
 export const antigravityAccountFingerprint = (userInfo: unknown) =>
   decodeUserInfo(userInfo).pipe(Effect.flatMap((info) => sha256(`google-account\0${info.id}`)));

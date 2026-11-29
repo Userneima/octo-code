@@ -27,7 +27,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
-import { grantAntigravityKeychainReadPermit } from "./provider/antigravityUsageLimits.ts";
+import {
+  grantAntigravityKeychainReadPermit,
+  revokeAntigravityKeychainReadPermit,
+} from "./provider/antigravityUsageLimits.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
@@ -2652,7 +2655,10 @@ export const layerWsRpc = (
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
+                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId).pipe(
+                    // A failed refresh must not leave the permit for a later background probe.
+                    Effect.onError(() => Effect.sync(revokeAntigravityKeychainReadPermit)),
+                  )
                 : input.instanceId !== undefined
                   ? providerRegistry.refreshInstance(input.instanceId)
                   : providerRegistry.refresh();
