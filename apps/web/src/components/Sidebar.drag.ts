@@ -28,6 +28,26 @@ export function restrictBelowSidebarLabel(
   return transform.y < minimumY ? { ...transform, y: minimumY } : transform;
 }
 
+/**
+ * The middle band of a row makes a dropped thread a child of it; the edges keep the current
+ * reorder behavior. Both use the pointer, so a row scrolled under a still pointer cannot flip
+ * the target.
+ */
+const SIDEBAR_GROUP_DROP_BAND = 0.3;
+
+export function isSidebarGroupDropBand(input: {
+  readonly pointerY: number;
+  readonly top: number;
+  readonly height: number;
+}): boolean {
+  if (input.height <= 0) return false;
+  const offset = input.pointerY - input.top;
+  return (
+    offset >= input.height * SIDEBAR_GROUP_DROP_BAND &&
+    offset <= input.height * (1 - SIDEBAR_GROUP_DROP_BAND)
+  );
+}
+
 export function createSidebarCollisionDetection(
   isValidTarget: (id: string) => boolean,
   options: {

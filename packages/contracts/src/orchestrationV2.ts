@@ -187,7 +187,11 @@ export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
-  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  /**
+   * `group` is a user's display grouping: the thread stays a normal listed thread and only
+   * nests under another row in the sidebar. It carries no fork or subagent behavior.
+   */
+  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent", "group"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
@@ -203,6 +207,14 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
   lineage.relationshipToParent !== "subagent" &&
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
+
+/** A user's display grouping: a listed thread the sidebar nests under another thread. */
+export const isGroupedThreadLineage = (
+  lineage: OrchestrationV2AppThreadLineage,
+): lineage is OrchestrationV2AppThreadLineage & {
+  parentThreadId: NonNullable<OrchestrationV2AppThreadLineage["parentThreadId"]>;
+  relationshipToParent: "group";
+} => lineage.relationshipToParent === "group" && lineage.parentThreadId !== null;
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
@@ -3461,6 +3473,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     orderKey: TrimmedNonEmptyString,
+  }),
+  /** Nests the thread under `parentThreadId` for display, or removes it from the group with null. */
+  Schema.Struct({
+    type: Schema.Literal("thread.lineage-parent.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    parentThreadId: Schema.NullOr(ThreadId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.visit"),

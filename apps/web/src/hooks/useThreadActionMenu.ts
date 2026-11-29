@@ -96,6 +96,7 @@ export function useThreadActionMenu(input: {
     unsnoozeThread,
     pinThread,
     confirmAndUnpinThread,
+    setThreadParent,
     setThreadAutoSettle,
     archiveThread,
     deleteThread,
@@ -149,6 +150,7 @@ export function useThreadActionMenu(input: {
       branch: thread.branch ?? null,
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
+      isGroupedChild: thread.lineage.relationshipToParent === "group",
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -278,6 +280,11 @@ export function useThreadActionMenu(input: {
           return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
+          return;
+        case "remove-from-group":
+          await reportFailure(m(msg("Could not remove thread from its group")), () =>
+            setThreadParent(threadRef, null),
+          );
           return;
         case "unpin": {
           await reportFailure(m(msg("Failed to unpin thread")), () =>

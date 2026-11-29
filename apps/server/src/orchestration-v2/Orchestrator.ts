@@ -663,6 +663,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unpin":
     case "thread.pin.reorder":
     case "thread.active.reorder":
+    case "thread.lineage-parent.set":
     case "thread.tag.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -4472,6 +4473,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pin.reorder"
           | "thread.tag.set"
           | "thread.active.reorder"
+          | "thread.lineage-parent.set"
           | "thread.mark-unread"
           | "thread.metadata.update"
           | "thread.pull-request.link"
@@ -4508,6 +4510,75 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is deleted.`,
       });
+    }
+    // The root of the group chain, kept for the lineage write below.
+    let lineageRootThreadId: ThreadId | null = null;
+    if (command.type === "thread.lineage-parent.set") {
+      if (command.parentThreadId === null) {
+        if (thread.lineage.relationshipToParent !== "group") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} is not in a group.`,
+          });
+        }
+      } else if (
+        thread.lineage.relationshipToParent === "fork" ||
+        thread.lineage.relationshipToParent === "subagent"
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is a ${thread.lineage.relationshipToParent} and cannot join a group.`,
+        });
+      } else {
+        if (command.parentThreadId === command.threadId) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} cannot be its own parent.`,
+          });
+        }
+        // Walk up the parent chain so a group can never close a cycle.
+        const visited = new Set<ThreadId>([command.threadId]);
+        let ancestorId: ThreadId | null = command.parentThreadId;
+        while (ancestorId !== null) {
+          if (visited.has(ancestorId)) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Thread ${command.threadId} cannot be grouped under ${command.parentThreadId}: the parent chain would form a cycle.`,
+            });
+          }
+          visited.add(ancestorId);
+          const ancestor: OrchestrationV2AppThread = yield* projectionStore
+            .getThread(ancestorId)
+            .pipe(mapDispatchError(command));
+          if (ancestor.deletedAt !== null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Parent thread ${ancestorId} is deleted.`,
+            });
+          }
+          if (ancestor.archivedAt !== null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Parent thread ${ancestorId} is archived. Unarchive it before grouping threads under it.`,
+            });
+          }
+          if (ancestor.projectId !== thread.projectId) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Thread ${command.threadId} and ${ancestorId} are in different projects.`,
+            });
+          }
+          lineageRootThreadId = ancestorId;
+          ancestorId = ancestor.lineage.parentThreadId;
+        }
+      }
     }
     if (
       command.type === "thread.pull-request.watch" &&
@@ -5174,6 +5245,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: thread.updatedAt,
           };
         }
+        case "thread.lineage-parent.set": {
+          const parentThreadId = command.parentThreadId;
+          return {
+            ...thread,
+            lineage: {
+              ...thread.lineage,
+              parentThreadId,
+              relationshipToParent: parentThreadId === null ? null : "group",
+              rootThreadId:
+                parentThreadId === null ? thread.id : (lineageRootThreadId ?? parentThreadId),
+            },
+            updatedAt: now,
+          };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
@@ -5651,6 +5736,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pin-reordered" as const;
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
+        // Grouping changes a thread field, so it travels in the generic thread payload event.
+        case "thread.lineage-parent.set":
+          return "thread.metadata-updated" as const;
         case "thread.tag.set":
           return "thread.tags-updated" as const;
         case "thread.mark-unread":
@@ -16214,6 +16302,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unpin":
       case "thread.pin.reorder":
       case "thread.active.reorder":
+      case "thread.lineage-parent.set":
       case "thread.tag.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":

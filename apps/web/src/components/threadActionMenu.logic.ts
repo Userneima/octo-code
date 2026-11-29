@@ -14,6 +14,7 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "remove-from-group"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -108,6 +109,8 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
+  /** The thread is nested under a parent by the user's sidebar grouping. */
+  readonly isGroupedChild?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -183,6 +186,15 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.isGroupedChild
+      ? [
+          {
+            id: "remove-from-group" as const,
+            label: resolve(msg("Remove from group")),
+            icon: "folder-tree",
+          },
         ]
       : []),
     ...(state.supports.settlement

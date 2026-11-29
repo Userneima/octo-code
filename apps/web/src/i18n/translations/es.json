@@ -13043,5 +13043,9 @@
   "1f46d6368bc7a020": "On. This build sends anonymous usage data to T3 Code.",
   "fe7c52fd60086734": "Not in any Obsidian vault",
   "a80a3f3308adc6a7": "Shown in Finder instead.",
-  "a255ab13275a868a": "Opened in T3 Code instead."
+  "a255ab13275a868a": "Opened in T3 Code instead.",
+  "43e6d5b948742ed5": "Group",
+  "efb0ce9e17a40413": "Remove from group",
+  "305ed25f87fd3979": "Could not remove thread from its group",
+  "f62c54769c4adfd7": "Could not group thread"
 }

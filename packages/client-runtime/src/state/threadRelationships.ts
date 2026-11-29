@@ -87,6 +87,9 @@ export function deriveThreadRelationshipGraph(input: {
       ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
       : threads;
   for (const thread of lineageThreads) {
+    // A user's display grouping is not lineage: the sidebar nests the row itself, and treating
+    // it as a fork here would offer a merge-back target.
+    if (thread.lineage.relationshipToParent === "group") continue;
     const parentThreadId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId

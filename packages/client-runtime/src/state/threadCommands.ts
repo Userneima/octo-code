@@ -52,6 +52,7 @@ import {
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
+  setThreadLineageParent,
   setThreadAutoSettle,
   settleThread,
   snoozeThread,
@@ -327,6 +328,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: reorderActiveThread,
+      scheduler,
+      concurrency,
+    }),
+    setLineageParent: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-lineage-parent",
+      execute: setThreadLineageParent,
       scheduler,
       concurrency,
     }),
@@ -668,6 +675,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: optimistic.wrap(commands.reorderActive, (thread, input) => ({
       ...thread,
       activeOrderKey: input.orderKey,
+    })),
+    setLineageParent: optimistic.wrap(commands.setLineageParent, (thread, input) => ({
+      ...thread,
+      lineage: {
+        ...thread.lineage,
+        parentThreadId: input.parentThreadId,
+        relationshipToParent: input.parentThreadId === null ? null : "group",
+        // The server settles the real root; the parent is close enough until its shell arrives.
+        rootThreadId: input.parentThreadId ?? thread.id,
+      },
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({

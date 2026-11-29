@@ -26,6 +26,11 @@ import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 
 export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 
+/**
+ * Grouping threads under a parent is set by dragging in the web sidebar. Mobile lists a grouped
+ * thread like any other, so there is no drag-to-group or remove-from-group entry here.
+ */
+
 export interface HomeProjectScope {
   readonly key: string;
   readonly title: string;

@@ -4,6 +4,7 @@ import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
+  isSidebarGroupDropBand,
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
 import {
@@ -724,5 +725,18 @@ describe("lifted card clearance", () => {
   it("follows the list when it scrolls and includes content preceding Pins", () => {
     expect(511 + apply(511, 36, -500, 96).y).toBe(128);
     expect(511 + apply(511, 36, -500, 136, 114).y).toBe(250);
+  });
+});
+
+describe("sidebar group drop band", () => {
+  it("groups in the middle of a row and reorders at either edge", () => {
+    const row = { top: 100, height: 80 };
+    expect(isSidebarGroupDropBand({ pointerY: 140, ...row })).toBe(true);
+    expect(isSidebarGroupDropBand({ pointerY: 105, ...row })).toBe(false);
+    expect(isSidebarGroupDropBand({ pointerY: 175, ...row })).toBe(false);
+  });
+
+  it("never groups on a collapsed row", () => {
+    expect(isSidebarGroupDropBand({ pointerY: 100, top: 100, height: 0 })).toBe(false);
   });
 });

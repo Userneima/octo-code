@@ -371,6 +371,9 @@ export function useThreadActions() {
   const reorderActiveThreadMutation = useOrchestrationCommand(threadEnvironment.reorderActive, {
     reportFailure: false,
   });
+  const setLineageParentMutation = useOrchestrationCommand(threadEnvironment.setLineageParent, {
+    reportFailure: false,
+  });
   const snoozeThreadMutation = useOrchestrationCommand(
     threadEnvironment.snooze,
     { reportFailure: false },
@@ -989,6 +992,16 @@ export function useThreadActions() {
     });
   };
 
+  // A display grouping only: the server keeps both threads listed and rejects forks/subagents.
+  const setThreadParent = async (target: ScopedThreadRef, parentThreadId: ThreadId | null) => {
+    const permissionFailure = threadOperationFailure(target);
+    if (permissionFailure) return permissionFailure;
+    return setLineageParentMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, parentThreadId },
+    });
+  };
+
   const unsnoozeThread = async (target: ScopedThreadRef) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1121,6 +1134,7 @@ export function useThreadActions() {
     confirmAndUnpinThread,
     reorderPinnedThread,
     reorderActiveThread,
+    setThreadParent,
     markThreadUnread,
     setThreadAutoSettle,
     turnThreadIntoProject: (target: ScopedThreadRef) =>

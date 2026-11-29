@@ -131,6 +131,10 @@ export interface ReorderActiveThreadInput extends ThreadCommandInput {
   readonly orderKey: string;
 }
 
+export interface SetThreadLineageParentInput extends ThreadCommandInput {
+  readonly parentThreadId: ThreadId | null;
+}
+
 export interface SnoozeThreadInput extends ThreadCommandInput {
   readonly snoozedUntil: string;
 }
@@ -654,6 +658,17 @@ export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function
 ) {
   return yield* simpleThreadCommand("thread.unpin", input);
 });
+
+export const setThreadLineageParent = Effect.fn("EnvironmentCommands.setThreadLineageParent")(
+  function* (input: SetThreadLineageParentInput) {
+    return yield* dispatch({
+      type: "thread.lineage-parent.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      parentThreadId: input.parentThreadId,
+    });
+  },
+);
 
 export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(function* (
   input: UnsettleThreadInput,

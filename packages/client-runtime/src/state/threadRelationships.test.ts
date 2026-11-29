@@ -439,3 +439,39 @@ describe("web thread lineage ordering", () => {
     ).toEqual([dated, missingTransfer, undated]);
   });
 });
+
+describe("user thread grouping", () => {
+  it("adds no lineage edge and offers no merge-back target for a group", () => {
+    const parent = ThreadId.make("group-parent");
+    const child = ThreadId.make("group-child");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        { id: parent, lineage: { parentThreadId: null, relationshipToParent: null } },
+        {
+          id: child,
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "group",
+            rootThreadId: parent,
+          },
+        },
+      ] as never,
+      projection: null,
+    });
+
+    expect(immediateThreadRelationships(graph, parent)).toEqual([]);
+    expect(immediateThreadRelationships(graph, child)).toEqual([]);
+    expect(
+      resolveMergeBackTargetThreadId({
+        thread: {
+          forkedFrom: null,
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "group",
+            rootThreadId: parent,
+          },
+        },
+      } as never),
+    ).toBeNull();
+  });
+});

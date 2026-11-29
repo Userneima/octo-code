@@ -17,6 +17,7 @@ import {
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
   arrangeFoldersInProjectGroups,
+  arrangeSidebarGroupedThreads,
   shownProjectGroupFolders,
   resolveContextDragThreadKeys,
   groupChildThreadsByParent,
@@ -2133,5 +2134,57 @@ describe("resolveContextDragThreadKeys", () => {
         fromSearch: true,
       }),
     ).toEqual([key("a1")]);
+  });
+});
+
+describe("sidebar thread grouping", () => {
+  const arrange = (
+    rows: ReadonlyArray<{ readonly id: string; readonly parentId: string | null }>,
+  ) =>
+    arrangeSidebarGroupedThreads({
+      threads: rows,
+      keyOf: (row) => row.id,
+      parentKeyOf: (row) => row.parentId,
+    });
+
+  it("moves a grouped thread under its parent and one level of nesting per group", () => {
+    const arranged = arrange([
+      { id: "newest", parentId: null },
+      { id: "child", parentId: "parent" },
+      { id: "parent", parentId: null },
+      { id: "grandchild", parentId: "child" },
+      { id: "other", parentId: null },
+    ]);
+
+    expect(arranged.threads.map((row) => row.id)).toEqual([
+      "newest",
+      "parent",
+      "child",
+      "grandchild",
+      "other",
+    ]);
+    expect(arranged.depthByKey.get("child")).toBe(1);
+    expect(arranged.depthByKey.get("grandchild")).toBe(2);
+    expect(arranged.depthByKey.has("parent")).toBe(false);
+  });
+
+  it("keeps the sorted place when a parent is not in the same section", () => {
+    const arranged = arrange([
+      { id: "first", parentId: null },
+      { id: "orphan", parentId: "settled-parent" },
+      { id: "second", parentId: null },
+    ]);
+
+    expect(arranged.threads.map((row) => row.id)).toEqual(["first", "orphan", "second"]);
+    expect(arranged.depthByKey.size).toBe(0);
+  });
+
+  it("leaves every row once when the parent chain repeats", () => {
+    const arranged = arrange([
+      { id: "a", parentId: "b" },
+      { id: "b", parentId: "a" },
+    ]);
+
+    expect(arranged.threads.map((row) => row.id).toSorted()).toEqual(["a", "b"]);
   });
 });

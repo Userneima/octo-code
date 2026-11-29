@@ -12,6 +12,8 @@ import {
   TrimmedNonEmptyString,
 } from "./index.ts";
 import {
+  isGroupedThreadLineage,
+  isListedThreadLineage,
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
@@ -743,5 +745,21 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("user thread grouping", () => {
+  it("stays a listed thread and never reads as a fork", () => {
+    const parent = ThreadId.make("group-parent");
+    const lineage = {
+      parentThreadId: parent,
+      relationshipToParent: "group" as const,
+      rootThreadId: parent,
+    };
+
+    expect(isListedThreadLineage(lineage)).toBe(true);
+    expect(isGroupedThreadLineage(lineage)).toBe(true);
+    expect(isGroupedThreadLineage({ ...lineage, relationshipToParent: "fork" })).toBe(false);
+    expect(isGroupedThreadLineage({ ...lineage, parentThreadId: null })).toBe(false);
   });
 });

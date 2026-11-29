@@ -1650,6 +1650,45 @@ export function groupChildThreadsByParent<
 }
 
 /**
+ * A user-grouped thread sits directly under its parent when both are in the same section, one
+ * indent per level. A child whose parent is in another section keeps its sorted place, and a
+ * chain the sorted split breaks leaves the rest in their order.
+ */
+export function arrangeSidebarGroupedThreads<T>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly keyOf: (thread: T) => string;
+  readonly parentKeyOf: (thread: T) => string | null;
+}): { readonly threads: ReadonlyArray<T>; readonly depthByKey: ReadonlyMap<string, number> } {
+  const keys = new Set(input.threads.map(input.keyOf));
+  const childrenByParent = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const thread of input.threads) {
+    const parentKey = input.parentKeyOf(thread);
+    if (parentKey === null || !keys.has(parentKey)) {
+      roots.push(thread);
+      continue;
+    }
+    const siblings = childrenByParent.get(parentKey);
+    if (siblings) siblings.push(thread);
+    else childrenByParent.set(parentKey, [thread]);
+  }
+  const threads: T[] = [];
+  const depthByKey = new Map<string, number>();
+  const visited = new Set<string>();
+  const visit = (thread: T, depth: number) => {
+    const key = input.keyOf(thread);
+    if (visited.has(key)) return;
+    visited.add(key);
+    threads.push(thread);
+    if (depth > 0) depthByKey.set(key, depth);
+    for (const child of childrenByParent.get(key) ?? []) visit(child, depth + 1);
+  };
+  for (const root of roots) visit(root, 0);
+  for (const thread of input.threads) visit(thread, 0);
+  return { threads, depthByKey };
+}
+
+/**
  * Boring-sidebar folders under the user's project groups: each group that has a folder
  * showing, in group order, then the ungrouped folders. Folders keep their order within each.
  */

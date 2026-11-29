@@ -48,6 +48,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  CornerDownRightIcon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -613,6 +614,10 @@ type SidebarThreadRowProps = {
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
+  /** The user is dragging another thread over this row's middle to nest it here. */
+  groupDropTarget: boolean;
+  /** Indent level from a user's display grouping; 0 is a root row. */
+  groupDepth: number;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
@@ -1041,6 +1046,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
   };
 
+  const groupIndentClassName =
+    props.groupDepth === 0
+      ? null
+      : props.groupDepth > 1
+        ? "ms-6 border-s border-sidebar-border/60 ps-1"
+        : "ms-3 border-s border-sidebar-border/60 ps-1";
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
@@ -1060,6 +1071,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
+    props.groupDropTarget && "bg-primary/5 ring-2 ring-inset ring-primary/60",
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
@@ -1085,15 +1097,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
-  const dragDestination =
-    destinationVerb !== null ? (
-      <span
-        role="status"
-        className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
-      >
-        {dropVerbBadge[destinationVerb]}
-      </span>
-    ) : null;
+  const dragDestination = props.groupDropTarget ? (
+    <span
+      role="status"
+      className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+    >
+      <CornerDownRightIcon aria-hidden className="size-3" />
+      <T>Group</T>
+    </span>
+  ) : destinationVerb !== null ? (
+    <span
+      role="status"
+      className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+    >
+      {dropVerbBadge[destinationVerb]}
+    </span>
+  ) : null;
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
@@ -1338,6 +1357,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           inFolder && props.leadingAccessory != null && "relative",
+          groupIndentClassName,
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1399,7 +1419,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <T>Regenerating title</T>
                 </span>
               ) : null}
-              {sortable?.isDragging ? (
+              {sortable?.isDragging || props.groupDropTarget ? (
                 dragDestination
               ) : (
                 <span
@@ -1552,6 +1572,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       className={cn(
         "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
         metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        groupIndentClassName,
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1602,7 +1623,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span className="flex-1" />
               )}
-              {sortable?.isDragging ? (
+              {sortable?.isDragging || props.groupDropTarget ? (
                 dragDestination
               ) : (
                 <span
