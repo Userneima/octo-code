@@ -15117,6 +15117,87 @@ it.layer(layerThreadProjectMoveTest)("moving a thread to another project", (it) 
     }),
   );
 
+  it.effect("clears an archived child's link when its parent moves", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { source, target, threadId } = yield* setup("group-move-archived");
+      const archivedChild = ThreadId.make("move-group-move-archived-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-group-move-archived-child-create"),
+        threadId: archivedChild,
+        projectId: source,
+        title: "Archived grouped child",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.lineage-parent.set",
+        commandId: CommandId.make("move-group-move-archived-child-group"),
+        threadId: archivedChild,
+        parentThreadId: threadId,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("move-group-move-archived-child-archive"),
+        threadId: archivedChild,
+      });
+
+      yield* move.move({ threadId, projectId: target });
+
+      const child = yield* shellOf(archivedChild);
+      assert.notEqual(child?.archivedAt ?? null, null);
+      assert.equal(child?.projectId, source);
+      assert.isNull(child?.lineage.groupParentThreadId ?? null);
+    }),
+  );
+
+  it.effect("clears the group when a scratch project adopts the folder directly", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { source, target, threadId } = yield* setup("group-adopt");
+      const groupedChild = ThreadId.make("move-group-adopt-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-group-adopt-child-create"),
+        threadId: groupedChild,
+        projectId: source,
+        title: "Grouped child",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.lineage-parent.set",
+        commandId: CommandId.make("move-group-adopt-child-group"),
+        threadId: groupedChild,
+        parentThreadId: threadId,
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.project.adopt-folder",
+        commandId: CommandId.make("move-group-adopt-parent"),
+        threadId,
+        projectId: target,
+        toProjectRoot: true,
+      });
+
+      const child = yield* shellOf(groupedChild);
+      assert.equal(child?.projectId, source);
+      assert.isNull(child?.lineage.groupParentThreadId ?? null);
+    }),
+  );
+
   it.effect("clears a moved child's link to the parent that stays behind", () =>
     Effect.gen(function* () {
       const move = yield* ThreadProjectMove.ThreadProjectMove;

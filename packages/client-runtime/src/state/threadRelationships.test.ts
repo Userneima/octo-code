@@ -476,4 +476,41 @@ describe("user thread grouping", () => {
       } as never),
     ).toBeNull();
   });
+
+  it("keeps a grouped fork's fork edge and merge-back target", () => {
+    const source = ThreadId.make("group-fork-source");
+    const forked = ThreadId.make("group-fork-child");
+    const groupParent = ThreadId.make("group-fork-parent");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        {
+          id: forked,
+          lineage: {
+            parentThreadId: source,
+            relationshipToParent: "fork",
+            groupParentThreadId: groupParent,
+            rootThreadId: source,
+          },
+        },
+      ] as never,
+      projection: null,
+    });
+
+    expect(immediateThreadRelationships(graph, source)).toMatchObject([
+      { threadId: forked, edge: { kind: "fork" } },
+    ]);
+    expect(
+      resolveMergeBackTargetThreadId({
+        thread: {
+          forkedFrom: null,
+          lineage: {
+            parentThreadId: source,
+            relationshipToParent: "fork",
+            groupParentThreadId: groupParent,
+            rootThreadId: source,
+          },
+        },
+      } as never),
+    ).toBe(source);
+  });
 });

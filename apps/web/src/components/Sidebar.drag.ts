@@ -68,15 +68,31 @@ export function resolveSidebarGroupDropRow(input: {
   readonly rows: ReadonlyArray<SidebarGroupRowRect>;
   readonly scrollDelta?: number;
   readonly excludeKey?: string;
+  /** The visible scroll viewport; a fixed header above it is not part of any row. */
+  readonly viewport?: { readonly top: number; readonly bottom: number };
 }): string | null {
   const scrollDelta = input.scrollDelta ?? 0;
+  const viewport = input.viewport;
+  if (
+    viewport !== undefined &&
+    (input.pointerY < viewport.top || input.pointerY > viewport.bottom)
+  ) {
+    return null;
+  }
   for (const row of input.rows) {
     if (row.key === input.excludeKey) continue;
+    const top = row.top - scrollDelta;
+    const bottom = top + row.height;
+    // A row the viewport clips is hit-tested on its visible part only, so a row above the
+    // visible area cannot answer a release over the fixed header.
+    const visibleTop = viewport === undefined ? top : Math.max(top, viewport.top);
+    const visibleBottom = viewport === undefined ? bottom : Math.min(bottom, viewport.bottom);
+    if (visibleBottom <= visibleTop) continue;
     if (
       isSidebarGroupDropBand({
         pointerY: input.pointerY,
-        top: row.top - scrollDelta,
-        height: row.height,
+        top: visibleTop,
+        height: visibleBottom - visibleTop,
       })
     )
       return row.key;
@@ -312,20 +328,28 @@ export function resolveSidebarGroupDropCandidate(input: {
   readonly rows: ReadonlyArray<SidebarGroupRowRect>;
   readonly activeKey: string;
   readonly scrollDelta?: number;
+  readonly viewport?: { readonly top: number; readonly bottom: number };
   readonly findThread: (
     key: string,
   ) => Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "lineage"> | undefined;
+  /** The group parent of a key, so a parent below the thread being dragged is caught here. */
+  readonly groupParentKeyOf?: (key: string) => string | null;
 }): { readonly key: string; readonly rejection: ThreadGroupingRejection | null } | null {
   const key = resolveSidebarGroupDropRow({
     pointerY: input.pointerY,
     rows: input.rows,
     ...(input.scrollDelta === undefined ? {} : { scrollDelta: input.scrollDelta }),
+    ...(input.viewport === undefined ? {} : { viewport: input.viewport }),
     excludeKey: input.activeKey,
   });
   if (key === null) return null;
   const activeThread = input.findThread(input.activeKey);
   const targetThread = input.findThread(key);
   if (activeThread === undefined || targetThread === undefined) return null;
+  const groupParentKeyOf = input.groupParentKeyOf;
+  const wouldCycle =
+    groupParentKeyOf !== undefined &&
+    groupingWouldCycle({ activeKey: input.activeKey, groupParentKeyOf }, key);
   return {
     key,
     rejection: resolveThreadGroupingRejection({
@@ -334,6 +358,24 @@ export function resolveSidebarGroupDropCandidate(input: {
       lineage: activeThread.lineage,
       parentThreadId: targetThread.id,
       parentProjectId: targetThread.projectId,
+      ...(wouldCycle ? { wouldCycle: true } : {}),
     }),
   };
+}
+
+function groupingWouldCycle(
+  input: {
+    readonly activeKey: string;
+    readonly groupParentKeyOf: (key: string) => string | null;
+  },
+  targetKey: string,
+): boolean {
+  const seen = new Set<string>([input.activeKey]);
+  let current: string | null = targetKey;
+  while (current !== null) {
+    if (seen.has(current)) return true;
+    seen.add(current);
+    current = input.groupParentKeyOf(current);
+  }
+  return false;
 }

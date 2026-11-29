@@ -211,6 +211,7 @@ import {
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
+  resolveSidebarGroupRowPresentation,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -640,22 +641,17 @@ function useSidebarThreads(input: {
                   preferredIds: override,
                   getId: threadShellKey,
                 });
-          // Manual folder order can split a group; nest again before rendering it.
-          const grouped =
-            override === null
-              ? null
-              : arrangeSidebarGroupedThreads({
-                  threads: ordered,
-                  keyOf: threadShellKey,
-                  parentKeyOf: groupParentKeyOf,
-                });
-          if (grouped !== null) {
-            for (const [key, depth] of grouped.depthByKey) groupDepthByThreadKey.set(key, depth);
-            for (const [key, parentKey] of grouped.parentKeyByKey) {
-              groupParentKeyByKey.set(key, parentKey);
-            }
+          // Manual order can split a group; nesting after the sort keeps parent and child adjacent.
+          const grouped = arrangeSidebarGroupedThreads({
+            threads: ordered,
+            keyOf: threadShellKey,
+            parentKeyOf: groupParentKeyOf,
+          });
+          for (const [key, depth] of grouped.depthByKey) groupDepthByThreadKey.set(key, depth);
+          for (const [key, parentKey] of grouped.parentKeyByKey) {
+            groupParentKeyByKey.set(key, parentKey);
           }
-          const rows = grouped?.threads ?? ordered;
+          const rows = grouped.threads;
           return {
             // The server's keys reached the dropped order, or the folder changed under it.
             overrideCaughtUp:
@@ -1289,8 +1285,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const childThreadsByParentKey = groupChildThreadsByParent(threads);
-  const threadTitleByKey = new Map(
-    threads.map((thread) => [threadShellKey(thread), thread.title] as const),
+  const allThreadByKey = new Map(
+    threads.map((thread) => [threadShellKey(thread), thread] as const),
   );
   const routeRowThreadKey =
     routeThreadRef === null
@@ -1720,6 +1716,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
+  const allThreadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
   const snoozedThreadKeysRef = useRef(snoozedThreadKeys);
 
@@ -2137,6 +2134,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
     threadByKeyRef.current = threadByKey;
+    allThreadByKeyRef.current = new Map(
+      threads.map((thread) => [threadShellKey(thread), thread] as const),
+    );
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
@@ -2390,19 +2390,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeKey = drag?.activeKey;
     if (activeKey === undefined) return null;
     const scroll = dragScrollRef.current;
+    const viewport = threadListViewport();
     return resolveSidebarGroupDropCandidate({
       pointerY,
       rows: rowRects,
       activeKey,
-      scrollDelta: scroll === null ? 0 : scroll.viewport.scrollTop - scroll.top,
+      ...(scroll === null ? {} : { scrollDelta: scroll.viewport.scrollTop - scroll.top }),
+      ...(viewport === undefined ? {} : { viewport }),
       findThread: (key) => threadByKeyRef.current.get(key),
+      groupParentKeyOf: (key) => {
+        const thread = allThreadByKeyRef.current.get(key);
+        return thread !== undefined && isGroupedThreadLineage(thread.lineage)
+          ? scopedThreadKey(
+              scopeThreadRef(thread.environmentId, thread.lineage.groupParentThreadId),
+            )
+          : null;
+      },
     });
   };
   const threadListBounds = () =>
     (threadListRef.current ?? searchResultsListRef.current)?.getBoundingClientRect();
-  const pointerYInsideThreadList = (y: number) => {
+  // Rows above the scroll viewport sit under the fixed header; only the visible area hits.
+  const threadListViewport = (): { readonly top: number; readonly bottom: number } | undefined => {
+    const viewport = dragScrollRef.current?.viewport.getBoundingClientRect();
+    if (viewport !== undefined) return { top: viewport.top, bottom: viewport.bottom };
     const bounds = threadListBounds();
-    return bounds !== undefined && y >= bounds.top && y <= bounds.bottom;
+    return bounds === undefined ? undefined : { top: bounds.top, bottom: bounds.bottom };
+  };
+  const pointerYInsideThreadList = (y: number) => {
+    const viewport = threadListViewport();
+    return viewport !== undefined && y >= viewport.top && y <= viewport.bottom;
   };
   const pointerInsideThreadList = (point: { readonly x: number; readonly y: number }) => {
     const bounds = threadListBounds();
@@ -2603,12 +2620,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     switch (rejection) {
       case "self":
         return gt("A thread cannot be grouped under itself.");
-      case "fork":
-        return gt("A forked thread cannot be grouped. Group the thread it came from instead.");
       case "subagent":
         return gt("A subagent cannot be grouped.");
+      case "side-chat":
+        return gt("A side chat cannot be grouped.");
       case "different-project":
         return gt("Threads can only be grouped within one project.");
+      case "cycle":
+        return gt("A thread cannot be grouped under its own child.");
     }
   };
   const handleThreadDragEnd = (event: DragEndEvent) => {
@@ -2644,9 +2663,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               stackedThreadToast({
                 type: "error",
                 title: gt("Could not group thread"),
-                description:
-                  thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-                  gt("An error occurred."),
+                description: gt(
+                  "The group could not be saved. The parent may be archived, or this would form a loop.",
+                ),
               }),
             );
           }
@@ -4099,11 +4118,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         );
                         const childThreads = childThreadsByParentKey.get(threadKey);
                         const groupParentKey = groupParentKeyByKey.get(threadKey);
-                        const groupParentTitle =
-                          groupParentKey === undefined ||
-                          sectionByThreadKey.get(groupParentKey) === section
-                            ? null
-                            : (threadTitleByKey.get(groupParentKey) ?? null);
+                        const groupParentShell =
+                          groupParentKey === undefined
+                            ? undefined
+                            : allThreadByKey.get(groupParentKey);
+                        const groupRow = resolveSidebarGroupRowPresentation({
+                          depth: groupDepthByThreadKey.get(threadKey) ?? 0,
+                          rowSection: section,
+                          parentSection:
+                            groupParentKey === undefined
+                              ? null
+                              : (sectionByThreadKey.get(groupParentKey) ?? null),
+                          parentTitle: groupParentShell?.title ?? null,
+                          parentArchived: groupParentShell?.archivedAt != null,
+                        });
                         const childrenExpanded =
                           childThreads !== undefined &&
                           threadChildrenExpanded(threadKey, childThreads);
@@ -4157,8 +4185,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               dragState?.groupTargetKey === threadKey &&
                               dragState.groupTargetRejection !== null
                             }
-                            groupDepth={groupDepthByThreadKey.get(threadKey) ?? 0}
-                            groupParentTitle={groupParentTitle}
+                            groupDepth={groupRow.depth}
+                            groupParentLabel={groupRow.label}
+                            groupParentTitle={groupRow.title}
                             dragOverPinned={
                               dragState?.activeKey === threadKey && dragTargetSection === "pinned"
                             }

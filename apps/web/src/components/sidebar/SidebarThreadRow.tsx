@@ -620,7 +620,8 @@ type SidebarThreadRowProps = {
   groupDropBlocked: boolean;
   /** Indent level from a user's display grouping; 0 is a root row. */
   groupDepth: number;
-  /** Set when the parent sits in another sidebar section, so the indent alone cannot say which. */
+  /** Set when the indent alone cannot say which parent: another section, or an archived one. */
+  groupParentLabel: "under" | "archived" | null;
   groupParentTitle: string | null;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
@@ -1050,6 +1051,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
   };
 
+  const groupParentText =
+    props.groupParentLabel === null || props.groupParentTitle === null
+      ? null
+      : props.groupParentLabel === "archived"
+        ? gt("Group parent archived")
+        : gt("Under {parent}", { parent: props.groupParentTitle });
   const groupIndentClassName =
     props.groupDepth === 0
       ? null
@@ -1421,9 +1428,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {draftIndicator}
-              {props.groupParentTitle === null ? null : (
+              {groupParentText === null ? null : (
                 <span className="min-w-0 max-w-2/5 shrink-0 truncate text-2xs text-secondary-label">
-                  {gt("Under {parent}", { parent: props.groupParentTitle })}
+                  {groupParentText}
                 </span>
               )}
               {title}
@@ -1631,11 +1638,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
               {pinIndicator}
-              {props.groupParentTitle !== null ? (
+              {groupParentText !== null ? (
                 <span
                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                 >
-                  {gt("Under {parent}", { parent: props.groupParentTitle })}
+                  {groupParentText}
                 </span>
               ) : props.projectDisplayName ? (
                 <span

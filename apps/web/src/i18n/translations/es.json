@@ -13049,10 +13049,13 @@
   "305ed25f87fd3979": "Could not remove thread from its group",
   "f62c54769c4adfd7": "Could not group thread",
   "c7b5eb6741fd1b00": "A thread cannot be grouped under itself.",
-  "6123bcb7e2ade474": "A forked thread cannot be grouped. Group the thread it came from instead.",
   "6a41550f9fe97236": "A subagent cannot be grouped.",
   "364ecb4c5c85036c": "Threads can only be grouped within one project.",
   "e76fe0fde9bb1ac1": "Can't group thread",
   "8b00aa2bc7650581": "Under {parent}",
-  "e11752b8ae360fc3": "Can't group"
+  "e11752b8ae360fc3": "Can't group",
+  "95711f2a4c61b441": "A side chat cannot be grouped.",
+  "492fe465c77e4e94": "A thread cannot be grouped under its own child.",
+  "a7f092cd716d4640": "The group could not be saved. The parent may be archived, or this would form a loop.",
+  "0c13b0554c22b0c2": "Group parent archived"
 }

@@ -1704,6 +1704,34 @@ export function arrangeSidebarGroupedThreads<T>(input: {
 }
 
 /**
+ * How a grouped row presents itself: indent while its parent is visible in the same section or
+ * another one, name the parent when it is in another section, and degrade to a normal row with
+ * an "archived" note when the parent is archived or gone.
+ */
+export function resolveSidebarGroupRowPresentation(input: {
+  readonly depth: number;
+  readonly rowSection: SidebarSection;
+  readonly parentSection: SidebarSection | null;
+  readonly parentTitle: string | null;
+  readonly parentArchived: boolean;
+}): {
+  readonly depth: number;
+  readonly label: "under" | "archived" | null;
+  readonly title: string | null;
+} {
+  if (input.depth === 0 || input.parentTitle === null) {
+    return { depth: 0, label: null, title: null };
+  }
+  if (input.parentSection === input.rowSection) {
+    return { depth: input.depth, label: null, title: null };
+  }
+  if (input.parentArchived) {
+    return { depth: 0, label: "archived", title: input.parentTitle };
+  }
+  return { depth: input.depth, label: "under", title: input.parentTitle };
+}
+
+/**
  * Boring-sidebar folders under the user's project groups: each group that has a folder
  * showing, in group order, then the ungrouped folders. Folders keep their order within each.
  */

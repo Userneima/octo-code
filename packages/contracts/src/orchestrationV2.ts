@@ -222,28 +222,33 @@ export const isGroupedThreadLineage = (
 
 export const ThreadGroupingRejection = Schema.Literals([
   "self",
-  "fork",
   "subagent",
+  "side-chat",
   "different-project",
+  "cycle",
 ]);
 export type ThreadGroupingRejection = typeof ThreadGroupingRejection.Type;
 
 /**
- * Why a thread cannot join a group, from the fields both a client and the server know. The
- * server adds the checks that need other threads: missing parent, archived parent, cycles.
+ * Why a thread cannot join a group, from the fields both a client and the server know. A plain
+ * fork can be grouped like any listed thread; a real subagent or side chat cannot. The server
+ * adds the checks that need other threads: missing or archived parent, project, cycles.
  */
 export function resolveThreadGroupingRejection(input: {
   readonly threadId: ThreadId;
   readonly threadProjectId: ProjectId;
-  readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
+  readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent" | "sideChat">;
   readonly parentThreadId: ThreadId | null;
   /** The parent when known; null when the caller cannot read it. */
   readonly parentProjectId: ProjectId | null;
+  /** The caller already walked the group chain and found this thread below the parent. */
+  readonly wouldCycle?: boolean;
 }): ThreadGroupingRejection | null {
   if (input.parentThreadId === null) return null;
   if (input.parentThreadId === input.threadId) return "self";
-  if (input.lineage.relationshipToParent === "fork") return "fork";
   if (input.lineage.relationshipToParent === "subagent") return "subagent";
+  if (input.lineage.sideChat === true) return "side-chat";
+  if (input.wouldCycle === true) return "cycle";
   return input.parentProjectId !== null && input.parentProjectId !== input.threadProjectId
     ? "different-project"
     : null;

@@ -768,10 +768,14 @@ describe("sidebar group drop band", () => {
     ).toBe("target");
   });
 
-  const thread = (id: string, projectId = "project:one") => ({
+  const thread = (
+    id: string,
+    projectId = "project:one",
+    lineage: Record<string, unknown> = {},
+  ) => ({
     id,
     projectId,
-    lineage: { parentThreadId: null, relationshipToParent: null },
+    lineage: { parentThreadId: null, relationshipToParent: null, ...lineage },
   });
   const threads = new Map([
     ["dragged", thread("dragged")],
@@ -809,5 +813,75 @@ describe("sidebar group drop band", () => {
         findThread: (key) => threads.get(key) as never,
       }),
     ).toEqual({ key: "elsewhere", rejection: "different-project" });
+  });
+
+  it("does not group on a row clipped above the visible viewport", () => {
+    const clippedRows = [
+      { key: "dragged", top: 300, height: 80 },
+      { key: "hidden", top: 100, height: 80 },
+    ];
+    const candidate = (pointerY: number, viewport?: { top: number; bottom: number }) =>
+      resolveSidebarGroupDropCandidate({
+        pointerY,
+        rows: clippedRows,
+        activeKey: "dragged",
+        ...(viewport === undefined ? {} : { viewport }),
+        findThread: (key) =>
+          ({
+            dragged: thread("dragged"),
+            hidden: thread("hidden"),
+          })[key] as never,
+      });
+
+    expect(candidate(140)).toEqual({ key: "hidden", rejection: null });
+    // A release over the fixed header sits outside the scroll viewport, even at that row's band.
+    expect(candidate(140, { top: 200, bottom: 500 })).toBeNull();
+  });
+
+  it("refuses a parent that sits below the dragged thread", () => {
+    const cycleThreads = new Map([
+      ["dragged", thread("dragged")],
+      ["child", thread("child", "project:one", { groupParentThreadId: "dragged" })],
+    ]);
+    expect(
+      resolveSidebarGroupDropCandidate({
+        pointerY: 240,
+        rows: [
+          { key: "dragged", top: 100, height: 80 },
+          { key: "child", top: 200, height: 80 },
+        ],
+        activeKey: "dragged",
+        findThread: (key) => cycleThreads.get(key) as never,
+        groupParentKeyOf: (key) => (key === "child" ? "dragged" : null),
+      }),
+    ).toEqual({ key: "child", rejection: "cycle" });
+  });
+
+  it("lets a plain fork be grouped but not a side chat", () => {
+    const forkThreads = new Map([
+      ["dragged", thread("dragged", "project:one", { relationshipToParent: "fork" })],
+      ["target", thread("target")],
+    ]);
+    expect(
+      resolveSidebarGroupDropCandidate({
+        pointerY: 240,
+        rows,
+        activeKey: "dragged",
+        findThread: (key) => forkThreads.get(key) as never,
+      }),
+    ).toEqual({ key: "target", rejection: null });
+
+    const sideChatThreads = new Map([
+      ["dragged", thread("dragged", "project:one", { sideChat: true })],
+      ["target", thread("target")],
+    ]);
+    expect(
+      resolveSidebarGroupDropCandidate({
+        pointerY: 240,
+        rows,
+        activeKey: "dragged",
+        findThread: (key) => sideChatThreads.get(key) as never,
+      }),
+    ).toEqual({ key: "target", rejection: "side-chat" });
   });
 });

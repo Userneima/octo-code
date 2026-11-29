@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
   NodeId,
+  ProjectId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
@@ -16,6 +17,7 @@ import {
   isListedThreadLineage,
   latestProviderTurnForAttempt,
   OrchestrationV2AppThreadLineage,
+  resolveThreadGroupingRejection,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -786,6 +788,30 @@ describe("user thread grouping", () => {
 
     expect(decoded.relationshipToParent).toBeNull();
     expect("groupParentThreadId" in decoded).toBe(false);
+  });
+
+  it("lets a plain fork be grouped and refuses only subagents and side chats", () => {
+    const child = ThreadId.make("group-eligibility-child");
+    const parentProject = ProjectId.make("group-eligibility-project");
+    const rejection = (lineage: {
+      readonly relationshipToParent: "fork" | "subagent" | null;
+      readonly sideChat?: boolean;
+      readonly wouldCycle?: boolean;
+    }) =>
+      resolveThreadGroupingRejection({
+        threadId: child,
+        threadProjectId: parentProject,
+        lineage,
+        parentThreadId: parent,
+        parentProjectId: parentProject,
+        ...(lineage.wouldCycle === undefined ? {} : { wouldCycle: lineage.wouldCycle }),
+      });
+
+    expect(rejection({ relationshipToParent: "fork" })).toBeNull();
+    expect(rejection({ relationshipToParent: null })).toBeNull();
+    expect(rejection({ relationshipToParent: "subagent" })).toBe("subagent");
+    expect(rejection({ relationshipToParent: null, sideChat: true })).toBe("side-chat");
+    expect(rejection({ relationshipToParent: null, wouldCycle: true })).toBe("cycle");
   });
 
   it("reads an unknown relationship from a newer server as null instead of failing", () => {

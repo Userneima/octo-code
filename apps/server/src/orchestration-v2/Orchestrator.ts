@@ -29,6 +29,7 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
+  isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
@@ -4565,6 +4566,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Parent thread ${ancestorId} is archived. Unarchive it before grouping threads under it.`,
           });
         }
+        if (!isListedThreadLineage(ancestor.lineage)) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent thread ${ancestorId} is not in a thread list, so a group under it would be invisible.`,
+          });
+        }
         if (
           resolveThreadGroupingRejection({
             threadId: command.threadId,
@@ -6100,6 +6108,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.toProjectRoot !== true && cwd !== target.value.workspaceRoot) {
       return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
     }
+    // Grouping edges that would cross projects end with this move. The check and the writes
+    // share this command's transaction and the lineage lock, so a concurrent grouping cannot
+    // slip an edge in between.
+    const ownGroupParentId = thread.lineage.groupParentThreadId ?? null;
+    const ownParent =
+      ownGroupParentId === null
+        ? null
+        : yield* projectionStore.getThread(ownGroupParentId).pipe(mapDispatchError(command));
+    const clearOwnGroup = ownParent !== null && ownParent.projectId !== command.projectId;
+    const groupedChildIds = yield* projectionStore
+      .listGroupedChildThreadIds(command.threadId)
+      .pipe(mapDispatchError(command));
     const now = yield* DateTime.now;
     yield* emit(
       events,
@@ -6113,6 +6133,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...thread,
         projectId: command.projectId,
         worktreePath: null,
+        ...(clearOwnGroup ? { lineage: { ...thread.lineage, groupParentThreadId: null } } : {}),
         // The old branch names a checkout in the folder the thread left.
         ...(command.toProjectRoot === true && cwd !== target.value.workspaceRoot
           ? { branch: null }
@@ -6120,6 +6141,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
       },
     });
+    for (const childId of groupedChildIds) {
+      const child = yield* projectionStore.getThread(childId).pipe(mapDispatchError(command));
+      // A grouped child that stays behind must not point across projects.
+      if (child.projectId === command.projectId) continue;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: child.id,
+        providerInstanceId: child.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...child,
+          lineage: { ...child.lineage, groupParentThreadId: null },
+          updatedAt: now,
+        },
+      });
+    }
   });
 
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
@@ -16947,7 +16987,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchWithReceiptEffect(command),
     );
     // Grouping reads other threads' chains, so it holds one lock across that read and the commit.
-    if (command.type === "thread.lineage-parent.set") {
+    if (
+      command.type === "thread.lineage-parent.set" ||
+      command.type === "thread.project.adopt-folder"
+    ) {
       return yield* threadDispatch.withLineageLock(dispatch);
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A

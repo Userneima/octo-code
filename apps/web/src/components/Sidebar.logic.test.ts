@@ -42,6 +42,7 @@ import {
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
+  resolveSidebarGroupRowPresentation,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
@@ -2189,5 +2190,55 @@ describe("sidebar thread grouping", () => {
     ]);
 
     expect(arranged.threads.map((row) => row.id).toSorted()).toEqual(["a", "b"]);
+  });
+});
+
+describe("grouped row presentation", () => {
+  const presentation = (input: {
+    depth: number;
+    rowSection: "active" | "settled";
+    parentSection: "active" | "settled" | null;
+    parentTitle: string | null;
+    parentArchived?: boolean;
+  }) => resolveSidebarGroupRowPresentation({ parentArchived: false, ...input });
+
+  it("indents without a label while the parent sits in the same section", () => {
+    expect(
+      presentation({
+        depth: 1,
+        rowSection: "active",
+        parentSection: "active",
+        parentTitle: "Parent",
+      }),
+    ).toEqual({ depth: 1, label: null, title: null });
+  });
+
+  it("names the parent when it is in another section", () => {
+    expect(
+      presentation({
+        depth: 1,
+        rowSection: "active",
+        parentSection: "settled",
+        parentTitle: "Parent",
+      }),
+    ).toEqual({ depth: 1, label: "under", title: "Parent" });
+  });
+
+  it("stops indenting and says the parent is archived", () => {
+    expect(
+      presentation({
+        depth: 1,
+        rowSection: "active",
+        parentSection: null,
+        parentTitle: "Parent",
+        parentArchived: true,
+      }),
+    ).toEqual({ depth: 0, label: "archived", title: "Parent" });
+  });
+
+  it("degrades to a normal row when the parent is not loaded", () => {
+    expect(
+      presentation({ depth: 1, rowSection: "active", parentSection: null, parentTitle: null }),
+    ).toEqual({ depth: 0, label: null, title: null });
   });
 });
