@@ -15,6 +15,7 @@ import {
   isGroupedThreadLineage,
   isListedThreadLineage,
   latestProviderTurnForAttempt,
+  OrchestrationV2AppThreadLineage,
   OrchestrationV2CheckpointFileSummary,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -748,18 +749,52 @@ describe("withMessageSenderNote", () => {
   });
 });
 
+const GroupingParent = ThreadId.make("group-parent");
+const LegacyThreadLineage = Schema.Struct({
+  parentThreadId: Schema.NullOr(ThreadId),
+  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  rootThreadId: ThreadId,
+  sideChat: Schema.optional(Schema.Boolean),
+  workflowStep: Schema.optional(Schema.Boolean),
+});
+const decodeLegacyThreadLineage = Schema.decodeUnknownSync(LegacyThreadLineage);
+const decodeAppThreadLineage = Schema.decodeUnknownSync(OrchestrationV2AppThreadLineage);
+
 describe("user thread grouping", () => {
-  it("stays a listed thread and never reads as a fork", () => {
-    const parent = ThreadId.make("group-parent");
+  const parent = GroupingParent;
+
+  it("stays a listed thread without changing its fork lineage", () => {
     const lineage = {
-      parentThreadId: parent,
-      relationshipToParent: "group" as const,
-      rootThreadId: parent,
+      parentThreadId: null,
+      relationshipToParent: null,
+      groupParentThreadId: parent,
+      rootThreadId: ThreadId.make("group-child"),
     };
 
     expect(isListedThreadLineage(lineage)).toBe(true);
     expect(isGroupedThreadLineage(lineage)).toBe(true);
-    expect(isGroupedThreadLineage({ ...lineage, relationshipToParent: "fork" })).toBe(false);
-    expect(isGroupedThreadLineage({ ...lineage, parentThreadId: null })).toBe(false);
+    expect(isGroupedThreadLineage({ ...lineage, groupParentThreadId: null })).toBe(false);
+  });
+
+  it("decodes a payload an older schema knows, ignoring the grouping field", () => {
+    const decoded = decodeLegacyThreadLineage({
+      parentThreadId: null,
+      relationshipToParent: null,
+      groupParentThreadId: parent,
+      rootThreadId: ThreadId.make("group-child"),
+    });
+
+    expect(decoded.relationshipToParent).toBeNull();
+    expect("groupParentThreadId" in decoded).toBe(false);
+  });
+
+  it("reads an unknown relationship from a newer server as null instead of failing", () => {
+    const decoded = decodeAppThreadLineage({
+      parentThreadId: parent,
+      relationshipToParent: "some-future-relationship",
+      rootThreadId: parent,
+    });
+
+    expect(decoded.relationshipToParent).toBeNull();
   });
 });

@@ -5,6 +5,8 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   isSidebarGroupDropBand,
+  resolveSidebarGroupDropCandidate,
+  resolveSidebarGroupDropRow,
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
 import {
@@ -738,5 +740,74 @@ describe("sidebar group drop band", () => {
 
   it("never groups on a collapsed row", () => {
     expect(isSidebarGroupDropBand({ pointerY: 100, top: 100, height: 0 })).toBe(false);
+  });
+
+  // The release point is read again, so a hover left on the middle cannot survive a move to the edge.
+  const rows = [
+    { key: "dragged", top: 100, height: 80 },
+    { key: "target", top: 200, height: 80 },
+  ];
+
+  it("a pointer that starts in the middle and ends at the edge reorders", () => {
+    expect(resolveSidebarGroupDropRow({ pointerY: 240, rows, excludeKey: "dragged" })).toBe(
+      "target",
+    );
+    expect(resolveSidebarGroupDropRow({ pointerY: 205, rows, excludeKey: "dragged" })).toBeNull();
+  });
+
+  it("a pointer that starts at the edge and ends in the middle groups", () => {
+    expect(resolveSidebarGroupDropRow({ pointerY: 205, rows, excludeKey: "dragged" })).toBeNull();
+    expect(resolveSidebarGroupDropRow({ pointerY: 240, rows, excludeKey: "dragged" })).toBe(
+      "target",
+    );
+  });
+
+  it("follows the scroll position the drag started at", () => {
+    expect(
+      resolveSidebarGroupDropRow({ pointerY: 190, rows, scrollDelta: 50, excludeKey: "dragged" }),
+    ).toBe("target");
+  });
+
+  const thread = (id: string, projectId = "project:one") => ({
+    id,
+    projectId,
+    lineage: { parentThreadId: null, relationshipToParent: null },
+  });
+  const threads = new Map([
+    ["dragged", thread("dragged")],
+    ["target", thread("target")],
+    ["elsewhere", thread("elsewhere", "project:two")],
+  ]);
+  const candidateAt = (pointerY: number) =>
+    resolveSidebarGroupDropCandidate({
+      pointerY,
+      rows,
+      activeKey: "dragged",
+      findThread: (key) => threads.get(key) as never,
+    });
+
+  it("a whole gesture ending at the edge groups nothing", () => {
+    expect(candidateAt(240)).toEqual({ key: "target", rejection: null });
+    expect(candidateAt(205)).toBeNull();
+  });
+
+  it("a whole gesture ending in the middle groups, even without a hover there", () => {
+    expect(candidateAt(205)).toBeNull();
+    expect(candidateAt(240)).toEqual({ key: "target", rejection: null });
+  });
+
+  it("reports a target in another project instead of silently reordering", () => {
+    const elsewhereRows = [
+      { key: "dragged", top: 100, height: 80 },
+      { key: "elsewhere", top: 200, height: 80 },
+    ];
+    expect(
+      resolveSidebarGroupDropCandidate({
+        pointerY: 240,
+        rows: elsewhereRows,
+        activeKey: "dragged",
+        findThread: (key) => threads.get(key) as never,
+      }),
+    ).toEqual({ key: "elsewhere", rejection: "different-project" });
   });
 });

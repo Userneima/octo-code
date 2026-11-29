@@ -2166,9 +2166,11 @@ describe("sidebar thread grouping", () => {
     expect(arranged.depthByKey.get("child")).toBe(1);
     expect(arranged.depthByKey.get("grandchild")).toBe(2);
     expect(arranged.depthByKey.has("parent")).toBe(false);
+    expect(arranged.parentKeyByKey.get("child")).toBe("parent");
+    expect(arranged.parentKeyByKey.get("grandchild")).toBe("child");
   });
 
-  it("keeps the sorted place when a parent is not in the same section", () => {
+  it("keeps the sorted place but stays indented when the parent is in another section", () => {
     const arranged = arrange([
       { id: "first", parentId: null },
       { id: "orphan", parentId: "settled-parent" },
@@ -2176,7 +2178,8 @@ describe("sidebar thread grouping", () => {
     ]);
 
     expect(arranged.threads.map((row) => row.id)).toEqual(["first", "orphan", "second"]);
-    expect(arranged.depthByKey.size).toBe(0);
+    expect(arranged.depthByKey.get("orphan")).toBe(1);
+    expect(arranged.parentKeyByKey.get("orphan")).toBe("settled-parent");
   });
 
   it("leaves every row once when the parent chain repeats", () => {

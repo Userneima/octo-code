@@ -185,13 +185,19 @@ export const OrchestrationV2ProviderRef = Schema.Struct({
 });
 export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
+/** A relationship this build knows. A newer server's value reads as null instead of failing. */
+const OrchestrationV2KnownThreadRelationship = Schema.NullOr(
+  Schema.Literals(["fork", "subagent"]),
+).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)));
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
+  relationshipToParent: OrchestrationV2KnownThreadRelationship,
   /**
-   * `group` is a user's display grouping: the thread stays a normal listed thread and only
-   * nests under another row in the sidebar. It carries no fork or subagent behavior.
+   * The user's sidebar grouping. Optional and separate from `parentThreadId` so forks, subagents,
+   * family queries, and clients that predate grouping all keep reading the lineage they know.
    */
-  relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent", "group"])),
+  groupParentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
@@ -211,10 +217,37 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
 /** A user's display grouping: a listed thread the sidebar nests under another thread. */
 export const isGroupedThreadLineage = (
   lineage: OrchestrationV2AppThreadLineage,
-): lineage is OrchestrationV2AppThreadLineage & {
-  parentThreadId: NonNullable<OrchestrationV2AppThreadLineage["parentThreadId"]>;
-  relationshipToParent: "group";
-} => lineage.relationshipToParent === "group" && lineage.parentThreadId !== null;
+): lineage is OrchestrationV2AppThreadLineage & { groupParentThreadId: ThreadId } =>
+  lineage.groupParentThreadId != null;
+
+export const ThreadGroupingRejection = Schema.Literals([
+  "self",
+  "fork",
+  "subagent",
+  "different-project",
+]);
+export type ThreadGroupingRejection = typeof ThreadGroupingRejection.Type;
+
+/**
+ * Why a thread cannot join a group, from the fields both a client and the server know. The
+ * server adds the checks that need other threads: missing parent, archived parent, cycles.
+ */
+export function resolveThreadGroupingRejection(input: {
+  readonly threadId: ThreadId;
+  readonly threadProjectId: ProjectId;
+  readonly lineage: Pick<OrchestrationV2AppThreadLineage, "relationshipToParent">;
+  readonly parentThreadId: ThreadId | null;
+  /** The parent when known; null when the caller cannot read it. */
+  readonly parentProjectId: ProjectId | null;
+}): ThreadGroupingRejection | null {
+  if (input.parentThreadId === null) return null;
+  if (input.parentThreadId === input.threadId) return "self";
+  if (input.lineage.relationshipToParent === "fork") return "fork";
+  if (input.lineage.relationshipToParent === "subagent") return "subagent";
+  return input.parentProjectId !== null && input.parentProjectId !== input.threadProjectId
+    ? "different-project"
+    : null;
+}
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",

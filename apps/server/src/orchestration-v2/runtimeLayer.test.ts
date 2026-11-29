@@ -15078,6 +15078,83 @@ it.layer(layerThreadProjectMoveTest)("moving a thread to another project", (it) 
     }),
   );
 
+  it.effect("clears a grouped child's link when the parent moves to another project", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { source, target, threadId } = yield* setup("group-move-parent");
+      const groupedChild = ThreadId.make("move-group-move-parent-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-group-move-parent-child-create"),
+        threadId: groupedChild,
+        projectId: source,
+        title: "Grouped child",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.lineage-parent.set",
+        commandId: CommandId.make("move-group-move-parent-child-group"),
+        threadId: groupedChild,
+        parentThreadId: threadId,
+      });
+      assert.equal((yield* shellOf(groupedChild))?.lineage.groupParentThreadId, threadId);
+
+      yield* move.move({ threadId, projectId: target });
+
+      const child = yield* shellOf(groupedChild);
+      assert.equal(child?.projectId, source, "a listed child stays in its project");
+      assert.isNull(
+        child?.lineage.groupParentThreadId,
+        "the link would cross projects, so the move clears it",
+      );
+    }),
+  );
+
+  it.effect("clears a moved child's link to the parent that stays behind", () =>
+    Effect.gen(function* () {
+      const move = yield* ThreadProjectMove.ThreadProjectMove;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { source, target, threadId } = yield* setup("group-move-child");
+      const groupedChild = ThreadId.make("move-group-move-child-grouped");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("move-group-move-child-create"),
+        threadId: groupedChild,
+        projectId: source,
+        title: "Grouped child",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.lineage-parent.set",
+        commandId: CommandId.make("move-group-move-child-group"),
+        threadId: groupedChild,
+        parentThreadId: threadId,
+      });
+
+      yield* move.move({ threadId: groupedChild, projectId: target });
+
+      const child = yield* shellOf(groupedChild);
+      assert.equal(child?.projectId, target);
+      assert.isNull(child?.lineage.groupParentThreadId);
+      const parentShell = yield* shellOf(threadId);
+      assert.equal(parentShell?.projectId, source);
+      assert.isNull(parentShell?.lineage.groupParentThreadId ?? null);
+    }),
+  );
+
   it.effect("refuses No project as the target", () =>
     Effect.gen(function* () {
       const move = yield* ThreadProjectMove.ThreadProjectMove;

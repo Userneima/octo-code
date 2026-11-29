@@ -95,6 +95,26 @@ export const threadProjectMoveSet = (
     .filter((candidate) => candidate.projectId === thread.projectId)
     .toReversed();
 
+/**
+ * Group links a move would leave across projects: the moved thread's own parent stays behind,
+ * and a grouped child that stays behind keeps pointing at a moved parent. Both are cleared;
+ * a link whose two ends move together keeps its grouping.
+ */
+const crossProjectGroupClearThreadIds = (input: {
+  readonly movedThreadIds: ReadonlyArray<ThreadId>;
+  readonly threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "lineage">>;
+}): ReadonlyArray<ThreadId> => {
+  const moved = new Set(input.movedThreadIds);
+  const clear: ThreadId[] = [];
+  for (const thread of input.threads) {
+    const parentThreadId = thread.lineage.groupParentThreadId ?? null;
+    if (parentThreadId === null) continue;
+    if (moved.has(thread.id) === moved.has(parentThreadId)) continue;
+    clear.push(thread.id);
+  }
+  return clear;
+};
+
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
@@ -143,6 +163,15 @@ const make = Effect.gen(function* () {
       );
       const familyShells = [...family.threads, ...family.archivedThreads];
       const moveSet = threadProjectMoveSet(thread, familyShells);
+      const movedThreadIds = moveSet.map((candidate) => candidate.id);
+      // A group link between a moved thread and one that stays would cross projects; clear it.
+      const projectThreads = yield* threads
+        .listProjectThreads({ projectId: thread.projectId, includeSubagents: false })
+        .pipe(Effect.mapError(fail("Could not read the project's threads.")));
+      const groupClearThreadIds = crossProjectGroupClearThreadIds({
+        movedThreadIds,
+        threads: projectThreads,
+      });
       // A live provider session keeps the folder it opened in, so each one is closed and the
       // next turn opens a new session (resuming the conversation) in the target root.
       const liveSessions = new Map<ThreadId, ReadonlyArray<ProviderSessionId>>();
@@ -170,9 +199,18 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const movedThreadIds = moveSet.map((candidate) => candidate.id);
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
+          for (const threadId of groupClearThreadIds) {
+            yield* threads
+              .dispatch({
+                type: "thread.lineage-parent.set",
+                commandId: CommandId.make(`thread-project-move:${yield* random.uuidV4()}`),
+                threadId,
+                parentThreadId: null,
+              })
+              .pipe(Effect.mapError(fail("Could not clear a thread's group before moving it.")));
+          }
           const { pausedTasks } = yield* scheduledTasks
             .moveThreadTasks({
               threadIds: movedThreadIds,

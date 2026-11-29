@@ -75,6 +75,7 @@ import {
   isRuntimeModeAbove,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
+  resolveThreadGroupingRejection,
   type ProviderSessionId,
   RunId,
   RuntimeMode,
@@ -4511,73 +4512,75 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
-    // The root of the group chain, kept for the lineage write below.
-    let lineageRootThreadId: ThreadId | null = null;
-    if (command.type === "thread.lineage-parent.set") {
-      if (command.parentThreadId === null) {
-        if (thread.lineage.relationshipToParent !== "group") {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: `Thread ${command.threadId} is not in a group.`,
-          });
-        }
-      } else if (
-        thread.lineage.relationshipToParent === "fork" ||
-        thread.lineage.relationshipToParent === "subagent"
-      ) {
+    // Grouping is display-only: it writes `groupParentThreadId` and leaves `parentThreadId`,
+    // `relationshipToParent` and `rootThreadId` alone, so forks, subagents, side chats and
+    // family queries keep the lineage they had.
+    if (command.type === "thread.lineage-parent.set" && command.parentThreadId !== null) {
+      const parentThreadId = command.parentThreadId;
+      const pairing = resolveThreadGroupingRejection({
+        threadId: command.threadId,
+        threadProjectId: thread.projectId,
+        lineage: thread.lineage,
+        parentThreadId,
+        parentProjectId: null,
+      });
+      if (pairing !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} is a ${thread.lineage.relationshipToParent} and cannot join a group.`,
+          cause:
+            pairing === "self"
+              ? `Thread ${command.threadId} cannot be its own parent.`
+              : pairing === "different-project"
+                ? `Thread ${command.threadId} and ${parentThreadId} are in different projects.`
+                : `Thread ${command.threadId} is a ${pairing} thread and cannot join a group.`,
         });
-      } else {
-        if (command.parentThreadId === command.threadId) {
+      }
+      // Follow the group chain, not the fork/subagent lineage: only group edges can nest.
+      const visited = new Set<ThreadId>([command.threadId]);
+      let ancestorId: ThreadId | null = parentThreadId;
+      while (ancestorId !== null) {
+        if (visited.has(ancestorId)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: `Thread ${command.threadId} cannot be its own parent.`,
+            cause: `Thread ${command.threadId} cannot be grouped under ${parentThreadId}: the group chain would form a cycle.`,
           });
         }
-        // Walk up the parent chain so a group can never close a cycle.
-        const visited = new Set<ThreadId>([command.threadId]);
-        let ancestorId: ThreadId | null = command.parentThreadId;
-        while (ancestorId !== null) {
-          if (visited.has(ancestorId)) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Thread ${command.threadId} cannot be grouped under ${command.parentThreadId}: the parent chain would form a cycle.`,
-            });
-          }
-          visited.add(ancestorId);
-          const ancestor: OrchestrationV2AppThread = yield* projectionStore
-            .getThread(ancestorId)
-            .pipe(mapDispatchError(command));
-          if (ancestor.deletedAt !== null) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Parent thread ${ancestorId} is deleted.`,
-            });
-          }
-          if (ancestor.archivedAt !== null) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Parent thread ${ancestorId} is archived. Unarchive it before grouping threads under it.`,
-            });
-          }
-          if (ancestor.projectId !== thread.projectId) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Thread ${command.threadId} and ${ancestorId} are in different projects.`,
-            });
-          }
-          lineageRootThreadId = ancestorId;
-          ancestorId = ancestor.lineage.parentThreadId;
+        visited.add(ancestorId);
+        const ancestor: OrchestrationV2AppThread = yield* projectionStore
+          .getThread(ancestorId)
+          .pipe(mapDispatchError(command));
+        if (ancestor.deletedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent thread ${ancestorId} is deleted.`,
+          });
         }
+        if (ancestor.archivedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Parent thread ${ancestorId} is archived. Unarchive it before grouping threads under it.`,
+          });
+        }
+        if (
+          resolveThreadGroupingRejection({
+            threadId: command.threadId,
+            threadProjectId: thread.projectId,
+            lineage: thread.lineage,
+            parentThreadId: ancestorId,
+            parentProjectId: ancestor.projectId,
+          }) === "different-project"
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} and ${ancestorId} are in different projects.`,
+          });
+        }
+        ancestorId = ancestor.lineage.groupParentThreadId ?? null;
       }
     }
     if (
@@ -5246,16 +5249,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.lineage-parent.set": {
-          const parentThreadId = command.parentThreadId;
           return {
             ...thread,
-            lineage: {
-              ...thread.lineage,
-              parentThreadId,
-              relationshipToParent: parentThreadId === null ? null : "group",
-              rootThreadId:
-                parentThreadId === null ? thread.id : (lineageRootThreadId ?? parentThreadId),
-            },
+            lineage: { ...thread.lineage, groupParentThreadId: command.parentThreadId },
             updatedAt: now,
           };
         }
@@ -16950,6 +16946,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    // Grouping reads other threads' chains, so it holds one lock across that read and the commit.
+    if (command.type === "thread.lineage-parent.set") {
+      return yield* threadDispatch.withLineageLock(dispatch);
+    }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.

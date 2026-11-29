@@ -616,8 +616,12 @@ type SidebarThreadRowProps = {
   dropVerb: SidebarDropVerb | null;
   /** The user is dragging another thread over this row's middle to nest it here. */
   groupDropTarget: boolean;
+  /** This row is the hovered group target but cannot take the dragged thread. */
+  groupDropBlocked: boolean;
   /** Indent level from a user's display grouping; 0 is a root row. */
   groupDepth: number;
+  /** Set when the parent sits in another sidebar section, so the indent alone cannot say which. */
+  groupParentTitle: string | null;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
@@ -1071,7 +1075,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
-    props.groupDropTarget && "bg-primary/5 ring-2 ring-inset ring-primary/60",
+    props.groupDropTarget &&
+      (props.groupDropBlocked
+        ? "bg-destructive/5 ring-2 ring-inset ring-destructive/60"
+        : "bg-primary/5 ring-2 ring-inset ring-primary/60"),
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
@@ -1100,10 +1107,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const dragDestination = props.groupDropTarget ? (
     <span
       role="status"
-      className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+      className={cn(
+        "pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs font-medium",
+        props.groupDropBlocked
+          ? "border-destructive/40 bg-destructive/10 text-destructive"
+          : "border-primary/40 bg-primary/10 text-primary",
+      )}
     >
       <CornerDownRightIcon aria-hidden className="size-3" />
-      <T>Group</T>
+      {props.groupDropBlocked ? <T>Can't group</T> : <T>Group</T>}
     </span>
   ) : destinationVerb !== null ? (
     <span
@@ -1409,6 +1421,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 </span>
               )}
               {draftIndicator}
+              {props.groupParentTitle === null ? null : (
+                <span className="min-w-0 max-w-2/5 shrink-0 truncate text-2xs text-secondary-label">
+                  {gt("Under {parent}", { parent: props.groupParentTitle })}
+                </span>
+              )}
               {title}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
@@ -1614,7 +1631,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               {/* Left of the status slot, the pin would slide when hover swaps the
                 label for the wider row controls. */}
               {pinIndicator}
-              {props.projectDisplayName ? (
+              {props.groupParentTitle !== null ? (
+                <span
+                  className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
+                >
+                  {gt("Under {parent}", { parent: props.groupParentTitle })}
+                </span>
+              ) : props.projectDisplayName ? (
                 <span
                   className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
                 >

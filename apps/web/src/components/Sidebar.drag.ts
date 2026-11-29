@@ -8,6 +8,11 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
+import {
+  type OrchestrationV2ThreadShell,
+  resolveThreadGroupingRejection,
+  type ThreadGroupingRejection,
+} from "@t3tools/contracts";
 
 const stationary = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 const hidden = { ...stationary, scaleY: 0 };
@@ -46,6 +51,37 @@ export function isSidebarGroupDropBand(input: {
     offset >= input.height * SIDEBAR_GROUP_DROP_BAND &&
     offset <= input.height * (1 - SIDEBAR_GROUP_DROP_BAND)
   );
+}
+
+export interface SidebarGroupRowRect {
+  readonly key: string;
+  readonly top: number;
+  readonly height: number;
+}
+
+/**
+ * Which row the pointer's band holds, read from the rects captured when the drag started so the
+ * sorting preview cannot move the target. Callers re-run this at release with the release point.
+ */
+export function resolveSidebarGroupDropRow(input: {
+  readonly pointerY: number;
+  readonly rows: ReadonlyArray<SidebarGroupRowRect>;
+  readonly scrollDelta?: number;
+  readonly excludeKey?: string;
+}): string | null {
+  const scrollDelta = input.scrollDelta ?? 0;
+  for (const row of input.rows) {
+    if (row.key === input.excludeKey) continue;
+    if (
+      isSidebarGroupDropBand({
+        pointerY: input.pointerY,
+        top: row.top - scrollDelta,
+        height: row.height,
+      })
+    )
+      return row.key;
+  }
+  return null;
 }
 
 export function createSidebarCollisionDetection(
@@ -267,5 +303,37 @@ export function createSidebarSortingStrategy(input: {
     return transforms === null
       ? verticalListSortingStrategy(args)
       : (transforms[args.index] ?? stationary);
+  };
+}
+
+/** The hovered group target and why it cannot take the dragged thread, if it cannot. */
+export function resolveSidebarGroupDropCandidate(input: {
+  readonly pointerY: number;
+  readonly rows: ReadonlyArray<SidebarGroupRowRect>;
+  readonly activeKey: string;
+  readonly scrollDelta?: number;
+  readonly findThread: (
+    key: string,
+  ) => Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "lineage"> | undefined;
+}): { readonly key: string; readonly rejection: ThreadGroupingRejection | null } | null {
+  const key = resolveSidebarGroupDropRow({
+    pointerY: input.pointerY,
+    rows: input.rows,
+    ...(input.scrollDelta === undefined ? {} : { scrollDelta: input.scrollDelta }),
+    excludeKey: input.activeKey,
+  });
+  if (key === null) return null;
+  const activeThread = input.findThread(input.activeKey);
+  const targetThread = input.findThread(key);
+  if (activeThread === undefined || targetThread === undefined) return null;
+  return {
+    key,
+    rejection: resolveThreadGroupingRejection({
+      threadId: activeThread.id,
+      threadProjectId: activeThread.projectId,
+      lineage: activeThread.lineage,
+      parentThreadId: targetThread.id,
+      parentProjectId: targetThread.projectId,
+    }),
   };
 }

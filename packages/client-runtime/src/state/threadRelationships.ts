@@ -1,4 +1,5 @@
 import {
+  isGroupedThreadLineage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ThreadShell,
   type ThreadId,
@@ -89,7 +90,7 @@ export function deriveThreadRelationshipGraph(input: {
   for (const thread of lineageThreads) {
     // A user's display grouping is not lineage: the sidebar nests the row itself, and treating
     // it as a fork here would offer a merge-back target.
-    if (thread.lineage.relationshipToParent === "group") continue;
+    if (isGroupedThreadLineage(thread.lineage)) continue;
     const parentThreadId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId

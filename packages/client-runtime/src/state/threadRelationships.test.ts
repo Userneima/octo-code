@@ -450,9 +450,10 @@ describe("user thread grouping", () => {
         {
           id: child,
           lineage: {
-            parentThreadId: parent,
-            relationshipToParent: "group",
-            rootThreadId: parent,
+            parentThreadId: null,
+            relationshipToParent: null,
+            groupParentThreadId: parent,
+            rootThreadId: child,
           },
         },
       ] as never,
@@ -466,9 +467,10 @@ describe("user thread grouping", () => {
         thread: {
           forkedFrom: null,
           lineage: {
-            parentThreadId: parent,
-            relationshipToParent: "group",
-            rootThreadId: parent,
+            parentThreadId: null,
+            relationshipToParent: null,
+            groupParentThreadId: parent,
+            rootThreadId: child,
           },
         },
       } as never),

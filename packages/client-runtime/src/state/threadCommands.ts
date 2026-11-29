@@ -678,13 +678,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     })),
     setLineageParent: optimistic.wrap(commands.setLineageParent, (thread, input) => ({
       ...thread,
-      lineage: {
-        ...thread.lineage,
-        parentThreadId: input.parentThreadId,
-        relationshipToParent: input.parentThreadId === null ? null : "group",
-        // The server settles the real root; the parent is close enough until its shell arrives.
-        rootThreadId: input.parentThreadId ?? thread.id,
-      },
+      lineage: { ...thread.lineage, groupParentThreadId: input.parentThreadId },
     })),
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
