@@ -28,10 +28,6 @@ import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
-  grantAntigravityKeychainReadPermit,
-  revokeAntigravityKeychainReadPermit,
-} from "./provider/antigravityUsageLimits.ts";
-import {
   AcpRegistryOperationError,
   CommandId,
   authScopeResponse,
@@ -2433,6 +2429,8 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
+        [WS_METHODS.workflowsAbout]: (input) =>
+          workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAnswer]: (input) =>
           serverAuth.listClientSessions(currentSessionId).pipe(
             Effect.map((sessions) =>
@@ -2640,9 +2638,6 @@ export const layerWsRpc = (
             if (input.reloadSecrets === true && input.instanceId === undefined) {
               yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
             }
-            // A manual refresh may read the Antigravity keychain, which can prompt; background
-            // probes never may, because a pending prompt drops this machine's remote connections.
-            if (input.reloadSecrets === true) grantAntigravityKeychainReadPermit();
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;
@@ -2655,10 +2650,7 @@ export const layerWsRpc = (
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId).pipe(
-                    // A failed refresh must not leave the permit for a later background probe.
-                    Effect.onError(() => Effect.sync(revokeAntigravityKeychainReadPermit)),
-                  )
+                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
                 : input.instanceId !== undefined
                   ? providerRegistry.refreshInstance(input.instanceId)
                   : providerRegistry.refresh();
@@ -2726,6 +2718,14 @@ export const layerWsRpc = (
                 }),
             };
           }),
+        [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
+          return {
+            limits: yield* providerRegistry.runtimeModeLimits({
+              instanceId: input.instanceId,
+              scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+            }),
+          };
+        }),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
