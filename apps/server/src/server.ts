@@ -212,6 +212,7 @@ import {
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import * as ForkAutoInstall from "./cloud/forkAutoInstall.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -905,6 +906,18 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+// Private fork: install a newer local fork build on its own, once nothing is running.
+const layerForkAutoInstall = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+    yield* startup.awaitCommandReady.pipe(
+      Effect.andThen(ForkAutoInstall.runForkAutoInstall()),
+      Effect.ignore,
+      Effect.forkScoped,
+    );
+  }),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -933,6 +946,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,
+    layerForkAutoInstall,
   ),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
