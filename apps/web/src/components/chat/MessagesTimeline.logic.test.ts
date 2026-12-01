@@ -434,6 +434,66 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("opens work groups by default with reading folds open, and the set holds the closed ones", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const common = {
+      ...source.item,
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed" as const,
+    };
+    const items: OrchestrationV2ProjectedTurnItem["item"][] = [
+      {
+        ...common,
+        id: TurnItemId.make("command-1"),
+        type: "command_execution",
+        input: "pwd",
+        output: "",
+      },
+      {
+        ...common,
+        id: TurnItemId.make("command-2"),
+        type: "command_execution",
+        input: "ls",
+        output: "",
+      },
+    ];
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({ ...source, item, position })),
+      optimisticMessages: [],
+    });
+    const input = {
+      timelineEntries: entries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      foldsOpenByDefault: true,
+    };
+    const rows = deriveMessagesTimelineRows(input);
+    const toggle = rows.find((row) => row.kind === "work-toggle");
+    if (toggle?.kind !== "work-toggle") throw new Error("Expected a work group toggle");
+    expect(toggle.expanded).toBe(true);
+    expect(rows.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(true);
+
+    const closedByReader = deriveMessagesTimelineRows({
+      ...input,
+      expandedWorkGroupIds: new Set([toggle.groupId]),
+    });
+    expect(closedByReader.find((row) => row.kind === "work-toggle")).toMatchObject({
+      expanded: false,
+    });
+    expect(closedByReader.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(
+      false,
+    );
+  });
+
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
     (state) => {

@@ -636,6 +636,42 @@ describe("MessagesTimeline messages", () => {
     expect(body.dataset.userMessageCollapsed).toBe("true");
   });
 
+  it("opens tool groups by default when reading folds are open and folds them by hand", async () => {
+    setup();
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _restore = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(UPSTREAM_FOLD_SETTINGS),
+    };
+    await using screen = await renderTimeline([
+      work("tool-1", {
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "npm test",
+        detail: "FIRST_COMMAND_OUTPUT",
+      }),
+      work("tool-2", {
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "npm run lint",
+        detail: "SECOND_COMMAND_OUTPUT",
+      }),
+    ]);
+    const toggle = await vi.waitFor(() => {
+      const button = screen.container.querySelector<HTMLElement>(
+        '[data-timeline-row-kind="work-toggle"] button',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.container.querySelector('[data-work-entry-id="tool-1"]')).not.toBeNull();
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.container.querySelector('[data-work-entry-id="tool-1"]')).toBeNull();
+  });
+
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
     const props = baseProps();

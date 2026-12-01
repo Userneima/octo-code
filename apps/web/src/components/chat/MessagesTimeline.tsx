@@ -607,10 +607,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(
-      anchorKey,
-      expandedWorkGroupIds.has(groupId) ? undefined : { contentKey: `${groupId}:details` },
-    );
+    const open = expandedWorkGroupIds.has(groupId) !== foldsOpenByDefault;
+    preserveDisclosurePosition(anchorKey, open ? undefined : { contentKey: `${groupId}:details` });
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
       if (next.has(groupId)) {
