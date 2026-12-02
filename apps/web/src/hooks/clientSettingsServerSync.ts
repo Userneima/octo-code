@@ -6,7 +6,10 @@ import {
 import { type EnvironmentId } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
-import { writeBrowserClientSettings } from "~/clientPersistenceStorage";
+import {
+  rememberClientSettingsBeforeHostSync,
+  writeBrowserClientSettings,
+} from "~/clientPersistenceStorage";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
@@ -17,15 +20,32 @@ import {
 
 /**
  * Fork: browsers keep their client settings on the host, so a second browser (or a cleared
- * profile) opens with the same language, theme and sidebar instead of its own defaults.
- * Desktop keeps Electron's copy; it has `window.desktopBridge` and skips this entirely.
+ * profile) opens with the same language, theme and sidebar. Nothing is shared until someone
+ * presses the button in Settings; a browser that joins a host without a copy keeps its own.
+ * Desktop keeps Electron's copy and skips this entirely.
  */
 export interface ClientSettingsServerSync {
   /** Called once local persistence has hydrated; keeps following the host's copy afterwards. */
   start(): void;
   /** Sends one UI patch. The host merges it per key, so concurrent browsers keep their own edits. */
   pushPatch(patch: ClientSettingsPatch): Promise<boolean>;
+  /** Writes this browser's whole copy so every browser on the host adopts it. */
+  pushFullSnapshot(): Promise<boolean>;
   resetForTests(): void;
+}
+
+/** The keys `next` changed, so a whole-settings update still travels as a per-key patch. */
+export function clientSettingsPatchSince(
+  current: ClientSettings,
+  next: ClientSettings,
+): ClientSettingsPatch {
+  const patch: Record<string, unknown> = {};
+  for (const key of Object.keys(next) as Array<keyof ClientSettings>) {
+    if (JSON.stringify(next[key]) !== JSON.stringify(current[key])) {
+      patch[key] = next[key];
+    }
+  }
+  return patch as ClientSettingsPatch;
 }
 
 export function createClientSettingsServerSync(deps: {
@@ -38,7 +58,8 @@ export function createClientSettingsServerSync(deps: {
   let applyWhenIdle = false;
   let lastAppliedServerSettings: string | null = null;
   let hostHasSettings = false;
-  let seedAttempted = false;
+  // While this browser's whole copy is being written, an older host copy must not replace it.
+  let fullSnapshotInFlight = false;
 
   const serializedSettings = (settings: ClientSettings) => JSON.stringify(settings);
 
@@ -53,7 +74,7 @@ export function createClientSettingsServerSync(deps: {
     if (!enabled()) return;
     // Defaults stand in until the host answers, so only trust a loaded config.
     if (appAtomRegistry.get(primaryServerConfigAtom) === null) return;
-    if (pendingWrites > 0) {
+    if (fullSnapshotInFlight || pendingWrites > 0) {
       applyWhenIdle = true;
       return;
     }
@@ -61,20 +82,11 @@ export function createClientSettingsServerSync(deps: {
   };
 
   const applyServerSettings = (settings: ClientSettings | undefined): void => {
-    const current = deps.getSnapshot();
+    // Nothing on the host yet (or its copy was deleted): every browser keeps its own copy
+    // until one of them shares it on purpose.
     if (settings === undefined) {
-      // Nothing on the host yet: seed from a browser that was actually configured, so a fresh
-      // browser's defaults cannot overwrite someone's setup.
-      if (
-        seedAttempted ||
-        serializedSettings(current) === serializedSettings(DEFAULT_CLIENT_SETTINGS)
-      )
-        return;
-      // Retried from the next host update if this browser is not connected yet.
-      seedAttempted = true;
-      void pushPatch(current).then((saved) => {
-        if (!saved) seedAttempted = false;
-      });
+      hostHasSettings = false;
+      lastAppliedServerSettings = null;
       return;
     }
     hostHasSettings = true;
@@ -82,7 +94,9 @@ export function createClientSettingsServerSync(deps: {
     const serialized = JSON.stringify(next);
     if (serialized === lastAppliedServerSettings) return;
     lastAppliedServerSettings = serialized;
+    const current = deps.getSnapshot();
     if (serialized === serializedSettings(current)) return;
+    rememberClientSettingsBeforeHostSync(current);
     deps.replaceSnapshot(next);
     try {
       // Cache locally so the next load can paint before the host answers.
@@ -92,19 +106,16 @@ export function createClientSettingsServerSync(deps: {
     }
   };
 
-  const pushPatch = async (patch: ClientSettingsPatch): Promise<boolean> => {
-    if (!started) return false;
-    const environmentId = readEnvironmentId();
-    if (environmentId === null) return false;
-    // A first write from this browser carries everything, so the host never stores defaults for
-    // settings this browser had already customized.
-    const settings = hostHasSettings ? patch : deps.getSnapshot();
+  const writeClientSettings = async (
+    environmentId: EnvironmentId,
+    clientSettings: ClientSettings | ClientSettingsPatch,
+  ): Promise<boolean> => {
     pendingWrites += 1;
     try {
       const result = await runAtomCommand(
         appAtomRegistry,
         serverEnvironment.updateSettings,
-        { environmentId, input: { patch: { clientSettings: settings } } },
+        { environmentId, input: { patch: { clientSettings } } },
         { label: "client settings sync", reportFailure: false, reportDefect: false },
       );
       if (result._tag === "Failure") {
@@ -113,7 +124,6 @@ export function createClientSettingsServerSync(deps: {
         });
         return false;
       }
-      hostHasSettings = true;
       return true;
     } catch (error) {
       console.warn("[CLIENT_SETTINGS_SYNC] host did not save client settings", {
@@ -123,6 +133,40 @@ export function createClientSettingsServerSync(deps: {
       return false;
     } finally {
       pendingWrites -= 1;
+      if (pendingWrites === 0 && applyWhenIdle && !fullSnapshotInFlight) {
+        applyWhenIdle = false;
+        applyLatest();
+      }
+    }
+  };
+
+  const pushPatch = async (patch: ClientSettingsPatch): Promise<boolean> => {
+    if (!started || !hostHasSettings) return false;
+    const environmentId = readEnvironmentId();
+    if (environmentId === null) return false;
+    return writeClientSettings(environmentId, patch);
+  };
+
+  const pushFullSnapshot = async (): Promise<boolean> => {
+    if (!started) return false;
+    const environmentId = readEnvironmentId();
+    if (environmentId === null) return false;
+    const snapshot = deps.getSnapshot();
+    fullSnapshotInFlight = true;
+    try {
+      if (!(await writeClientSettings(environmentId, snapshot))) return false;
+      hostHasSettings = true;
+      // The host now holds exactly this copy; adopting its broadcast is not a change.
+      lastAppliedServerSettings = JSON.stringify({ ...DEFAULT_CLIENT_SETTINGS, ...snapshot });
+      // Settings changed while the write was in flight never reached the host; send them now.
+      const catchUp = clientSettingsPatchSince(snapshot, deps.getSnapshot());
+      if (Object.keys(catchUp).length > 0) {
+        await pushPatch(catchUp);
+      }
+      return true;
+    } finally {
+      fullSnapshotInFlight = false;
+      // A host copy that arrived during the write waited for this point; adopt it now.
       if (pendingWrites === 0 && applyWhenIdle) {
         applyWhenIdle = false;
         applyLatest();
@@ -138,6 +182,7 @@ export function createClientSettingsServerSync(deps: {
       applyLatest();
     },
     pushPatch,
+    pushFullSnapshot,
     resetForTests() {
       unsubscribe?.();
       unsubscribe = null;
@@ -146,7 +191,7 @@ export function createClientSettingsServerSync(deps: {
       applyWhenIdle = false;
       lastAppliedServerSettings = null;
       hostHasSettings = false;
-      seedAttempted = false;
+      fullSnapshotInFlight = false;
     },
   };
 }

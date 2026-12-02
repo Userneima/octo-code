@@ -607,7 +607,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    const open = expandedWorkGroupIds.has(groupId) !== foldsOpenByDefault;
+    // Fork: tool groups always start folded, so only a remembered group is open.
+    const open = expandedWorkGroupIds.has(groupId);
     preserveDisclosurePosition(anchorKey, open ? undefined : { contentKey: `${groupId}:details` });
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);

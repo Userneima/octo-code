@@ -434,7 +434,7 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
-  it("opens work groups by default with reading folds open, and the set holds the closed ones", () => {
+  it("keeps work groups folded whatever the reading fold setting, and the set holds the opened ones", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems[0]!;
     const common = {
@@ -474,24 +474,32 @@ describe("deriveMessagesTimelineRows", () => {
       activeTurnStartedAt: null,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
-      foldsOpenByDefault: true,
     };
-    const rows = deriveMessagesTimelineRows(input);
-    const toggle = rows.find((row) => row.kind === "work-toggle");
-    if (toggle?.kind !== "work-toggle") throw new Error("Expected a work group toggle");
-    expect(toggle.expanded).toBe(true);
-    expect(rows.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(true);
 
-    const closedByReader = deriveMessagesTimelineRows({
-      ...input,
-      expandedWorkGroupIds: new Set([toggle.groupId]),
-    });
-    expect(closedByReader.find((row) => row.kind === "work-toggle")).toMatchObject({
-      expanded: false,
-    });
-    expect(closedByReader.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(
-      false,
-    );
+    // Auto-collapse on and off; when it is on, the reader has to open the turn first.
+    for (const foldsOpenByDefault of [false, true]) {
+      const foldInput = {
+        ...input,
+        foldsOpenByDefault,
+        ...(foldsOpenByDefault ? {} : { expandedRunIds: new Set([fixture.runId]) }),
+      };
+      const rows = deriveMessagesTimelineRows(foldInput);
+      const toggle = rows.find((row) => row.kind === "work-toggle");
+      if (toggle?.kind !== "work-toggle") throw new Error("Expected a work group toggle");
+      expect(toggle.expanded).toBe(false);
+      expect(rows.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(false);
+
+      const openedByReader = deriveMessagesTimelineRows({
+        ...foldInput,
+        expandedWorkGroupIds: new Set([toggle.groupId]),
+      });
+      expect(openedByReader.find((row) => row.kind === "work-toggle")).toMatchObject({
+        expanded: true,
+      });
+      expect(openedByReader.some((row) => row.kind === "work" && row.isExpandedToolGroup)).toBe(
+        true,
+      );
+    }
   });
 
   it.each(["running", "completed", "superseded"] as const)(

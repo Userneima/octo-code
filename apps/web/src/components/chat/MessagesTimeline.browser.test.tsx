@@ -636,7 +636,7 @@ describe("MessagesTimeline messages", () => {
     expect(body.dataset.userMessageCollapsed).toBe("true");
   });
 
-  it("opens tool groups by default when reading folds are open and folds them by hand", async () => {
+  it("keeps tool groups folded while reading folds are open, and opens one by hand", async () => {
     setup();
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     using _restore = {
@@ -665,11 +665,13 @@ describe("MessagesTimeline messages", () => {
       expect(button).not.toBeNull();
       return button!;
     });
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.container.querySelector('[data-work-entry-id="tool-1"]')).not.toBeNull();
-    await click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.container.querySelector('[data-work-entry-id="tool-1"]')).toBeNull();
+    await click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-work-entry-id="tool-1"]')).not.toBeNull(),
+    );
   });
 
   it("keeps the first and last message headings reachable from either end", async () => {

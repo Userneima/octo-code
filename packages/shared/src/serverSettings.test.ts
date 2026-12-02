@@ -910,29 +910,51 @@ describe("serverSettings helpers", () => {
 });
 
 describe("fork: shared client settings", () => {
-  it("fills defaults so the stored value stays encodable on the wire", () => {
+  const completeSnapshot: NonNullable<ServerSettingsPatch["clientSettings"]> = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    language: "zh",
+    chatWidth: "comfortable",
+  };
+
+  it("stores a complete snapshot so the stored value stays encodable on the wire", () => {
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      clientSettings: { language: "zh", chatWidth: "comfortable" },
+      clientSettings: completeSnapshot,
     });
-    expect(settings.clientSettings).toEqual({
-      ...DEFAULT_CLIENT_SETTINGS,
-      language: "zh",
-      chatWidth: "comfortable",
-    });
+    expect(settings.clientSettings).toEqual(completeSnapshot);
     const wire = encodeServerSettingsForWire(settings);
     expect(decodeTypedServerSettings(wire)).toEqual(settings);
   });
 
-  it("merges one key per browser without dropping the other's value", () => {
-    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+  it("ignores a sparse patch while the host has no copy, keeping the rest of the patch", () => {
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       clientSettings: { language: "zh" },
+      backgroundActivityProfile: "performance",
+    });
+    expect(settings.clientSettings).toBeUndefined();
+    expect(settings.backgroundActivity.profile).toBe("performance");
+  });
+
+  it("ignores a snapshot that is missing even one key", () => {
+    const { language: _language, ...almostComplete } = completeSnapshot;
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      clientSettings: almostComplete,
+    });
+    expect(settings.clientSettings).toBeUndefined();
+  });
+
+  it("merges one key per browser once the host has a copy", () => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      clientSettings: completeSnapshot,
     });
     const second = applyServerSettingsPatch(first, {
+      clientSettings: { language: "ja" },
+    });
+    const third = applyServerSettingsPatch(second, {
       clientSettings: { boringSidebarEnabled: true },
     });
-    expect(second.clientSettings).toEqual({
-      ...DEFAULT_CLIENT_SETTINGS,
-      language: "zh",
+    expect(third.clientSettings).toEqual({
+      ...completeSnapshot,
+      language: "ja",
       boringSidebarEnabled: true,
     });
   });

@@ -55,7 +55,11 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
-import { createClientSettingsServerSync } from "./clientSettingsServerSync";
+import {
+  createClientSettingsServerSync,
+  clientSettingsPatchSince,
+} from "./clientSettingsServerSync";
+
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import {
@@ -272,7 +276,7 @@ export async function persistClientSettingsUpdate(
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);
         if (persist === defaultClientSettingsPersistence) {
-          void clientSettingsServerSync.pushPatch(next);
+          void clientSettingsServerSync.pushPatch(clientSettingsPatchSince(current, next));
         }
         return next;
       }
@@ -834,6 +838,11 @@ export function useUpdatePrimarySettings() {
 
 export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> {
   return persistClientSettingsPatch(patch);
+}
+
+/** Fork: lets Settings share this browser's whole copy with every browser on the host. */
+export function pushClientSettingsSnapshotToHost(): Promise<boolean> {
+  return clientSettingsServerSync.pushFullSnapshot();
 }
 
 export function __resetClientSettingsPersistenceForTests(): void {

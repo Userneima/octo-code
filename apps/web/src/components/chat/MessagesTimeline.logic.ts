@@ -1701,8 +1701,7 @@ export function deriveMessagesTimelineRows(
     (input.expandedRunIds?.has(runId) ?? false) !== (input.foldsOpenByDefault === true);
   const attemptFoldExpanded = (attemptId: RunAttemptId) =>
     (input.expandedAttemptIds?.has(attemptId) ?? false) !== (input.foldsOpenByDefault === true);
-  const workGroupExpanded = (groupId: string) =>
-    (input.expandedWorkGroupIds?.has(groupId) ?? false) !== (input.foldsOpenByDefault === true);
+  const workGroupExpanded = (groupId: string) => input.expandedWorkGroupIds?.has(groupId) ?? false;
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {

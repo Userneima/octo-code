@@ -384,6 +384,16 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/**
+ * Fork: only a complete snapshot may create the host's shared client settings, so a stale tab's
+ * sparse patch cannot fill the rest with defaults for every browser to adopt.
+ */
+function isCompleteClientSettingsSnapshot(
+  patch: NonNullable<ServerSettingsPatch["clientSettings"]>,
+): boolean {
+  return Object.keys(DEFAULT_CLIENT_SETTINGS).every((key) => Object.hasOwn(patch, key));
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -418,6 +428,17 @@ export function applyServerSettingsPatch(
     ...patchForMerge
   } = patch;
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
+  const nextClientSettings =
+    clientSettingsPatch === undefined
+      ? undefined
+      : current.clientSettings === undefined &&
+          !isCompleteClientSettingsSnapshot(clientSettingsPatch)
+        ? undefined
+        : {
+            ...DEFAULT_CLIENT_SETTINGS,
+            ...current.clientSettings,
+            ...clientSettingsPatch,
+          };
   const backgroundActivityPatch =
     backgroundActivityProfile !== undefined
       ? {
@@ -653,15 +674,7 @@ export function applyServerSettingsPatch(
       : {}),
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
-    ...(clientSettingsPatch === undefined
-      ? {}
-      : {
-          clientSettings: {
-            ...DEFAULT_CLIENT_SETTINGS,
-            ...current.clientSettings,
-            ...clientSettingsPatch,
-          },
-        }),
+    ...(nextClientSettings === undefined ? {} : { clientSettings: nextClientSettings }),
   };
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
