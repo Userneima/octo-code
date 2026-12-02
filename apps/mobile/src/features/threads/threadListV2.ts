@@ -77,7 +77,6 @@ export type ThreadListV2Status =
   | "failed"
   | "limited"
   | "ready";
-export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the
@@ -119,30 +118,6 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
     resolve: m,
   });
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
-}
-
-export function resolveThreadListV2SwipeActions(input: {
-  readonly variant: "card" | "slim";
-  readonly settlementSupported: boolean;
-  readonly snoozeSupported: boolean;
-  readonly snoozable: boolean;
-  readonly snoozed?: boolean;
-}): {
-  readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
-} {
-  if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
-  }
-  const primary = input.settlementSupported
-    ? input.variant === "slim"
-      ? "unsettle"
-      : "settle"
-    : "archive";
-  return {
-    primary,
-    secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
-  };
 }
 
 // Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll

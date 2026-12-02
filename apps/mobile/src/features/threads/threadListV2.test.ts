@@ -38,7 +38,6 @@ import {
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SwipeActions,
   resolveThreadListV2SnoozePresets,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
@@ -277,8 +276,8 @@ describe("threadListV2RowAccessibilityLabel", () => {
   });
 });
 
-describe("resolveThreadListV2SwipeActions", () => {
-  it("offers snooze for a presented input request and moves it onto the snoozed shelf", () => {
+describe("snooze eligibility", () => {
+  it("moves a presented input request onto the snoozed shelf", () => {
     const raw = makeRawThreadShell({
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make("question"),
@@ -288,14 +287,7 @@ describe("resolveThreadListV2SwipeActions", () => {
     });
     const thread = presentThreadShell(environmentId, raw);
     expect(thread.pendingUserInputAt).toBe(NOW);
-    expect(
-      resolveThreadListV2SwipeActions({
-        variant: "card",
-        settlementSupported: true,
-        snoozeSupported: true,
-        snoozable: canSnooze(thread, { now: NOW }),
-      }).secondary,
-    ).toBe("snooze");
+    expect(canSnooze(thread, { now: NOW })).toBe(true);
 
     const layout = buildThreadListV2Items({
       threads: [{ ...thread, snoozedAt: NOW, snoozedUntil: "2026-06-03T00:00:00.000Z" }],

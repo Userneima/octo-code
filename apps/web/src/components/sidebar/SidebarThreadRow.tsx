@@ -5,7 +5,6 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
@@ -16,6 +15,7 @@ import {
   canSnooze,
   hasQueuedTurnStart,
   QUEUED_TURN_START_GRACE_MS,
+  resolveThreadSwipeActions,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
@@ -26,6 +26,7 @@ import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
+  threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -47,7 +48,6 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
-  ClockIcon,
   CornerDownRightIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -123,7 +123,7 @@ import {
   useLinkedThreadPullRequest,
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
-import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
+import type { SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -134,7 +134,6 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
@@ -143,6 +142,9 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { SIDEBAR_SWIPE_ACTION_WIDTH, useSidebarSwipeRow } from "./useSidebarSwipeRow";
+import { SidebarThreadSwipeActions } from "./SidebarThreadSwipeActions";
+import { SnoozeMenuButton } from "./SidebarSnoozeMenuButton";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -428,73 +430,6 @@ function SidebarThreadTooltip({
   );
 }
 
-function SnoozeMenuButton(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  timestampFormat: TimestampFormat;
-  environmentId: EnvironmentId;
-}) {
-  const { open, onOpenChange, onSnooze, timestampFormat, environmentId } = props;
-  const gt = useGT();
-  const messages = useMessages();
-  const presets = open
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
-    : [];
-  return (
-    <Menu open={open} onOpenChange={onOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt("Snooze thread")}
-                onClick={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                className="inline-flex h-full cursor-pointer items-center gap-0.5 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-              />
-            }
-          />
-        }
-        label={
-          <>
-            <T>Snooze thread</T>
-          </>
-        }
-      >
-        <ClockIcon className="size-3" />
-      </SharedTooltipTrigger>
-      <MenuPopup side="bottom" align="end">
-        {presets.map((preset) => (
-          <MenuItem
-            key={preset.id}
-            onClick={(event) => {
-              event.stopPropagation();
-              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-              if (picked) onSnooze(picked);
-            }}
-          >
-            {preset.label}
-            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-          </MenuItem>
-        ))}
-        {presets.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem
-          onClick={async (event) => {
-            event.stopPropagation();
-            const choice = await requestCustomSnooze();
-            if (choice) onSnooze(choice);
-          }}
-        >
-          <T>Custom…</T>
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
-  );
-}
-
 type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
@@ -659,6 +594,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onArchive: (threadRef: ScopedThreadRef, title: string) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -726,6 +662,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onCommitRename,
     onContextMenu,
     onAcknowledgeWoke,
+    onArchive,
     onFileDropThreads,
     onRenameTitleChange,
     onSettle,
@@ -764,6 +701,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       stopReveal();
       releaseLease?.();
     };
+  };
+  const setSwipeRowElement = (row: HTMLElement | null) => {
+    swipe.setRowElement(row);
+    return rowRef(row);
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
@@ -932,8 +873,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const intentPrefetch = useThreadIntentPrefetch(threadRef);
-  const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+  const handleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    swipe.handleRowClick(event, () => onThreadClick(event, threadRef));
+  };
+  const handleRowPointerDown = (event: ReactPointerEvent) => {
+    intentPrefetch.onPointerDown();
+    swipe.handlePointerDown(event);
   };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1044,6 +989,64 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
+  const swipeActions = resolveThreadSwipeActions({
+    variant: variant === "slim" ? "slim" : "card",
+    settlementSupported: props.settlementSupported,
+    snoozeSupported: props.snoozeSupported,
+    snoozable: canSnooze(thread, { now: snoozeGateNow }),
+    snoozed: variantAction === "unsnooze",
+  });
+  const swipeSecondary = swipeActions.secondary === "snooze" && canTriageThread ? "snooze" : null;
+  const swipeEnabled =
+    !isRenaming &&
+    (swipeActions.primary === "archive" ? canOperateThread : canOperateThread || canTriageThread);
+  const [swipeSnoozeMenuOpen, setSwipeSnoozeMenuOpen] = useState(false);
+  // Matches the context menu: Archive is the only action a running thread cannot take.
+  const swipePrimaryDisabled =
+    swipeActions.primary === "archive" && !threadRuntimeCanArchive(thread.runtime);
+  const runSwipePrimary = () => {
+    if (swipePrimaryDisabled) return;
+    if (swipeActions.primary === "archive") onArchive(threadRef, thread.title);
+    else if (swipeActions.primary === "unsettle") onUnsettle(threadRef);
+    else if (swipeActions.primary === "unsnooze") onUnsnooze(threadRef);
+    else onSettle(threadRef);
+  };
+  const swipe = useSidebarSwipeRow({
+    enabled: swipeEnabled,
+    openWidth:
+      swipeSecondary === "snooze" ? SIDEBAR_SWIPE_ACTION_WIDTH * 2 : SIDEBAR_SWIPE_ACTION_WIDTH,
+    onPrimary: runSwipePrimary,
+  });
+  // A menu cannot outlive its button: drop the menu state and close the row when either goes.
+  if (swipeSnoozeMenuOpen && (!swipe.isOpen || swipeSecondary !== "snooze")) {
+    setSwipeSnoozeMenuOpen(false);
+    swipe.close();
+  }
+  const swipeRail =
+    swipeEnabled && (swipe.isOpen || swipe.isDragging) ? (
+      <SidebarThreadSwipeActions
+        primary={swipeActions.primary}
+        primaryDisabled={swipePrimaryDisabled}
+        secondary={swipeSecondary}
+        open={swipe.isOpen}
+        dragging={swipe.isDragging}
+        environmentId={thread.environmentId}
+        timestampFormat={props.timestampFormat}
+        snooze={{
+          open: swipeSnoozeMenuOpen,
+          onOpenChange: (next) => {
+            setSwipeSnoozeMenuOpen(next);
+            if (next) swipe.holdOpen();
+            else swipe.close();
+          },
+          onSnooze: handleSnoozePreset,
+        }}
+        onPrimary={() => {
+          swipe.close();
+          runSwipePrimary();
+        }}
+      />
+    ) : null;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1092,6 +1095,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         : "bg-primary/5 ring-2 ring-inset ring-primary/60"),
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
+    // Keep the moving row above the action rail and opaque, so the buttons do not show through it.
+    (swipe.isOpen || swipe.isDragging) && "relative z-10 !bg-sidebar",
   );
   const sortable = props.sortable;
   const sortableRootProps = sortable
@@ -1382,21 +1387,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
+        data-sidebar-swipe-container={swipeEnabled ? "true" : undefined}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           inFolder && props.leadingAccessory != null && "relative",
+          swipeEnabled && "relative overflow-hidden",
           groupIndentClassName,
           sortable?.isDragging && "relative z-20",
         )}
       >
         {inFolder ? props.leadingAccessory : null}
+        {swipeRail}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || sortable?.isDragging}
           render={
             <div
-              ref={rowRef}
+              ref={setSwipeRowElement}
               role="button"
               tabIndex={0}
               data-sidebar-row={threadKey}
@@ -1412,11 +1420,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
+                swipeEnabled && "[touch-action:pan-y_pinch-zoom]",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
-              onPointerDown={intentPrefetch.onPointerDown}
+              onPointerDown={handleRowPointerDown}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
@@ -1604,19 +1613,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
+      data-sidebar-swipe-container={swipeEnabled ? "true" : undefined}
       className={cn(
         "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
         metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        swipeEnabled && "relative overflow-hidden",
         groupIndentClassName,
         sortable?.isDragging && "relative z-20",
       )}
     >
+      {swipeRail}
       <ThreadHoverCardTrigger
         card={detailsTooltip}
         disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}
         render={
           <div
-            ref={rowRef}
+            ref={setSwipeRowElement}
             role="button"
             tabIndex={0}
             data-sidebar-row={threadKey}
@@ -1625,11 +1637,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
-            className={rowSurfaceClassName}
+            className={cn(rowSurfaceClassName, swipeEnabled && "[touch-action:pan-y_pinch-zoom]")}
             onClick={handleClick}
             onPointerEnter={intentPrefetch.onPointerEnter}
             onPointerLeave={intentPrefetch.onPointerLeave}
-            onPointerDown={intentPrefetch.onPointerDown}
+            onPointerDown={handleRowPointerDown}
             onDoubleClick={handleDoubleClick}
             onKeyDown={handleKeyDown}
             onContextMenu={handleContextMenu}

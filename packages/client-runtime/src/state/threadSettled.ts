@@ -155,6 +155,36 @@ export function canSnooze(
   return true;
 }
 
+export type ThreadSwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
+
+/**
+ * The actions a row offers when swiped left: a settled or snoozed row undoes its park first,
+ * and a server without settlement archives instead of settling.
+ */
+export function resolveThreadSwipeActions(input: {
+  readonly variant: "card" | "slim";
+  readonly settlementSupported: boolean;
+  readonly snoozeSupported: boolean;
+  readonly snoozable: boolean;
+  readonly snoozed?: boolean;
+}): {
+  readonly primary: Exclude<ThreadSwipeAction, "snooze">;
+  readonly secondary: "snooze" | null;
+} {
+  if (input.snoozed === true) {
+    return { primary: "unsnooze", secondary: null };
+  }
+  const primary = input.settlementSupported
+    ? input.variant === "slim"
+      ? "unsettle"
+      : "settle"
+    : "archive";
+  return {
+    primary,
+    secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
+  };
+}
+
 export function effectiveSnoozed(
   shell: ThreadSnoozeShell,
   options: { readonly now: string },

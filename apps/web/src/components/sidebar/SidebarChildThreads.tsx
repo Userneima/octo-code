@@ -1,20 +1,31 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  threadRuntimeCanArchive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ContextMenuSource,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
-import { memo, useEffect } from "react";
+import { memo, useEffect, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useEnvironmentScope } from "../../state/session";
 import { threadFamilies } from "../../state/threads";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { SIDEBAR_SWIPE_ACTION_WIDTH, useSidebarSwipeRow } from "./useSidebarSwipeRow";
+import { SidebarThreadSwipeActions } from "./SidebarThreadSwipeActions";
 import { ThreadRenameInput } from "./SidebarThreadRow";
 
 type ChildDot = ReturnType<typeof resolveSidebarFolderDot>;
@@ -137,7 +148,9 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
   thread: EnvironmentThreadShell;
   parentKey: string;
   isActive: boolean;
+  timestampFormat: TimestampFormat;
   onActivate: (threadRef: ScopedThreadRef) => void;
+  onArchive: (threadRef: ScopedThreadRef, title: string) => void;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -153,6 +166,41 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
   const dot = useChildThreadsDot([thread]);
+  const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
+  // The child row's menu keeps every list-placement action off, so its one swipe action is Archive.
+  const swipeEnabled = canOperateThread && !props.isRenaming;
+  const swipePrimaryDisabled = !threadRuntimeCanArchive(thread.runtime);
+  const runSwipePrimary = () => {
+    if (!swipePrimaryDisabled) props.onArchive(threadRef, thread.title);
+  };
+  const swipe = useSidebarSwipeRow({
+    enabled: swipeEnabled,
+    openWidth: SIDEBAR_SWIPE_ACTION_WIDTH,
+    onPrimary: runSwipePrimary,
+  });
+  const setSwipeRowElement = (element: HTMLButtonElement | null) => {
+    swipe.setRowElement(element);
+  };
+  const handleRowPointerDown = (event: ReactPointerEvent) => {
+    swipe.handlePointerDown(event);
+  };
+  const swipeRail =
+    swipeEnabled && (swipe.isOpen || swipe.isDragging) ? (
+      <SidebarThreadSwipeActions
+        primary="archive"
+        primaryDisabled={swipePrimaryDisabled}
+        compact
+        secondary={null}
+        open={swipe.isOpen}
+        dragging={swipe.isDragging}
+        environmentId={thread.environmentId}
+        timestampFormat={props.timestampFormat}
+        onPrimary={() => {
+          swipe.close();
+          runSwipePrimary();
+        }}
+      />
+    ) : null;
   const rowClassName = cn(
     "flex h-7 w-full items-center gap-2 rounded-md ps-12 pe-2.5 text-left text-xs outline-none",
     props.isActive ? "bg-sidebar-row-active text-sidebar-foreground" : "text-sidebar-foreground/80",
@@ -177,14 +225,20 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
     );
   }
   return (
-    <li className="list-none">
+    <li
+      data-sidebar-swipe-container={swipeEnabled ? "true" : undefined}
+      className={cn("list-none", swipeEnabled && "relative overflow-hidden")}
+    >
+      {swipeRail}
       <button
+        ref={setSwipeRowElement}
         type="button"
         data-testid="sidebar-child-thread"
         data-sidebar-row={threadKey}
         data-sidebar-parent={props.parentKey}
         aria-current={props.isActive ? "page" : undefined}
-        onClick={() => props.onActivate(threadRef)}
+        onClick={(event) => swipe.handleRowClick(event, () => props.onActivate(threadRef))}
+        onPointerDown={handleRowPointerDown}
         onContextMenu={(event) => {
           event.preventDefault();
           props.onContextMenu(
@@ -197,6 +251,8 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
         className={cn(
           rowClassName,
           "cursor-pointer hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          swipeEnabled && "[touch-action:pan-y_pinch-zoom]",
+          (swipe.isOpen || swipe.isDragging) && "relative z-10 !bg-sidebar",
         )}
       >
         <StatusDot dot={dot} />
