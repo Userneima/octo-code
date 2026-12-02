@@ -125,6 +125,26 @@ describe("browser client settings sync", () => {
     ]);
   });
 
+  it("carries the whole local copy on the first write when the host has none", async () => {
+    vi.stubGlobal("window", {});
+    state.config = { settings: {} };
+    state.serverSettings = undefined;
+    state.environmentId = null;
+    const local = { ...DEFAULT_CLIENT_SETTINGS, language: "zh", boringSidebarEnabled: true };
+    const { sync } = setup(local);
+    sync.start();
+    state.environmentId = "env-1";
+
+    await sync.pushPatch({ chatWidth: "wide" });
+
+    expect(state.writes).toEqual([
+      {
+        environmentId: "env-1",
+        input: { patch: { clientSettings: { ...local } } },
+      },
+    ]);
+  });
+
   it("does nothing without a browser (desktop keeps its own copy)", () => {
     vi.stubGlobal("window", { desktopBridge: {} });
     state.config = { settings: {} };
