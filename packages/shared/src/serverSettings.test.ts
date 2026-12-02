@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
@@ -30,6 +31,8 @@ import {
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+const encodeServerSettingsForWire = Schema.encodeSync(ServerSettings);
+const decodeTypedServerSettings = Schema.decodeSync(ServerSettings);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
@@ -903,6 +906,39 @@ describe("serverSettings helpers", () => {
         providerHealthRefreshInterval: Duration.minutes(4),
       },
     });
+  });
+});
+
+describe("fork: shared client settings", () => {
+  it("fills defaults so the stored value stays encodable on the wire", () => {
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      clientSettings: { language: "zh", chatWidth: "comfortable" },
+    });
+    expect(settings.clientSettings).toEqual({
+      ...DEFAULT_CLIENT_SETTINGS,
+      language: "zh",
+      chatWidth: "comfortable",
+    });
+    const wire = encodeServerSettingsForWire(settings);
+    expect(decodeTypedServerSettings(wire)).toEqual(settings);
+  });
+
+  it("merges one key per browser without dropping the other's value", () => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      clientSettings: { language: "zh" },
+    });
+    const second = applyServerSettingsPatch(first, {
+      clientSettings: { boringSidebarEnabled: true },
+    });
+    expect(second.clientSettings).toEqual({
+      ...DEFAULT_CLIENT_SETTINGS,
+      language: "zh",
+      boringSidebarEnabled: true,
+    });
+  });
+
+  it("stays absent until a browser syncs one", () => {
+    expect(DEFAULT_SERVER_SETTINGS.clientSettings).toBeUndefined();
   });
 });
 

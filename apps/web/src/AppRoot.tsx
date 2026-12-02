@@ -2,9 +2,16 @@ import { RouterProvider } from "@tanstack/react-router";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
+import { useClientSettingsServerSyncBootstrap } from "./hooks/useSettings";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
 import type { AppRouter } from "./router";
+
+// Fork: shares browser UI settings through the host so every browser looks the same.
+function ClientSettingsServerSync() {
+  useClientSettingsServerSyncBootstrap();
+  return null;
+}
 
 // Keep webviews outside the router but inside its atom registry so route changes preserve them.
 export function AppRoot({ router }: { readonly router: AppRouter }) {
@@ -14,6 +21,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         <RouterProvider router={router} />
         <ElectronBrowserHost />
         <QuitHoldOverlay />
+        <ClientSettingsServerSync />
       </AppAtomRegistryProvider>
     </I18nProvider>
   );

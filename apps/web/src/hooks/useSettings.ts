@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useRef, useSyncExternalStore, use } from "react";
+import { useRef, useSyncExternalStore, use, useEffect } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -55,6 +55,7 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
+import { createClientSettingsServerSync } from "./clientSettingsServerSync";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import {
@@ -80,6 +81,11 @@ let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
+
+const clientSettingsServerSync = createClientSettingsServerSync({
+  getSnapshot: () => clientSettingsSnapshot,
+  replaceSnapshot: replaceClientSettingsSnapshot,
+});
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -239,6 +245,9 @@ export function persistClientSettingsPatch(
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(getClientSettingsSnapshot());
+    if (persist === defaultClientSettingsPersistence) {
+      void clientSettingsServerSync.pushPatch(patch);
+    }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -262,6 +271,9 @@ export async function persistClientSettingsUpdate(
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);
+        if (persist === defaultClientSettingsPersistence) {
+          void clientSettingsServerSync.pushPatch(next);
+        }
         return next;
       }
     }
@@ -316,6 +328,18 @@ export function useClientSettingsHydrationStatus(): ClientSettingsHydrationStatu
     getClientSettingsHydrationStatusSnapshot,
     () => "pending",
   );
+}
+
+/**
+ * Fork: follows the host's shared copy of browser settings once local hydration settles.
+ * Mounted at the app root so hook-level tests never reach the connection layer.
+ */
+export function useClientSettingsServerSyncBootstrap(): void {
+  const hydrated = useClientSettingsHydrated();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the host's shared settings in step with this tab while mounted.
+  useEffect(() => {
+    if (hydrated) clientSettingsServerSync.start();
+  }, [hydrated]);
 }
 
 const getDefaultClientSettings = () => DEFAULT_CLIENT_SETTINGS;
@@ -821,6 +845,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
   deferredClientSettingsPatchCount = 0;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
+  clientSettingsServerSync.resetForTests();
   clientSettingsListeners.clear();
   clientSettingsHydrationListeners.clear();
 }

@@ -27,6 +27,8 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectAgentBrowserAccessOverrides",
   "projectAutoPullOverrides",
   "projectScriptOverrides",
+  // Fork: browsers' own UI settings; a policy has no business pinning a sidebar or a language.
+  "clientSettings",
 ]);
 
 /**
