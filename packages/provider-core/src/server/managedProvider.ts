@@ -64,6 +64,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<ServerProvider["usageLimits"]>;
   readonly invalidateUsageCache?: Effect.Effect<void>;
+  // For providers whose limits first appear after a check, e.g. once a quota error is logged.
+  readonly refreshUsageWithoutLimits?: boolean;
   readonly enrichSnapshot?: (input: {
     readonly settings: Settings;
     readonly snapshot: ServerProvider;
@@ -306,8 +308,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (
       !snapshot.enabled ||
-      !snapshot.usageLimits ||
-      snapshot.usageLimits.unavailable?.reason === "unsupported"
+      (!snapshot.usageLimits && !input.refreshUsageWithoutLimits) ||
+      snapshot.usageLimits?.unavailable?.reason === "unsupported"
     )
       return;
     // An in-flight refresh may have read cached usage, so one refresh waits behind it.

@@ -24,6 +24,14 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+/** Antigravity meters Gemini apart from the third-party Claude and GPT models. */
+export function antigravityQuotaPool(model: string): "gemini" | "third-party" | undefined {
+  // A hub or alias can prefix the id, such as "ag/gemini-4-neon".
+  const base = model.slice(model.lastIndexOf("/") + 1).toLowerCase();
+  if (base.startsWith("gemini")) return "gemini";
+  return /^(claude|gpt)/.test(base) ? "third-party" : undefined;
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -54,6 +62,15 @@ export function exhaustedUsageWindow(
         (window) => window.id === "primary" || window.id === "secondary",
       );
       return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+    }
+    case "antigravity": {
+      const pool = antigravityQuotaPool(model);
+      if (pool !== undefined) return exhausted.find((window) => window.id === `${pool}-weekly`);
+      // An alias such as "antigravity-default" may route to either pool; only both being spent blocks it.
+      const spent = new Set(exhausted.map((window) => window.id));
+      return spent.has("gemini-weekly") && spent.has("third-party-weekly")
+        ? exhausted[0]
+        : undefined;
     }
     case "opencode":
       return exhausted.find(

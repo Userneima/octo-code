@@ -31,6 +31,51 @@ export class AntigravityUsage extends Context.Service<
   }
 >()("t3/provider/Drivers/AntigravityUsage") {}
 
+/** Antigravity's own data roots: ANTIGRAVITY_DATA_DIR, else every location its apps write to. */
+export const antigravityDataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
+  const configured = environment["ANTIGRAVITY_DATA_DIR"]
+    ?.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const defaults = [
+    ...["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"].map((name) =>
+      path.join(home, ".gemini", name),
+    ),
+    path.join(home, ".config", "antigravity"),
+  ];
+  const canonical = new Set<string>();
+  for (const root of configured?.length ? configured : defaults) {
+    const resolved = path.resolve(expandHomePath(root, home));
+    canonical.add(yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)));
+  }
+  return [...canonical];
+});
+
+/** The conversation database directory of each root, deduplicated by real path. */
+export const antigravityConversationDirectories = Effect.fn(
+  "AntigravityUsage.conversationDirectories",
+)(function* (roots: ReadonlyArray<string>) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const conversationDirs = new Set<string>();
+  for (const root of roots) {
+    const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    const nested = path.join(resolvedRoot, "conversations");
+    const dir = (yield* fileSystem
+      .exists(nested)
+      .pipe(Effect.catchCause(() => Effect.succeed(false))))
+      ? nested
+      : resolvedRoot;
+    conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
+  }
+  return [...conversationDirs];
+});
+
 const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -38,36 +83,19 @@ const make = Effect.gen(function* () {
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
 
-  const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
-    environment: NodeJS.ProcessEnv,
-  ) {
-    const home = yield* HostProcess.HomeDirectory;
-    const configured = environment["ANTIGRAVITY_DATA_DIR"]
-      ?.split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const defaults = [
-      ...["antigravity", "antigravity-cli", "antigravity-ide", "antigravity-backup"].map((name) =>
-        path.join(home, ".gemini", name),
-      ),
-      path.join(home, ".config", "antigravity"),
-    ];
-    const canonical = new Set<string>();
-    for (const root of configured?.length ? configured : defaults) {
-      const resolved = path.resolve(expandHomePath(root, home));
-      canonical.add(
-        yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)),
-      );
-    }
-    return [...canonical];
-  });
-
   const scan: AntigravityUsage["Service"]["scan"] = Effect.fn("AntigravityUsage.scan")(function* ({
     instances,
     windowStartMs,
   }) {
     const roots: Array<string> = [];
-    for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
+    for (const instance of instances) {
+      roots.push(
+        ...(yield* antigravityDataRoots(instance.environment).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )),
+      );
+    }
     for (const { instanceId } of instances) {
       const directories = yield* resolveAntigravityInstanceDirectories(
         host.paths.stateDir,
@@ -94,18 +122,11 @@ const make = Effect.gen(function* () {
     for (const profile of profiles) {
       roots.push(path.join(profilesDir, profile, "antigravity-acp"));
     }
-    const conversationDirs = new Set<string>();
-    for (const root of roots) {
-      const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      const nested = path.join(resolvedRoot, "conversations");
-      const dir = (yield* fileSystem
-        .exists(nested)
-        .pipe(Effect.catchCause(() => Effect.succeed(false))))
-        ? nested
-        : resolvedRoot;
-      conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
-    }
-    const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
+    const conversationDirs = yield* antigravityConversationDirectories(roots).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const result = yield* readAntigravityUsage(conversationDirs, windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );

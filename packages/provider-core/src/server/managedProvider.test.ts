@@ -203,6 +203,30 @@ describe("makeManagedServerProvider", () => {
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+  it.effect.each([
+    { optIn: false, checks: 1 },
+    { optIn: true, checks: 2 },
+  ])("refreshes usage without published limits only when opted in ($optIn)", ({ optIn, checks }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls = yield* Ref.make(0);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.die("usage refresh must not resolve maintenance"),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(refreshedSnapshot),
+          checkProvider: Ref.update(calls, (count) => count + 1).pipe(Effect.as(refreshedSnapshot)),
+          refreshUsageWithoutLimits: optIn,
+          refreshOnInterval: false,
+        });
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        yield* provider.refreshUsage!;
+        assert.strictEqual(yield* Ref.get(calls), checks);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("keeps the waiting usage refresh's claim when the running one is interrupted", () =>
     Effect.scoped(
       Effect.gen(function* () {

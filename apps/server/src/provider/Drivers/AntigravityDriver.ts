@@ -15,6 +15,8 @@ import {
 } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -38,6 +40,12 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
+import {
+  estimateAntigravityUsageLimits,
+  makeAntigravityExhaustionCache,
+  readAntigravityQuotaExhaustions,
+} from "./antigravityQuotaEstimate.ts";
+import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -72,6 +80,7 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -571,8 +580,47 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    const usageCache = makeAntigravityUsageCache();
+    const exhaustionCache = makeAntigravityExhaustionCache();
+    // This instance's own sessions plus the Antigravity apps', which draw on the same account.
+    const estimateUsage = Effect.gen(function* () {
+      const directories = yield* AntigravityUsage.antigravityConversationDirectories([
+        ...(yield* AntigravityUsage.antigravityDataRoots(processEnvironment)),
+        path.join(profileDirectory, "antigravity-acp"),
+      ]);
+      const [usage, exhaustions] = yield* Effect.all([
+        readAntigravityUsage(directories, 0, usageCache),
+        readAntigravityQuotaExhaustions(directories, exhaustionCache),
+      ]);
+      const limits = estimateAntigravityUsageLimits({
+        records: usage.files.flatMap((file) => file.records),
+        exhaustions,
+        nowMs: yield* Clock.currentTimeMillis,
+      });
+      return limits.windows.length > 0 ? limits : undefined;
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.timeout("20 seconds"),
+      // A failed read keeps the last limits, so a spent quota is not forgotten.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not estimate Antigravity usage limits.", cause).pipe(
+          Effect.andThen(DateTime.now),
+          Effect.map((now) =>
+            makeUnavailableUsageLimits({
+              checkedAt: DateTime.formatIso(now),
+              reason: "probeFailed",
+              message: "Antigravity history could not be read.",
+            }),
+          ),
+        ),
+      ),
+    );
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
+      // Local history belongs to the personal Google account; API keys and Workspace have no such quota.
+      ...(auth.authMethod === "oauth-personal" ? { estimateUsage } : {}),
       stampIdentity: classifyModels,
       probe,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
