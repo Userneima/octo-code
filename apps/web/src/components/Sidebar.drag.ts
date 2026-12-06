@@ -100,6 +100,35 @@ export function resolveSidebarGroupDropRow(input: {
   return null;
 }
 
+/** Fork: a folder header or a row inside it, measured when a drag starts. */
+export interface SidebarFolderRect {
+  readonly folderKey: string;
+  readonly top: number;
+  readonly height: number;
+}
+
+/** Fork: the project folder under the pointer, for dragging a thread into another project. */
+export function resolveSidebarFolderAt(input: {
+  readonly pointerY: number;
+  readonly rects: ReadonlyArray<SidebarFolderRect>;
+  readonly scrollDelta?: number;
+  readonly viewport?: { readonly top: number; readonly bottom: number };
+}): string | null {
+  const viewport = input.viewport;
+  if (
+    viewport !== undefined &&
+    (input.pointerY < viewport.top || input.pointerY > viewport.bottom)
+  ) {
+    return null;
+  }
+  const scrollDelta = input.scrollDelta ?? 0;
+  for (const rect of input.rects) {
+    const top = rect.top - scrollDelta;
+    if (input.pointerY >= top && input.pointerY < top + rect.height) return rect.folderKey;
+  }
+  return null;
+}
+
 export function createSidebarCollisionDetection(
   isValidTarget: (id: string) => boolean,
   options: {

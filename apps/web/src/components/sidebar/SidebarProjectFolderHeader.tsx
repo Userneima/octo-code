@@ -59,10 +59,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     readonly onDragEnd: () => void;
   };
   dropIndicator?: "before" | "after" | null;
+  /** Fork: a thread from another folder is held over this one. */
+  threadMoveTarget?: "allowed" | "blocked" | null;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads, reorder, dropIndicator } = props;
+  const { group, collapsed, hiddenThreads, reorder, dropIndicator, threadMoveTarget } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
@@ -81,6 +83,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
+      data-project-folder-key={group.projectKey}
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
       {dropIndicator ? (
@@ -136,12 +139,30 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          threadMoveTarget === "allowed" && "bg-primary/5 ring-2 ring-inset ring-primary/60",
+          threadMoveTarget === "blocked" &&
+            "bg-destructive/5 ring-2 ring-inset ring-destructive/60",
+        )}
       >
         <ProjectFavicon project={group} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
         </span>
+        {threadMoveTarget ? (
+          <span
+            role="status"
+            className={cn(
+              "pointer-events-none inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-2xs font-medium",
+              threadMoveTarget === "blocked"
+                ? "border-destructive/40 bg-destructive/10 text-destructive"
+                : "border-primary/40 bg-primary/10 text-primary",
+            )}
+          >
+            {threadMoveTarget === "blocked" ? <T>Can't move here</T> : <T>Move here</T>}
+          </span>
+        ) : null}
         {dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>

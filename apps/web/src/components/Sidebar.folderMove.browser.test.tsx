@@ -1,0 +1,95 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Effect from "effect/Effect";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// The thread route loads ChatView lazily; its first transform would eat the test's timeout.
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+
+// The socket is the only fake layer.
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+
+// Its own file: the app's connection outlives a test, so a second app test in one file sees
+// the first one's threads.
+it("moves a thread into another project folder dropped on its header", async () => {
+  await page.viewport(1400, 900);
+  const otherProjectId = ProjectId.make("project-other");
+  const mover = threadWithHistory("mover", 1);
+  const resident = { ...threadWithHistory("resident", 1), projectId: otherProjectId };
+  using _environment = installFakeEnvironment([mover, resident], {
+    extraProjects: [{ id: otherProjectId, title: "other" }],
+    threadProjectMove: true,
+  });
+  const moves: unknown[] = [];
+  using _move = answerRpc(WS_METHODS.threadsMoveToProject, (input: unknown) => {
+    moves.push(input);
+    return Effect.never;
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${resident.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const otherFolder = page.getByRole("button", { name: /^other/ });
+  const moverRow = page.getByTestId("sidebar-row-folder").filter({ hasText: mover.title });
+  await expect.element(moverRow).toBeInTheDocument();
+  await expect.element(otherFolder).toBeInTheDocument();
+  const from = moverRow.element().getBoundingClientRect();
+  const pointer = (type: string, x: number, y: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+  const x = from.x + 40;
+  await act(() => {
+    moverRow.element().dispatchEvent(pointer("pointerdown", x, from.y + 10));
+    document.dispatchEvent(pointer("pointermove", x, from.y + 30));
+  });
+  const to = otherFolder.element().getBoundingClientRect();
+  await act(() => document.dispatchEvent(pointer("pointermove", x, to.y + to.height / 2)));
+  await vi.waitFor(() => expect(otherFolder.element().textContent).toContain("Move here"));
+  await act(() => document.dispatchEvent(pointer("pointerup", x, to.y + to.height / 2)));
+  await vi.waitFor(() => {
+    expect(moves).toEqual([
+      expect.objectContaining({ threadId: mover.id, projectId: otherProjectId }),
+    ]);
+  });
+  await vi.waitFor(() => expect(otherFolder.element().textContent).not.toContain("Move here"));
+});
