@@ -13116,8 +13116,8 @@
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
   "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
-  "864ee48b60c6b269": "Can't move here",
-  "79338cf37f87b194": "Move here",
-  "7ca3889c4a63089d": "This thread can't move into that project.",
-  "f6c37775a31261ff": "Wait for the thread to finish before moving it."
+  "864ee48b60c6b269": "Não é possível mover para cá",
+  "79338cf37f87b194": "Mover para cá",
+  "7ca3889c4a63089d": "Esta conversa não pode ser movida para esse projeto.",
+  "f6c37775a31261ff": "Aguarde a conversa terminar antes de movê-la."
 }

@@ -13049,8 +13049,8 @@
   "faa3bb26abb39c93": "검토 가이드 실패",
   "b7df38b7d8792d78": "가이드 열기",
   "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다",
-  "864ee48b60c6b269": "Can't move here",
-  "79338cf37f87b194": "Move here",
-  "7ca3889c4a63089d": "This thread can't move into that project.",
-  "f6c37775a31261ff": "Wait for the thread to finish before moving it."
+  "864ee48b60c6b269": "여기로 이동할 수 없음",
+  "79338cf37f87b194": "여기로 이동",
+  "7ca3889c4a63089d": "이 스레드는 해당 프로젝트로 이동할 수 없습니다.",
+  "f6c37775a31261ff": "스레드가 끝난 후에 이동하세요."
 }

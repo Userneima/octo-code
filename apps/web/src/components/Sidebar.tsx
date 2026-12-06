@@ -1230,6 +1230,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const folderMoveRef = useRef<{
     readonly activeKey: string;
     readonly sourceFolderKey: string;
+    pointerY: number | null;
+    highlightKey: string | null;
+    readonly detachScroll: () => void;
   } | null>(null);
   const folderMoveReleaseRef = useRef<FolderMoveTarget | null>(null);
   // Decided at the release point: the sensor finishes (and clears the drag state) before
@@ -2097,6 +2100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     contextDragKeyRef.current = null;
     dragScrollRef.current = null;
     groupRowRectsRef.current = null;
+    folderMoveRef.current?.detachScroll();
     folderMoveRef.current = null;
     setFolderMoveTarget(null);
     endThreadContextDrag();
@@ -2324,9 +2328,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const sourceParent = list?.querySelector<HTMLElement>(
       `[data-sidebar-row="${CSS.escape(activeKey)}"]`,
     )?.dataset.sidebarParent;
-    folderMoveRef.current = sourceParent?.startsWith(SIDEBAR_FOLDER_ROW_PREFIX)
-      ? { activeKey, sourceFolderKey: sourceParent.slice(SIDEBAR_FOLDER_ROW_PREFIX.length) }
-      : null;
+    folderMoveRef.current?.detachScroll();
+    folderMoveRef.current = null;
+    if (sourceParent?.startsWith(SIDEBAR_FOLDER_ROW_PREFIX)) {
+      // Autoscroll moves folders under a still pointer; re-hit-test so the badge matches the release.
+      const onScroll = () => {
+        const y = folderMoveRef.current?.pointerY;
+        if (y != null) trackFolderMoveTarget(y);
+      };
+      viewport?.addEventListener("scroll", onScroll, { passive: true });
+      folderMoveRef.current = {
+        activeKey,
+        sourceFolderKey: sourceParent.slice(SIDEBAR_FOLDER_ROW_PREFIX.length),
+        pointerY: null,
+        highlightKey: null,
+        detachScroll: () => viewport?.removeEventListener("scroll", onScroll),
+      };
+    }
     folderMoveReleaseRef.current = null;
     setFolderMoveTarget(null);
     setDragState({
@@ -2469,7 +2487,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const folderKey = header ? (header.dataset.projectFolderKey ?? null) : folderOfRow(row);
       return folderKey === move.sourceFolderKey ? null : folderKey;
     }
-    return null;
+    // The 1px gaps between rows hit nothing; keep what the pointer was last over.
+    return move.highlightKey;
   };
   const resolveFolderMoveTarget = (folderKey: string): FolderMoveTarget => {
     const thread = threadByKeyRef.current.get(folderMoveRef.current?.activeKey ?? "");
@@ -2494,12 +2513,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // are not drop targets, so the pointer itself drives this.
   const trackFolderMoveTarget = (pointerY: number) => {
     const folderKey = folderMoveKeyAt(pointerY);
+    const move = folderMoveRef.current;
+    if (move !== null) {
+      move.pointerY = pointerY;
+      move.highlightKey = folderKey;
+    }
+    // Re-resolved on every move: a thread that stops running mid-drag becomes movable.
+    const next = folderKey === null ? null : resolveFolderMoveTarget(folderKey);
     setFolderMoveTarget((current) =>
-      current?.folderKey === folderKey
+      current?.folderKey === next?.folderKey && current?.projectId === next?.projectId
         ? current
-        : folderKey === null
-          ? null
-          : resolveFolderMoveTarget(folderKey),
+        : next,
     );
     if (folderKey === null) return;
     setDragState((current) =>

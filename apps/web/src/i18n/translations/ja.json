@@ -13052,8 +13052,8 @@
   "faa3bb26abb39c93": "レビューガイドの作成に失敗しました",
   "b7df38b7d8792d78": "ガイドを開く",
   "9e91e9a77b664e4e": "レビューガイドを開始できませんでした",
-  "864ee48b60c6b269": "Can't move here",
-  "79338cf37f87b194": "Move here",
-  "7ca3889c4a63089d": "This thread can't move into that project.",
-  "f6c37775a31261ff": "Wait for the thread to finish before moving it."
+  "864ee48b60c6b269": "ここには移動できません",
+  "79338cf37f87b194": "ここに移動",
+  "7ca3889c4a63089d": "このスレッドはそのプロジェクトに移動できません。",
+  "f6c37775a31261ff": "スレッドの実行が終わってから移動してください。"
 }

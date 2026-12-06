@@ -13116,8 +13116,8 @@
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
   "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
-  "864ee48b60c6b269": "Can't move here",
-  "79338cf37f87b194": "Move here",
-  "7ca3889c4a63089d": "This thread can't move into that project.",
-  "f6c37775a31261ff": "Wait for the thread to finish before moving it."
+  "864ee48b60c6b269": "Hierher nicht möglich",
+  "79338cf37f87b194": "Hierher verschieben",
+  "7ca3889c4a63089d": "Dieser Thread kann nicht in dieses Projekt verschoben werden.",
+  "f6c37775a31261ff": "Warte, bis der Thread fertig ist, bevor du ihn verschiebst."
 }
