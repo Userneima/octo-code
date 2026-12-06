@@ -65,12 +65,12 @@ export function exhaustedUsageWindow(
     }
     case "antigravity": {
       const pool = antigravityQuotaPool(model);
-      if (pool !== undefined) return exhausted.find((window) => window.id === `${pool}-weekly`);
+      // Each pool has a session and a weekly window, ids "<pool>-session" / "<pool>-weekly".
+      if (pool !== undefined) return exhausted.find((window) => window.id.startsWith(`${pool}-`));
       // An alias such as "antigravity-default" may route to either pool; only both being spent blocks it.
-      const spent = new Set(exhausted.map((window) => window.id));
-      return spent.has("gemini-weekly") && spent.has("third-party-weekly")
-        ? exhausted[0]
-        : undefined;
+      const spentIn = (prefix: string) =>
+        exhausted.some((window) => window.id.startsWith(`${prefix}-`));
+      return spentIn("gemini") && spentIn("third-party") ? exhausted[0] : undefined;
     }
     case "opencode":
       return exhausted.find(

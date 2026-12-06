@@ -250,6 +250,63 @@ describe("estimateAntigravityUsageLimits", () => {
   });
 });
 
+describe("5-hour windows", () => {
+  // Pro: a window opened at 08:43 ran out at 12:23 after 800 tokens and reset at 13:43.
+  const opened = Date.parse("2026-12-06T08:43:21Z");
+  const resetsAtMs = Date.parse("2026-12-06T13:43:13Z");
+  const session = {
+    records: [
+      record(opened, "gemini-4-neon", 500),
+      record(opened + 3 * HOUR, "gemini-4-neon", 300),
+    ],
+    exhaustions: [
+      { pool: "gemini" as const, atMs: Date.parse("2026-12-06T12:23:44Z"), resetsAtMs },
+    ],
+  };
+
+  it("tells a 5-hour window from a weekly one by the request that opened it", () => {
+    const [window] = estimateAntigravityUsageLimits({
+      ...session,
+      nowMs: resetsAtMs - HOUR,
+    }).windows;
+    assert.deepStrictEqual(
+      [window?.id, window?.kind, window?.label, window?.usedPercent, window?.resetsAt],
+      ["gemini-session", "session", "Gemini 5-hour", 100, iso(resetsAtMs)],
+    );
+  });
+
+  it("estimates the next 5-hour window from the first request after the reset", () => {
+    const next = resetsAtMs + 30_000;
+    const [window] = estimateAntigravityUsageLimits({
+      ...session,
+      records: [...session.records, record(next, "gemini-4-neon", 200)],
+      nowMs: next + HOUR,
+    }).windows;
+    assert.deepStrictEqual(
+      [window?.id, window?.usedPercent, window?.resetsAt],
+      ["gemini-session", 25, iso(next + 5 * HOUR)],
+    );
+  });
+
+  it("keeps the weekly estimate beside the 5-hour one", () => {
+    const limits = estimateAntigravityUsageLimits({
+      records: [record(T0, "gemini-4-hydrogen", 10_000), ...session.records],
+      exhaustions: [
+        { pool: "gemini", atMs: T0 + HOUR, resetsAtMs: T0 + 7 * DAY },
+        ...session.exhaustions,
+      ],
+      nowMs: resetsAtMs - HOUR,
+    });
+    assert.deepStrictEqual(
+      limits.windows.map((window) => [window.id, window.usedPercent]),
+      [
+        ["gemini-session", 100],
+        ["gemini-weekly", 8],
+      ],
+    );
+  });
+});
+
 describe("readAntigravityQuotaExhaustions", () => {
   it.effect("finds quota errors in conversation databases and rereads only changed ones", () =>
     Effect.gen(function* () {

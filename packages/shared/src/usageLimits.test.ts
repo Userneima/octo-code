@@ -137,6 +137,16 @@ describe("new thread model fallback", () => {
     ["antigravity", ["third-party-weekly"], "gemini-4-neon", false, undefined, undefined],
     ["antigravity", ["third-party-weekly"], "Claude-Sonnet-4-6", true, undefined, undefined],
     ["antigravity", ["third-party-weekly"], "antigravity-default", false, undefined, undefined],
+    ["antigravity", ["gemini-session"], "gemini-4-neon-high", true, undefined, undefined],
+    ["antigravity", ["gemini-session"], "claude-sonnet-4-6", false, undefined, undefined],
+    [
+      "antigravity",
+      ["gemini-session", "third-party-weekly"],
+      "antigravity-default",
+      true,
+      undefined,
+      undefined,
+    ],
     [
       "antigravity",
       ["gemini-weekly", "third-party-weekly"],
