@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   RuntimeMode,
+  type ServerProviderUsageLimits,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -46,6 +47,10 @@ import {
   readAntigravityQuotaExhaustions,
 } from "./antigravityQuotaEstimate.ts";
 import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import {
+  ANTIGRAVITY_CLI_TOKEN_FILE,
+  parseAntigravityOfficialUsage,
+} from "./antigravityOfficialUsage.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -93,6 +98,7 @@ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIden
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
+const OFFICIAL_USAGE_TTL_MS = 5 * 60_000;
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -582,20 +588,61 @@ export const AntigravityDriver: ProviderDriver<
 
     const usageCache = makeAntigravityUsageCache();
     const exhaustionCache = makeAntigravityExhaustionCache();
+    // `antigravity usage` reads its sign-in only from $HOME, so it gets a home holding this
+    // profile's token; that also keeps its logs out of the user's own ~/.gemini.
+    const readOfficialUsage = Effect.gen(function* () {
+      const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+      const home = path.join(acpDirectory, "usage-home");
+      const cliDirectory = path.join(home, ".gemini", "antigravity-cli");
+      yield* fileSystem.makeDirectory(cliDirectory, { recursive: true, mode: 0o700 });
+      yield* fileSystem.copyFile(
+        path.join(acpDirectory, ANTIGRAVITY_CLI_TOKEN_FILE),
+        path.join(cliDirectory, ANTIGRAVITY_CLI_TOKEN_FILE),
+      );
+      // The session environment keeps the CLI off the OS keyring and in T3-owned temp.
+      const { spawn } = yield* prepareSpawn(home, processEnvironment);
+      const stdout = yield* spawner.string(
+        ChildProcess.make(spawn.command, ["usage", "--json"], {
+          cwd: home,
+          env: { ...spawn.env, HOME: home, USERPROFILE: home },
+          extendEnv: false,
+          shell: false,
+        }),
+      );
+      return parseAntigravityOfficialUsage(stdout, DateTime.formatIso(yield* DateTime.now));
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("30 seconds"),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not read Antigravity usage limits.", cause).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+    // Each launch takes seconds and hundreds of MB, so the per-minute check reuses a recent
+    // answer unless a newer quota error says it is stale.
+    let officialUsage: { atMs: number; limits: ServerProviderUsageLimits | undefined } | undefined;
     // This instance's own sessions plus the Antigravity apps', which draw on the same account.
     const estimateUsage = Effect.gen(function* () {
       const directories = yield* AntigravityUsage.antigravityConversationDirectories([
         ...(yield* AntigravityUsage.antigravityDataRoots(processEnvironment)),
         path.join(profileDirectory, "antigravity-acp"),
       ]);
-      const [usage, exhaustions] = yield* Effect.all([
-        readAntigravityUsage(directories, 0, usageCache),
-        readAntigravityQuotaExhaustions(directories, exhaustionCache),
-      ]);
+      const exhaustions = yield* readAntigravityQuotaExhaustions(directories, exhaustionCache);
+      const nowMs = yield* Clock.currentTimeMillis;
+      if (
+        officialUsage === undefined ||
+        nowMs - officialUsage.atMs >= OFFICIAL_USAGE_TTL_MS ||
+        exhaustions.some((exhaustion) => exhaustion.atMs > officialUsage!.atMs)
+      ) {
+        officialUsage = { atMs: nowMs, limits: yield* readOfficialUsage };
+      }
+      if (officialUsage.limits !== undefined) return officialUsage.limits;
+      const usage = yield* readAntigravityUsage(directories, 0, usageCache);
       const limits = estimateAntigravityUsageLimits({
         records: usage.files.flatMap((file) => file.records),
         exhaustions,
-        nowMs: yield* Clock.currentTimeMillis,
+        nowMs,
       });
       return limits.windows.length > 0 ? limits : undefined;
     }).pipe(

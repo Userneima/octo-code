@@ -38,7 +38,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
   - **Cursor**: Reports monthly Auto + API quotas via `CURSOR_AUTH_TOKEN` or default-endpoint sign-in/`CURSOR_API_KEY`.
   - **Grok**: Reports billing-period quotas for `grok login` (not `XAI_API_KEY`).
   - **Muse Code**: Reports session/weekly limits after running in a thread (not persisted across restarts).
-  - **Antigravity**: Google doesn't publish Antigravity quotas, so T3 Code estimates the Gemini and Claude & GPT limits (5-hour and weekly) from your local Antigravity history, without contacting Google. Nothing shows until a quota has run out once; after that, the bar compares the current window's tokens with what the window that ran out held. A quota shows as spent only when Antigravity itself reports it, and an estimate disappears when you use more than the measured week, for example after a plan upgrade.
+  - **Antigravity**: With a Google account sign-in, T3 Code asks the Antigravity CLI (`antigravity usage`) for the Gemini and Claude & GPT limits (5-hour and weekly) every few minutes, and sooner after a quota runs out. If the CLI can't answer, T3 Code falls back to estimating from your local Antigravity history: nothing shows until a quota has run out once, an estimate never reaches 100%, and it disappears when you use more than the measured window, for example after a plan upgrade.
   - Pure API-key accounts generally do not report subscription limits.
 - **Mobile widget**: Add the **Subscription usage** widget on iOS or Android to monitor Codex and Claude quotas from your home screen.
 
