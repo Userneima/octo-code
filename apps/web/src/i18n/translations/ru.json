@@ -13121,5 +13121,6 @@
   "163592c0c90879cd": "{count, plural, one {Перемещён {count} тред} few {Перемещено {count} треда} many {Перемещено {count} тредов} other {Перемещено {count} треда}}",
   "6f29d507ab9cbd4b": "Перемещение отменено: {count, plural, one {{count} тред} few {{count} треда} many {{count} тредов} other {{count} треда}}",
   "5d4b3830897926f0": "Не удалось отменить перемещение",
-  "2ac6705073b13c25": "{count, plural, =1 {Перемещено,} other {Перемещено {count},}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Перемещено,} other {Перемещено {count},}}",
+  "309876a3770b7fe1": "Переместить «{title}» в {project}?"
 }

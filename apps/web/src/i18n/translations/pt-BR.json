@@ -13122,5 +13122,6 @@
   "163592c0c90879cd": "{count, plural, one {{count} conversa movida} other {{count} conversas movidas}}",
   "6f29d507ab9cbd4b": "Movimentação de {count, plural, one {{count} conversa} other {{count} conversas}} desfeita",
   "5d4b3830897926f0": "Não foi possível desfazer a movimentação",
-  "2ac6705073b13c25": "{count, plural, =1 {Movida,} other {{count} movidas,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Movida,} other {{count} movidas,}}",
+  "309876a3770b7fe1": "Mover \"{title}\" para {project}?"
 }

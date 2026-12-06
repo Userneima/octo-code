@@ -13131,5 +13131,6 @@
   "163592c0c90879cd": "Moved {count, plural, one {{count} thread} other {{count} threads}}",
   "6f29d507ab9cbd4b": "Undid move of {count, plural, one {{count} thread} other {{count} threads}}",
   "5d4b3830897926f0": "Failed to undo move",
-  "2ac6705073b13c25": "{count, plural, =1 {Moved,} other {Moved {count},}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Moved,} other {Moved {count},}}",
+  "309876a3770b7fe1": "Move \"{title}\" to {project}?"
 }

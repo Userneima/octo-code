@@ -2870,9 +2870,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         return;
       }
-      if (checkThreadOperations([activeThread])) {
-        void moveThreadIntoProject(threadRef, moveRelease.projectId);
-      }
+      if (!checkThreadOperations([activeThread])) return;
+      const projectId = moveRelease.projectId;
+      const projectName =
+        projectGroups.find((group) => group.projectKey === moveRelease.folderKey)?.displayName ??
+        "";
+      void (async () => {
+        // A drop is easy to make by accident, unlike picking "Move to project" from a menu.
+        const api = readLocalApi();
+        if (!api) return;
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            gt('Move "{title}" to {project}?', { title: activeThread.title, project: projectName }),
+          ),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+        await moveThreadIntoProject(threadRef, projectId);
+      })();
       return;
     }
     if (projectFolders !== null) {

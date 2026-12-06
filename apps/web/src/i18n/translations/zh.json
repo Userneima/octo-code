@@ -13136,5 +13136,6 @@
   "163592c0c90879cd": "已移动 {count, plural, other {{count} 个会话}}",
   "6f29d507ab9cbd4b": "已撤销移动 {count, plural, other {{count} 个会话}}",
   "5d4b3830897926f0": "无法撤销移动",
-  "2ac6705073b13c25": "{count, plural, =1 {已移动，} other {已移动 {count} 个，}}"
+  "2ac6705073b13c25": "{count, plural, =1 {已移动，} other {已移动 {count} 个，}}",
+  "309876a3770b7fe1": "把「{title}」移到 {project}？"
 }

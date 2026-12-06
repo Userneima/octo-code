@@ -13055,5 +13055,6 @@
   "163592c0c90879cd": "{count, plural, other {스레드 {count}개}} 이동됨",
   "6f29d507ab9cbd4b": "{count, plural, other {스레드 {count}개}} 이동을 취소함",
   "5d4b3830897926f0": "이동을 취소할 수 없습니다",
-  "2ac6705073b13c25": "{count, plural, =1 {이동됨,} other {{count}개 이동됨,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {이동됨,} other {{count}개 이동됨,}}",
+  "309876a3770b7fe1": "\"{title}\"을(를) {project}(으)로 이동할까요?"
 }

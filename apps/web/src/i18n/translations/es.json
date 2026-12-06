@@ -13117,5 +13117,6 @@
   "163592c0c90879cd": "{count, plural, one {{count} hilo movido} other {{count} hilos movidos}}",
   "6f29d507ab9cbd4b": "Se deshizo el movimiento de {count, plural, one {{count} hilo} other {{count} hilos}}",
   "5d4b3830897926f0": "No se pudo deshacer el movimiento",
-  "2ac6705073b13c25": "{count, plural, =1 {Movido,} other {{count} movidos,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Movido,} other {{count} movidos,}}",
+  "309876a3770b7fe1": "¿Mover «{title}» a {project}?"
 }

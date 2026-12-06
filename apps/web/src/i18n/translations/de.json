@@ -13122,5 +13122,6 @@
   "163592c0c90879cd": "{count, plural, one {{count} Thread} other {{count} Threads}} verschoben",
   "6f29d507ab9cbd4b": "Verschieben von {count, plural, one {{count} Thread} other {{count} Threads}} rückgängig gemacht",
   "5d4b3830897926f0": "Verschieben konnte nicht rückgängig gemacht werden",
-  "2ac6705073b13c25": "{count, plural, =1 {Verschoben,} other {{count} verschoben,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Verschoben,} other {{count} verschoben,}}",
+  "309876a3770b7fe1": "„{title}“ nach {project} verschieben?"
 }

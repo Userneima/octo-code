@@ -13058,5 +13058,6 @@
   "163592c0c90879cd": "{count, plural, other {{count} 件のスレッド}}を移動しました",
   "6f29d507ab9cbd4b": "{count, plural, other {{count} 件のスレッド}}の移動を元に戻しました",
   "5d4b3830897926f0": "移動を元に戻せませんでした",
-  "2ac6705073b13c25": "{count, plural, =1 {移動済み、} other {移動済み {count} 件、}}"
+  "2ac6705073b13c25": "{count, plural, =1 {移動済み、} other {移動済み {count} 件、}}",
+  "309876a3770b7fe1": "「{title}」を {project} に移動しますか？"
 }

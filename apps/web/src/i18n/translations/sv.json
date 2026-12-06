@@ -13129,5 +13129,6 @@
   "163592c0c90879cd": "{count, plural, one {{count} tråd flyttad} other {{count} trådar flyttade}}",
   "6f29d507ab9cbd4b": "Flytt av {count, plural, one {{count} tråd} other {{count} trådar}} ångrad",
   "5d4b3830897926f0": "Det gick inte att ångra flytten",
-  "2ac6705073b13c25": "{count, plural, =1 {Flyttad,} other {{count} flyttade,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Flyttad,} other {{count} flyttade,}}",
+  "309876a3770b7fe1": "Flytta ”{title}” till {project}?"
 }

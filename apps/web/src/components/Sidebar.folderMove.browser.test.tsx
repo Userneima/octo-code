@@ -92,7 +92,16 @@ it("moves a thread into another project folder over its rows or header", async (
   await act(() => document.dispatchEvent(pointer("pointermove", x, to.y + to.height / 2)));
   await vi.waitFor(() => expect(otherFolder.element().textContent).toContain("Move here"));
   await act(() => document.dispatchEvent(pointer("pointerup", x, to.y + to.height / 2)));
+  // A drop asks first; nothing moves until it is confirmed.
+  const confirm = page.getByRole("alertdialog");
+  await vi.waitFor(() =>
+    expect(confirm.element().textContent).toContain(`Move "${mover.title}" to other?`),
+  );
+  expect(moves).toEqual([]);
+  // The popup ignores input for a moment after it opens; a confirmed dialog ignores repeats.
+  const accept = confirm.getByRole("button", { name: "Confirm" });
   await vi.waitFor(() => {
+    if (moves.length === 0) (accept.query() as HTMLElement | null)?.click();
     expect(moves).toEqual([
       expect.objectContaining({ threadId: mover.id, projectId: otherProjectId }),
     ]);

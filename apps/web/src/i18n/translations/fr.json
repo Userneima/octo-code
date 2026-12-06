@@ -13122,5 +13122,6 @@
   "163592c0c90879cd": "{count, plural, one {{count} fil déplacé} other {{count} fils déplacés}}",
   "6f29d507ab9cbd4b": "Déplacement de {count, plural, one {{count} fil} other {{count} fils}} annulé",
   "5d4b3830897926f0": "Impossible d'annuler le déplacement",
-  "2ac6705073b13c25": "{count, plural, =1 {Déplacé,} other {{count} déplacés,}}"
+  "2ac6705073b13c25": "{count, plural, =1 {Déplacé,} other {{count} déplacés,}}",
+  "309876a3770b7fe1": "Déplacer « {title} » vers {project} ?"
 }
