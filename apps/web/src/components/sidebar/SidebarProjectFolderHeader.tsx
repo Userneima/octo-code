@@ -30,9 +30,11 @@ const FOLDER_DOT_LABEL = {
 
 const PROJECT_FOLDER_DRAG_TYPE = "application/x-t3code-project-folder";
 
+export const SIDEBAR_FOLDER_ROW_PREFIX = "folder:";
+
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
-  return `folder:${projectKey}`;
+  return `${SIDEBAR_FOLDER_ROW_PREFIX}${projectKey}`;
 }
 
 /**
@@ -182,7 +184,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         />
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+      <span
+        className={cn(
+          "absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100",
+          threadMoveTarget && "hidden",
+        )}
+      >
         <SharedTooltipTrigger
           render={
             <Button

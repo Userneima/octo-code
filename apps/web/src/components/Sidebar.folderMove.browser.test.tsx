@@ -37,7 +37,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 
 // Its own file: the app's connection outlives a test, so a second app test in one file sees
 // the first one's threads.
-it("moves a thread into another project folder dropped on its header", async () => {
+it("moves a thread into another project folder over its rows or header", async () => {
   await page.viewport(1400, 900);
   const otherProjectId = ProjectId.make("project-other");
   const mover = threadWithHistory("mover", 1);
@@ -65,6 +65,8 @@ it("moves a thread into another project folder dropped on its header", async () 
   const moverRow = page.getByTestId("sidebar-row-folder").filter({ hasText: mover.title });
   await expect.element(moverRow).toBeInTheDocument();
   await expect.element(otherFolder).toBeInTheDocument();
+  // The drop is hit-tested at the pointer, so the sidebar must sit inside the window.
+  moverRow.element().scrollIntoView({ block: "center" });
   const from = moverRow.element().getBoundingClientRect();
   const pointer = (type: string, x: number, y: number) =>
     new PointerEvent(type, {
@@ -82,6 +84,10 @@ it("moves a thread into another project folder dropped on its header", async () 
     moverRow.element().dispatchEvent(pointer("pointerdown", x, from.y + 10));
     document.dispatchEvent(pointer("pointermove", x, from.y + 30));
   });
+  const residentRow = page.getByTestId("sidebar-row-folder").filter({ hasText: resident.title });
+  const over = residentRow.element().getBoundingClientRect();
+  await act(() => document.dispatchEvent(pointer("pointermove", x, over.y + over.height / 2)));
+  await vi.waitFor(() => expect(otherFolder.element().textContent).toContain("Move here"));
   const to = otherFolder.element().getBoundingClientRect();
   await act(() => document.dispatchEvent(pointer("pointermove", x, to.y + to.height / 2)));
   await vi.waitFor(() => expect(otherFolder.element().textContent).toContain("Move here"));

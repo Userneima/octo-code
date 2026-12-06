@@ -114,6 +114,7 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   pickableProjectGroups,
+  selectGroupDefaultProject,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -237,9 +238,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
-  resolveSidebarFolderAt,
   resolveSidebarGroupDropCandidate,
-  type SidebarFolderRect,
   type SidebarGroupRowRect,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
@@ -299,6 +298,7 @@ import {
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
 import {
+  SIDEBAR_FOLDER_ROW_PREFIX,
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
@@ -1225,12 +1225,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row rects captured when the drag starts: the sorting preview moves rows under the pointer,
   // so the group band must read the row where the drag began, not the shifted one.
   const groupRowRectsRef = useRef<ReadonlyArray<SidebarGroupRowRect> | null>(null);
-  // Fork: folder headers and rows at drag start, with each folder's projects, for moving a
-  // thread into another project. Null outside project folders.
+  // Fork: the dragged folder row and its folder, for moving a thread into another project.
+  // Null outside project folders.
   const folderMoveRef = useRef<{
+    readonly activeKey: string;
     readonly sourceFolderKey: string;
-    readonly rects: ReadonlyArray<SidebarFolderRect>;
-    readonly projectRefsByFolder: ReadonlyMap<string, ReadonlyArray<ScopedProjectRef>>;
   } | null>(null);
   const folderMoveReleaseRef = useRef<FolderMoveTarget | null>(null);
   // Decided at the release point: the sensor finishes (and clears the drag state) before
@@ -2086,7 +2085,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
-  // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
+  // Folder rows reorder in their folder, move to another folder or drag out to the composer;
+  // the list's section drop targets don't apply.
   const isContextDrag =
     projectFolders !== null ||
     dragState?.contextDrag === true ||
@@ -2167,7 +2167,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleThreadPointerDrop = (point: { x: number; y: number }) => {
     const droppedAsContext = dropThreadContextDrag(point);
     const inside = !droppedAsContext && pointerInsideThreadList(point);
-    folderMoveReleaseRef.current = inside ? resolveFolderMoveTarget(point.y) : null;
+    const moveKey = inside ? folderMoveKeyAt(point.y) : null;
+    folderMoveReleaseRef.current = moveKey === null ? null : resolveFolderMoveTarget(moveKey);
     groupReleaseRef.current =
       !inside || folderMoveReleaseRef.current !== null ? null : resolveGroupDropCandidate(point.y);
     return droppedAsContext;
@@ -2320,7 +2321,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     groupRowRectsRef.current = rowRects;
     groupReleaseRef.current = null;
-    folderMoveRef.current = measureFolderMove(activeKey, list, rowRects);
+    const sourceParent = list?.querySelector<HTMLElement>(
+      `[data-sidebar-row="${CSS.escape(activeKey)}"]`,
+    )?.dataset.sidebarParent;
+    folderMoveRef.current = sourceParent?.startsWith(SIDEBAR_FOLDER_ROW_PREFIX)
+      ? { activeKey, sourceFolderKey: sourceParent.slice(SIDEBAR_FOLDER_ROW_PREFIX.length) }
+      : null;
     folderMoveReleaseRef.current = null;
     setFolderMoveTarget(null);
     setDragState({
@@ -2435,86 +2441,67 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
     ),
   );
-  const folderLayout = { projectFolders, folderKeyByThreadKey, childThreadsByParentKey };
-  const folderLayoutRef = useRef(folderLayout);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drag start reads folders from a ref so the sensor callbacks stay memoized
-  useLayoutEffect(() => {
-    folderLayoutRef.current = folderLayout;
-  });
-  // Fork: a folder row dragged over another folder's header or rows moves into that project.
-  const measureFolderMove = (
-    activeKey: string,
-    list: HTMLElement | null,
-    rowRects: ReadonlyArray<SidebarGroupRowRect>,
-  ) => {
-    const { projectFolders, folderKeyByThreadKey, childThreadsByParentKey } =
-      folderLayoutRef.current;
-    const sourceFolderKey = folderKeyByThreadKey.get(activeKey);
-    if (projectFolders === null || sourceFolderKey === undefined) return null;
-    const folderOfRow = new Map(folderKeyByThreadKey);
-    for (const [parentKey, folderKey] of folderKeyByThreadKey) {
-      for (const child of childThreadsByParentKey.get(parentKey) ?? []) {
-        folderOfRow.set(threadShellKey(child), folderKey);
-      }
-    }
-    const rects: SidebarFolderRect[] = [];
-    for (const header of list?.querySelectorAll<HTMLElement>("li[data-project-folder-key]") ?? []) {
-      const folderKey = header.dataset.projectFolderKey;
-      if (folderKey === undefined) continue;
-      const rect = header.getBoundingClientRect();
-      rects.push({ folderKey, top: rect.top, height: rect.height });
-    }
-    for (const row of rowRects) {
-      const folderKey = folderOfRow.get(row.key);
-      if (folderKey !== undefined) rects.push({ folderKey, top: row.top, height: row.height });
-    }
-    return {
-      sourceFolderKey,
-      rects,
-      projectRefsByFolder: new Map(
-        projectFolders.map(
-          (folder) => [folder.group.projectKey, folder.group.memberProjectRefs] as const,
-        ),
-      ),
-    };
-  };
-  const resolveFolderMoveTarget = (pointerY: number): FolderMoveTarget | null => {
+  // Fork: the project folder under the pointer, read from the live list so rows that appear,
+  // leave or scroll during the drag still hit. Null over the dragged row's own folder.
+  const folderMoveKeyAt = (pointerY: number): string | null => {
     const move = folderMoveRef.current;
-    const activeKey = dragStateRef.current?.activeKey;
-    if (move === null || activeKey === undefined) return null;
-    const scroll = dragScrollRef.current;
-    const viewport = threadListViewport();
-    const folderKey = resolveSidebarFolderAt({
-      pointerY,
-      rects: move.rects,
-      ...(scroll === null ? {} : { scrollDelta: scroll.viewport.scrollTop - scroll.top }),
-      ...(viewport === undefined ? {} : { viewport }),
-    });
-    if (folderKey === null || folderKey === move.sourceFolderKey) return null;
-    const thread = threadByKeyRef.current.get(activeKey);
-    if (thread === undefined) return { folderKey, projectId: null };
-    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-    const projectId =
-      move.projectRefsByFolder
-        .get(folderKey)
-        ?.find((ref) => ref.environmentId === thread.environmentId)?.projectId ?? null;
-    const allowed =
-      projectId !== null &&
-      threadRuntimeCanArchive(thread.runtime) &&
-      threadMoveToProjectTargets(threadRef).some((target) => target.id === projectId);
-    return { folderKey, projectId: allowed ? projectId : null };
+    const list = threadListRef.current;
+    if (move === null || list === null || !pointerYInsideThreadList(pointerY)) return null;
+    const bounds = list.getBoundingClientRect();
+    const folderOfRow = (row: HTMLElement | null | undefined): string | null => {
+      const parent = row?.dataset.sidebarParent;
+      if (parent === undefined) return null;
+      if (parent.startsWith(SIDEBAR_FOLDER_ROW_PREFIX))
+        return parent.slice(SIDEBAR_FOLDER_ROW_PREFIX.length);
+      // A child row names its parent thread, whose row names the folder.
+      return folderOfRow(
+        list.querySelector<HTMLElement>(`[data-sidebar-row="${CSS.escape(parent)}"]`),
+      );
+    };
+    for (const element of document.elementsFromPoint(bounds.left + bounds.width / 2, pointerY)) {
+      if (!list.contains(element)) continue;
+      const header = element.closest<HTMLElement>("li[data-project-folder-key]");
+      const row = header
+        ? null
+        : (element.closest("li")?.querySelector<HTMLElement>("[data-sidebar-row]") ?? null);
+      // The dragged row follows the pointer; look at what lies under it.
+      if (row?.dataset.sidebarRow === move.activeKey) continue;
+      const folderKey = header ? (header.dataset.projectFolderKey ?? null) : folderOfRow(row);
+      return folderKey === move.sourceFolderKey ? null : folderKey;
+    }
+    return null;
+  };
+  const resolveFolderMoveTarget = (folderKey: string): FolderMoveTarget => {
+    const thread = threadByKeyRef.current.get(folderMoveRef.current?.activeKey ?? "");
+    const group = projectGroupsRef.current.find((entry) => entry.projectKey === folderKey);
+    if (thread === undefined || group === undefined || !threadRuntimeCanArchive(thread.runtime)) {
+      return { folderKey, projectId: null };
+    }
+    const targets = new Set(
+      threadMoveToProjectTargets(scopeThreadRef(thread.environmentId, thread.id)).map(
+        (target) => target.id,
+      ),
+    );
+    // A folder can hold several checkouts; pick the one its new-thread button would.
+    const project = selectGroupDefaultProject(
+      group.memberProjects.filter(
+        (member) => member.environmentId === thread.environmentId && targets.has(member.id),
+      ),
+    );
+    return { folderKey, projectId: project?.id ?? null };
   };
   // dnd-kit reports dragover only when the row under the pointer changes; another folder's rows
   // are not drop targets, so the pointer itself drives this.
   const trackFolderMoveTarget = (pointerY: number) => {
-    const next = pointerYInsideThreadList(pointerY) ? resolveFolderMoveTarget(pointerY) : null;
+    const folderKey = folderMoveKeyAt(pointerY);
     setFolderMoveTarget((current) =>
-      current?.folderKey === next?.folderKey && current?.projectId === next?.projectId
+      current?.folderKey === folderKey
         ? current
-        : next,
+        : folderKey === null
+          ? null
+          : resolveFolderMoveTarget(folderKey),
     );
-    if (next === null) return;
-    setFolderDropOverKey(null);
+    if (folderKey === null) return;
     setDragState((current) =>
       current === null || current.groupTargetKey === null
         ? current
@@ -2577,7 +2564,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activationY = dragState?.activationY;
     const pointerY = activationY == null ? null : activationY + event.delta.y;
     const insideList = pointerY !== null && pointerYInsideThreadList(pointerY);
-    const moveTarget = insideList ? resolveFolderMoveTarget(pointerY) : null;
+    const moveTarget = insideList ? folderMoveKeyAt(pointerY) : null;
     const candidate =
       insideList && moveTarget === null && event.over !== null
         ? resolveGroupDropCandidate(pointerY)
@@ -2589,7 +2576,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const folderKey = folderKeyByThreadKey.get(activeKey);
       setFolderDropOverKey(
         groupTargetKey !== null ||
-          moveTarget !== null ||
           overKey === null ||
           overKey === activeKey ||
           folderKey === undefined ||
@@ -4498,7 +4484,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           const folderKeys = folder.threads.map(threadShellKey);
                           const dropFrom =
-                            folderDropOverKey !== null && dragState?.contextDrag !== true
+                            folderDropOverKey !== null &&
+                            folderMoveTarget === null &&
+                            dragState?.contextDrag !== true
                               ? folderKeys.indexOf(dragState?.activeKey ?? "")
                               : -1;
                           const dropTo =

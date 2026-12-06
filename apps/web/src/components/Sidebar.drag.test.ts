@@ -5,7 +5,6 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   isSidebarGroupDropBand,
-  resolveSidebarFolderAt,
   resolveSidebarGroupDropCandidate,
   resolveSidebarGroupDropRow,
   restrictBelowSidebarLabel,
@@ -884,33 +883,5 @@ describe("sidebar group drop band", () => {
         findThread: (key) => sideChatThreads.get(key) as never,
       }),
     ).toEqual({ key: "target", rejection: "side-chat" });
-  });
-});
-
-describe("resolveSidebarFolderAt", () => {
-  const rects = [
-    { folderKey: "a", top: 0, height: 32 },
-    { folderKey: "a", top: 32, height: 28 },
-    { folderKey: "b", top: 68, height: 32 },
-    { folderKey: "b", top: 100, height: 28 },
-  ];
-
-  it("names the folder whose header or row is under the pointer", () => {
-    expect(resolveSidebarFolderAt({ pointerY: 10, rects })).toBe("a");
-    expect(resolveSidebarFolderAt({ pointerY: 40, rects })).toBe("a");
-    expect(resolveSidebarFolderAt({ pointerY: 80, rects })).toBe("b");
-    expect(resolveSidebarFolderAt({ pointerY: 110, rects })).toBe("b");
-  });
-
-  it("answers nothing in the gap between folders or past the last row", () => {
-    expect(resolveSidebarFolderAt({ pointerY: 64, rects })).toBeNull();
-    expect(resolveSidebarFolderAt({ pointerY: 200, rects })).toBeNull();
-  });
-
-  it("follows the list after it scrolls and ignores the area above the viewport", () => {
-    expect(resolveSidebarFolderAt({ pointerY: 10, rects, scrollDelta: 70 })).toBe("b");
-    expect(
-      resolveSidebarFolderAt({ pointerY: 10, rects, viewport: { top: 20, bottom: 300 } }),
-    ).toBeNull();
   });
 });
