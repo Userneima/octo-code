@@ -2582,7 +2582,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, one {{count} Thread löschen?} other {{count} Threads löschen?}}",
   "a1e95451f9afe978": "Dadurch wird der Gesprächsverlauf dieser Threads dauerhaft gelöscht.",
   "2528011846908083": "Threads konnten nicht gelöscht werden",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13119,5 +13118,9 @@
   "864ee48b60c6b269": "Hierher nicht möglich",
   "79338cf37f87b194": "Hierher verschieben",
   "7ca3889c4a63089d": "Dieser Thread kann nicht in dieses Projekt verschoben werden.",
-  "f6c37775a31261ff": "Warte, bis der Thread fertig ist, bevor du ihn verschiebst."
+  "f6c37775a31261ff": "Warte, bis der Thread fertig ist, bevor du ihn verschiebst.",
+  "163592c0c90879cd": "{count, plural, one {{count} Thread} other {{count} Threads}} verschoben",
+  "6f29d507ab9cbd4b": "Verschieben von {count, plural, one {{count} Thread} other {{count} Threads}} rückgängig gemacht",
+  "5d4b3830897926f0": "Verschieben konnte nicht rückgängig gemacht werden",
+  "2ac6705073b13c25": "{count, plural, =1 {Verschoben,} other {{count} verschoben,}}"
 }

@@ -153,7 +153,6 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
-  readProject,
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
@@ -2770,20 +2769,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const moveThreadIntoProject = async (
-    threadRef: ScopedThreadRef,
-    projectId: ProjectId,
-    fallbackTitle: string,
-  ) => {
+  const moveThreadIntoProject = async (threadRef: ScopedThreadRef, projectId: ProjectId) => {
     const result = await moveThreadToProject(threadRef, projectId);
     if (result._tag === "Success") {
-      toastManager.add({
-        type: "success",
-        title: gt("Thread moved"),
-        description:
-          readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
-          fallbackTitle,
-      });
       const paused = result.value.pausedScheduledTasks ?? [];
       if (paused.length > 0) {
         toastManager.add({
@@ -2883,7 +2871,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (checkThreadOperations([activeThread])) {
-        void moveThreadIntoProject(threadRef, moveRelease.projectId, activeThread.title);
+        void moveThreadIntoProject(threadRef, moveRelease.projectId);
       }
       return;
     }
@@ -3533,7 +3521,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         if (clicked.value.startsWith(MOVE_TO_PROJECT_PREFIX)) {
           const projectId = ProjectId.make(clicked.value.slice(MOVE_TO_PROJECT_PREFIX.length));
-          await moveThreadIntoProject(threadRef, projectId, thread.title);
+          await moveThreadIntoProject(threadRef, projectId);
           return;
         }
         switch (clicked.value) {

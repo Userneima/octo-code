@@ -2581,7 +2581,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, other {스레드 {count}개를 삭제할까요?}}",
   "a1e95451f9afe978": "이 스레드들의 대화 기록이 영구적으로 삭제됩니다.",
   "2528011846908083": "스레드를 삭제하지 못했습니다",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13052,5 +13051,9 @@
   "864ee48b60c6b269": "여기로 이동할 수 없음",
   "79338cf37f87b194": "여기로 이동",
   "7ca3889c4a63089d": "이 스레드는 해당 프로젝트로 이동할 수 없습니다.",
-  "f6c37775a31261ff": "스레드가 끝난 후에 이동하세요."
+  "f6c37775a31261ff": "스레드가 끝난 후에 이동하세요.",
+  "163592c0c90879cd": "{count, plural, other {스레드 {count}개}} 이동됨",
+  "6f29d507ab9cbd4b": "{count, plural, other {스레드 {count}개}} 이동을 취소함",
+  "5d4b3830897926f0": "이동을 취소할 수 없습니다",
+  "2ac6705073b13c25": "{count, plural, =1 {이동됨,} other {{count}개 이동됨,}}"
 }

@@ -2580,7 +2580,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, other {{count} 件のスレッドを削除しますか？}}",
   "a1e95451f9afe978": "これらのスレッドの会話履歴が完全に消去されます。",
   "2528011846908083": "スレッドを削除できませんでした",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13055,5 +13054,9 @@
   "864ee48b60c6b269": "ここには移動できません",
   "79338cf37f87b194": "ここに移動",
   "7ca3889c4a63089d": "このスレッドはそのプロジェクトに移動できません。",
-  "f6c37775a31261ff": "スレッドの実行が終わってから移動してください。"
+  "f6c37775a31261ff": "スレッドの実行が終わってから移動してください。",
+  "163592c0c90879cd": "{count, plural, other {{count} 件のスレッド}}を移動しました",
+  "6f29d507ab9cbd4b": "{count, plural, other {{count} 件のスレッド}}の移動を元に戻しました",
+  "5d4b3830897926f0": "移動を元に戻せませんでした",
+  "2ac6705073b13c25": "{count, plural, =1 {移動済み、} other {移動済み {count} 件、}}"
 }

@@ -2582,7 +2582,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, one {Удалить {count} тред?} few {Удалить {count} треда?} many {Удалить {count} тредов?} other {Удалить {count} треда?}}",
   "a1e95451f9afe978": "История бесед этих тредов будет удалена безвозвратно.",
   "2528011846908083": "Не удалось удалить треды",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13118,5 +13117,9 @@
   "864ee48b60c6b269": "Сюда переместить нельзя",
   "79338cf37f87b194": "Переместить сюда",
   "7ca3889c4a63089d": "Этот тред нельзя переместить в этот проект.",
-  "f6c37775a31261ff": "Дождитесь завершения треда, прежде чем перемещать его."
+  "f6c37775a31261ff": "Дождитесь завершения треда, прежде чем перемещать его.",
+  "163592c0c90879cd": "{count, plural, one {Перемещён {count} тред} few {Перемещено {count} треда} many {Перемещено {count} тредов} other {Перемещено {count} треда}}",
+  "6f29d507ab9cbd4b": "Перемещение отменено: {count, plural, one {{count} тред} few {{count} треда} many {{count} тредов} other {{count} треда}}",
+  "5d4b3830897926f0": "Не удалось отменить перемещение",
+  "2ac6705073b13c25": "{count, plural, =1 {Перемещено,} other {Перемещено {count},}}"
 }

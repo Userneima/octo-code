@@ -2582,7 +2582,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}",
   "a1e95451f9afe978": "This permanently clears conversation history for these threads.",
   "2528011846908083": "Failed to delete threads",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13128,5 +13127,9 @@
   "864ee48b60c6b269": "Can't move here",
   "79338cf37f87b194": "Move here",
   "7ca3889c4a63089d": "This thread can't move into that project.",
-  "f6c37775a31261ff": "Wait for the thread to finish before moving it."
+  "f6c37775a31261ff": "Wait for the thread to finish before moving it.",
+  "163592c0c90879cd": "Moved {count, plural, one {{count} thread} other {{count} threads}}",
+  "6f29d507ab9cbd4b": "Undid move of {count, plural, one {{count} thread} other {{count} threads}}",
+  "5d4b3830897926f0": "Failed to undo move",
+  "2ac6705073b13c25": "{count, plural, =1 {Moved,} other {Moved {count},}}"
 }

@@ -2582,7 +2582,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, one {Supprimer {count} fil ?} other {Supprimer {count} fils ?}}",
   "a1e95451f9afe978": "Cela efface définitivement l’historique de conversation de ces fils.",
   "2528011846908083": "Échec de la suppression des fils",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13119,5 +13118,9 @@
   "864ee48b60c6b269": "Impossible de déplacer ici",
   "79338cf37f87b194": "Déplacer ici",
   "7ca3889c4a63089d": "Ce fil ne peut pas être déplacé dans ce projet.",
-  "f6c37775a31261ff": "Attendez la fin du fil avant de le déplacer."
+  "f6c37775a31261ff": "Attendez la fin du fil avant de le déplacer.",
+  "163592c0c90879cd": "{count, plural, one {{count} fil déplacé} other {{count} fils déplacés}}",
+  "6f29d507ab9cbd4b": "Déplacement de {count, plural, one {{count} fil} other {{count} fils}} annulé",
+  "5d4b3830897926f0": "Impossible d'annuler le déplacement",
+  "2ac6705073b13c25": "{count, plural, =1 {Déplacé,} other {{count} déplacés,}}"
 }

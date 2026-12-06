@@ -1142,10 +1142,28 @@ export function useThreadActions() {
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       }),
-    moveThreadToProject: (target: ScopedThreadRef, projectId: ProjectId) =>
-      moveThreadToProject({
+    moveThreadToProject: async (target: ScopedThreadRef, projectId: ProjectId) => {
+      const sourceProjectId = readThreadShell(target)?.projectId;
+      const action = ThreadUndo.begin("move", scopedThreadKey(target));
+      const result = await moveThreadToProject({
         environmentId: target.environmentId,
         input: { threadId: target.threadId, projectId },
-      }),
+      });
+      if (result._tag !== "Success" || sourceProjectId === undefined) {
+        action.finish();
+        return result;
+      }
+      showThreadUndoNotice({
+        action: "Moved",
+        claim: action,
+        undo: () =>
+          moveThreadToProject({
+            environmentId: target.environmentId,
+            input: { threadId: target.threadId, projectId: sourceProjectId },
+          }),
+        failureTitle: m(msg("Failed to undo move")),
+      });
+      return result;
+    },
   };
 }

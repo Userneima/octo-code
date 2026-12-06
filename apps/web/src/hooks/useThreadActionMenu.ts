@@ -38,7 +38,6 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
-  readProject,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -200,13 +199,6 @@ export function useThreadActionMenu(input: {
         const projectId = ProjectId.make(action.slice(MOVE_TO_PROJECT_PREFIX.length));
         const result = await moveThreadToProject(threadRef, projectId);
         if (result._tag === "Success") {
-          toastManager.add({
-            type: "success",
-            title: m(msg("Thread moved")),
-            description:
-              readProject({ environmentId: threadRef.environmentId, projectId })?.title ??
-              thread.title,
-          });
           const paused = result.value.pausedScheduledTasks ?? [];
           if (paused.length > 0) {
             toastManager.add({

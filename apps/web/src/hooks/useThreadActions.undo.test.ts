@@ -1,8 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
+import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
@@ -19,6 +20,7 @@ const commands = vi.hoisted(() => ({
   snooze: vi.fn(),
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
+  moveToProject: vi.fn(),
 }));
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
@@ -113,6 +115,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.unsnooze;
       case threadEnvironment.reorderActive:
         return commands.reorderActive;
+      case projectEnvironment.moveThread:
+        return commands.moveToProject;
       default:
         return vi.fn();
     }
@@ -177,6 +181,18 @@ describe("concurrent thread action Undo", () => {
       expect(commands[inverse]).toHaveBeenCalledOnce();
     },
   );
+});
+
+describe("move to project Undo", () => {
+  it("moves the thread back to the project it came from", async () => {
+    await useThreadActions().moveThreadToProject(target, ProjectId.make("other"));
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Moved", count: 1 });
+    await currentUndo()();
+    expect(commands.moveToProject).toHaveBeenLastCalledWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, projectId: "project" },
+    });
+  });
 });
 
 describe("pin", () => {

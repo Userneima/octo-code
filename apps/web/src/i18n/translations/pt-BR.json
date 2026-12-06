@@ -2582,7 +2582,6 @@
   "8d59f1cbf0e2bad2": "{count, plural, one {Excluir {count} thread?} other {Excluir {count} threads?}}",
   "a1e95451f9afe978": "Isso apaga permanentemente o histórico de conversa dessas threads.",
   "2528011846908083": "Falha ao excluir as threads",
-  "b5ff56c423bb517c": "Thread moved",
   "e7ed30f5d617f2f6": "Scheduled tasks paused",
   "4dcbd71676b7cb80": "{tasks}: the check command would now run in this project's folder. Review it in Settings, then turn the task back on.",
   "0c271911b4353bd1": "Could not move thread",
@@ -13119,5 +13118,9 @@
   "864ee48b60c6b269": "Não é possível mover para cá",
   "79338cf37f87b194": "Mover para cá",
   "7ca3889c4a63089d": "Esta conversa não pode ser movida para esse projeto.",
-  "f6c37775a31261ff": "Aguarde a conversa terminar antes de movê-la."
+  "f6c37775a31261ff": "Aguarde a conversa terminar antes de movê-la.",
+  "163592c0c90879cd": "{count, plural, one {{count} conversa movida} other {{count} conversas movidas}}",
+  "6f29d507ab9cbd4b": "Movimentação de {count, plural, one {{count} conversa} other {{count} conversas}} desfeita",
+  "5d4b3830897926f0": "Não foi possível desfazer a movimentação",
+  "2ac6705073b13c25": "{count, plural, =1 {Movida,} other {{count} movidas,}}"
 }
