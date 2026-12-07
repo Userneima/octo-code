@@ -2378,3 +2378,171 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "lists only compact subagent tools for delegated threads and respects capabilities and forge",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scopeFor = (
+          token: string,
+          options: {
+            readonly subagent: boolean;
+            readonly capabilities: ReadonlyArray<McpInvocationContext.McpCapability>;
+            readonly forge: boolean;
+          },
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId,
+          requestNamespace: token,
+          thread: {
+            threadId: ThreadId.make(`thread-${token}`),
+            providerSessionId: token,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            subagent: options.subagent,
+          },
+          client: undefined,
+          capabilities: new Set(options.capabilities),
+          forge: options.forge,
+          issuedAt: 1,
+        });
+        const scopes = new Map([
+          [
+            "mainToken",
+            scopeFor("mainToken", {
+              subagent: false,
+              capabilities: ["orchestration", "device"],
+              forge: true,
+            }),
+          ],
+          [
+            "subagentToken",
+            scopeFor("subagentToken", {
+              subagent: true,
+              capabilities: ["orchestration"],
+              forge: true,
+            }),
+          ],
+          [
+            "subagentDeviceToken",
+            scopeFor("subagentDeviceToken", {
+              subagent: true,
+              capabilities: ["orchestration", "device"],
+              forge: true,
+            }),
+          ],
+          [
+            "subagentNoForgeToken",
+            scopeFor("subagentNoForgeToken", {
+              subagent: true,
+              capabilities: ["orchestration"],
+              forge: false,
+            }),
+          ],
+        ]);
+        const tool = (name: string, description: string) =>
+          Tool.make(name, {
+            description,
+            success: Schema.Struct({}),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          });
+        const MixedToolkit = Toolkit.make(
+          tool("delegate_task", "Delegates a task."),
+          tool("schedule_task", "Schedules a task."),
+          tool("preview_open", "Opens a browser preview."),
+          tool("t3_submit_output", "Submits structured output."),
+          tool("t3_thread_read", "Reads a thread."),
+          tool("pull_request_read", "Reads a pull request.").annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.hiddenWithoutForge,
+          ),
+          tool("device_open", "Opens a device."),
+        );
+        const reads = McpToolAccess.reads(() => Effect.succeed({}));
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(
+              MixedToolkit,
+              McpToolAccess.toLayer(MixedToolkit, {
+                delegate_task: reads,
+                schedule_task: reads,
+                preview_open: reads,
+                t3_submit_output: reads,
+                t3_thread_read: reads,
+                pull_request_read: reads,
+                device_open: reads,
+              }),
+            ),
+            McpHttpServer.layerToolSearch,
+          ),
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(scopes.get(token)),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const listed = (token: string, deferred = false) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...(deferred ? { "t3-tool-exposure": "deferred" } : {}),
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const res = yield* httpClient.post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+                "application/json",
+              ),
+            });
+            const body = (yield* res.json) as {
+              readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+            };
+            return body.result.tools.map((t) => t.name).sort();
+          });
+
+        expect(yield* listed("mainToken")).toEqual([
+          "delegate_task",
+          "device_open",
+          "preview_open",
+          "pull_request_read",
+          "schedule_task",
+          "t3_submit_output",
+          "t3_thread_read",
+        ]);
+        expect(yield* listed("subagentToken", true)).toEqual([
+          "pull_request_read",
+          "t3_submit_output",
+          "t3_thread_read",
+        ]);
+        expect(yield* listed("subagentDeviceToken")).toEqual([
+          "device_open",
+          "pull_request_read",
+          "t3_submit_output",
+          "t3_thread_read",
+        ]);
+        expect(yield* listed("subagentNoForgeToken")).toEqual([
+          "t3_submit_output",
+          "t3_thread_read",
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

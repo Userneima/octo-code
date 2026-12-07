@@ -90,7 +90,10 @@ import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
-import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
@@ -566,6 +569,22 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     const requestedModel =
       options.model === "opus" ? (aliasOverride ?? "claude-opus-5-5") : options.model;
     assert.equal(requestedModel, "opus");
+  });
+
+  it("uses compact subagent orchestration instructions when subagent is true", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-subagent-prompt",
+      resume: false,
+      cwd: "/workspace",
+      mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+      subagent: true,
+    });
+    const append = (options.systemPrompt as { readonly append?: string }).append ?? "";
+    assert.include(append, T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS);
+    assert.notInclude(append, "delegate_task");
+    assert.notInclude(append, "t3_background_wait");
+    assert.notInclude(append, "send_to_user");
   });
 
   it("projects AskUserQuestion input with question text as the answer key", () => {

@@ -6,6 +6,7 @@ import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_SECTIONS,
+  T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
@@ -43,16 +44,28 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
+  options?: { readonly subagent?: boolean },
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
-  const tools = toolInstructions(toolsAvailable);
+  const isSubagent = options?.subagent === true;
+  const normalizedTools = normalizeAvailability(toolsAvailable);
+  const tools = toolInstructions(
+    isSubagent ? { ...normalizedTools, browser: false } : normalizedTools,
+  );
+  const orchestrationEntries: Array<[string, V2TurnStartParams__AdditionalContextEntry]> =
+    isSubagent
+      ? [
+          [
+            "t3_code_orchestration_01",
+            { kind: "application", value: T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS },
+          ],
+        ]
+      : T3_CODE_ORCHESTRATION_SECTIONS.map((section, index) => [
+          `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
+          { kind: "application" as const, value: section },
+        ]);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
-    ...Object.fromEntries(
-      T3_CODE_ORCHESTRATION_SECTIONS.map((section, index) => [
-        `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
-        { kind: "application" as const, value: section },
-      ]),
-    ),
+    ...Object.fromEntries(orchestrationEntries),
     t3_code_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),

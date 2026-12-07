@@ -4,6 +4,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
@@ -96,5 +97,39 @@ describe("T3 device instructions", () => {
       "Again.",
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## T3 Code devices");
+  });
+
+  it("uses compact subagent instructions across ACP and prompt/system helpers", () => {
+    const acp = t3AcpPromptWithInstructions({
+      prompt: "Inspect files.",
+      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false, subagent: true },
+    });
+    assert.include(acp, T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS);
+    assert.notInclude(acp, "delegate_task");
+    assert.notInclude(acp, "## T3 Code browser");
+    assert.notInclude(acp, "acp-mcp-call");
+    assert.notInclude(acp, "## T3 Code devices");
+
+    const acpWithDevices = t3AcpPromptWithInstructions({
+      prompt: "Tap login.",
+      state: { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: true, subagent: true },
+    });
+    assert.include(acpWithDevices, T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS);
+    assert.include(acpWithDevices, T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
+
+    const orchPrompt = t3OrchestrationPrompt({
+      prompt: "Inspect files.",
+      hasT3Mcp: true,
+      hasDeviceTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      subagent: true,
+    });
+    assert.include(orchPrompt, T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS);
+    assert.notInclude(orchPrompt, "delegate_task");
+
+    const sysPrompt = t3OrchestrationSystemPrompt(true, false, true);
+    assert.include(sysPrompt ?? "", T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS);
+    assert.notInclude(sysPrompt ?? "", "delegate_task");
   });
 });

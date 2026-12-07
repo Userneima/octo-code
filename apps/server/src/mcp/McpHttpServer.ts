@@ -1583,9 +1583,33 @@ const layerToolExposure = Layer.effect(
   }),
 );
 
+const SUBAGENT_LISTED_TOOLS: ReadonlySet<string> = new Set([
+  "t3_submit_output",
+  "t3_thread_read",
+  "t3_worktree_status",
+  "t3_worktree_list",
+  "pull_request_read",
+  "pull_request_list",
+  "ci_logs",
+  "read_pull_request_guide",
+  "link_pull_request",
+  "link_pull_requests",
+  "read_issue",
+  "list_issues",
+  "link_issue",
+]);
+
+const SUBAGENT_DEVICE_TOOLS: ReadonlySet<string> = new Set([
+  "device_list",
+  "device_open",
+  "device_screenshot",
+  "device_close",
+]);
+
 /**
  * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: deferred` lists only
- * the direct tools and what its `tool_search` calls loaded. Calls are never
+ * the direct tools and what its `tool_search` calls loaded. Delegated subagent
+ * threads only list a compact subset needed for child tasks. Calls are never
  * gated, and every other client lists everything but `tool_search`.
  */
 const layerDeferredListing = McpServer.visibility(
@@ -1595,7 +1619,14 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const resolvedScope = Option.getOrUndefined(scope);
+      if (resolvedScope?.thread?.subagent === true) {
+        return (
+          SUBAGENT_LISTED_TOOLS.has(target) ||
+          (resolvedScope.capabilities.has("device") && SUBAGENT_DEVICE_TOOLS.has(target))
+        );
+      }
+      const providerSessionId = resolvedScope?.thread?.providerSessionId;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH;
       }

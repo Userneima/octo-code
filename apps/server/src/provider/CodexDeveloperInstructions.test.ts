@@ -1,6 +1,9 @@
 import * as NodeAssert from "node:assert/strict";
 
-import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+  T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -76,6 +79,28 @@ describe("Codex device context", () => {
     NodeAssert.ok(tools(true).includes(T3_CODE_DEVICE_TOOL_INSTRUCTIONS));
     NodeAssert.ok(!tools(true).includes("ToolSearch"));
     NodeAssert.ok(!tools(false).includes("## T3 Code devices"));
+  });
+
+  it("trims orchestration and omits browser tools for delegated subagents", () => {
+    const context = buildCodexAdditionalContext(
+      { model: "gpt-6.1-sol" },
+      { browser: true, device: false },
+      { subagent: true },
+    );
+    NodeAssert.equal(
+      context.t3_code_orchestration_01?.value,
+      T3_CODE_SUBAGENT_ORCHESTRATION_INSTRUCTIONS,
+    );
+    NodeAssert.equal(context.t3_code_orchestration_02, undefined);
+    NodeAssert.equal(context.t3_code_tools, undefined);
+
+    const withDevice = buildCodexAdditionalContext(
+      { model: "gpt-6.1-sol" },
+      { browser: true, device: true },
+      { subagent: true },
+    );
+    NodeAssert.ok(withDevice.t3_code_tools?.value.includes(T3_CODE_DEVICE_TOOL_INSTRUCTIONS));
+    NodeAssert.ok(!withDevice.t3_code_tools?.value.includes("## T3 Code browser"));
   });
 });
 
