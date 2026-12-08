@@ -313,6 +313,7 @@ export interface LimitAccount {
   readonly email: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
+  readonly iconUrl?: string | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -404,6 +405,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           : displayName,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
+      ...((previous.iconUrl ?? next.iconUrl) ? { iconUrl: previous.iconUrl ?? next.iconUrl } : {}),
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -429,6 +431,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         email: provider.auth.email,
         plan: provider.auth.label,
         accentColor: provider.accentColor,
+        ...(provider.iconUrl ? { iconUrl: provider.iconUrl } : {}),
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
@@ -536,6 +539,26 @@ export interface LimitPool {
   readonly driver: ServerProvider["driver"];
   readonly accounts: readonly LimitAccount[];
   readonly windows: readonly LimitPoolWindow[];
+}
+
+/** Single-agent ACP Registry pools (e.g. WorkBuddy) inherit that agent's name and icon instead of "ACP Registry". */
+export function acpPoolPresentation(pool: LimitPool): {
+  readonly displayName?: string;
+  readonly iconUrl?: string;
+} {
+  if (pool.driver !== "acpRegistry") return {};
+  const names = new Set<string>();
+  const icons = new Set<string>();
+  for (const account of pool.accounts) {
+    const name = account.displayName?.trim();
+    if (name) names.add(name);
+    const icon = account.iconUrl?.trim();
+    if (icon) icons.add(icon);
+  }
+  return {
+    ...(names.size === 1 ? { displayName: [...names][0] } : {}),
+    ...(icons.size === 1 ? { iconUrl: [...icons][0] } : {}),
+  };
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {

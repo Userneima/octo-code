@@ -4,6 +4,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  acpPoolPresentation,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -526,14 +527,14 @@ export function UsageLimitsSection({
       ))}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
+        const acp = acpPoolPresentation(pool);
+        const label = acp.displayName ?? providerClients.get(pool.driver)?.label ?? pool.driver;
         return (
           <Fragment key={pool.driver}>
             <View className="gap-3">
               <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
-                </Text>
+                <ProviderIcon provider={pool.driver} iconUrl={acp.iconUrl} size={18} />
+                <Text className="text-base font-t3-medium text-foreground">{label}</Text>
               </View>
               {windows.map((window) => {
                 const details =

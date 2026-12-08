@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type RuntimeMode,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -140,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly estimateUsage?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -167,6 +169,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
       ),
+      ...(options.estimateUsage ? { estimateUsage: options.estimateUsage } : {}),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -1075,5 +1078,123 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
       expect(auth.slice(auth.indexOf("unauthenticated"))).not.toContain("authenticated");
       expect(auth.at(-1)).toBe("unauthenticated");
     }),
+  );
+
+  it.effect("publishes usageLimits when onSessionStarted fires during an in-flight check", () =>
+    Effect.gen(function* () {
+      const sampleLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-12-08T06:51:16.000Z",
+        windows: [
+          { id: "gemini-session", kind: "session", label: "Gemini 5-hour", usedPercent: 48 },
+        ],
+      };
+      const releaseUsage = yield* Deferred.make<void>();
+      const usageEntered = yield* Deferred.make<void>();
+      const gateRef = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits | undefined>>(
+        Deferred.succeed(usageEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseUsage)),
+          Effect.as(sampleLimits),
+        ),
+      );
+      const harness = yield* makeHarness({
+        estimateUsage: Ref.get(gateRef).pipe(Effect.flatten),
+      });
+      // Initial check from "unknown" auth state starts probe + estimateUsage concurrently.
+      yield* Deferred.succeed(harness.initialProbe, initializeResult);
+      yield* Deferred.await(usageEntered);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(releaseUsage, undefined);
+      yield* harness.initialUpdate;
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(sampleLimits);
+
+      // Subsequent refresh when already "authenticated" also retains usageLimits across onSessionStarted.
+      const nextLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-12-08T06:56:16.000Z",
+        windows: [
+          { id: "gemini-session", kind: "session", label: "Gemini 5-hour", usedPercent: 60 },
+        ],
+      };
+      const releaseRefresh = yield* Deferred.make<void>();
+      const refreshEntered = yield* Deferred.make<void>();
+      yield* Ref.set(
+        gateRef,
+        Deferred.succeed(refreshEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseRefresh)),
+          Effect.as(nextLimits),
+        ),
+      );
+      const refreshFiber = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+      yield* Deferred.await(refreshEntered);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(releaseRefresh, undefined);
+      const refreshed = yield* Fiber.join(refreshFiber);
+      expect(refreshed.usageLimits).toEqual(nextLimits);
+    }),
+  );
+
+  it.effect("discards usageLimits when onSignedOut runs during an in-flight check", () =>
+    Effect.gen(function* () {
+      const staleLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-12-08T06:51:16.000Z",
+        windows: [
+          { id: "gemini-session", kind: "session", label: "Gemini 5-hour", usedPercent: 48 },
+        ],
+      };
+      const releaseUsage = yield* Deferred.make<void>();
+      const usageEntered = yield* Deferred.make<void>();
+      const gateRef = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits | undefined>>(
+        Effect.succeed(staleLimits),
+      );
+      const harness = yield* makeHarness({
+        estimateUsage: Ref.get(gateRef).pipe(Effect.flatten),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+
+      yield* Ref.set(
+        gateRef,
+        Deferred.succeed(usageEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseUsage)),
+          Effect.as(staleLimits),
+        ),
+      );
+      const refreshFiber = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+      yield* Deferred.await(usageEntered);
+      yield* harness.provider.onSignedOut;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(releaseUsage, undefined);
+      yield* Fiber.join(refreshFiber);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+    }),
+  );
+
+  it.effect(
+    "does not let a failed check from unknown state overwrite concurrent onSessionStarted",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const releaseProbe = yield* Deferred.make<void>();
+        const probeEntered = yield* Deferred.make<void>();
+        yield* Ref.set(
+          harness.probe,
+          Deferred.succeed(probeEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseProbe)),
+            Effect.andThen(
+              Effect.fail(EffectAcpErrors.AcpRequestError.internalError("probe failed")),
+            ),
+          ),
+        );
+        const refreshFiber = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
+        yield* Deferred.await(probeEntered);
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* Deferred.succeed(releaseProbe, undefined);
+        const refreshed = yield* Fiber.join(refreshFiber);
+        expect(refreshed.status).toBe("ready");
+        expect(refreshed.auth.status).toBe("authenticated");
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.auth.status).toBe("authenticated");
+      }),
   );
 });

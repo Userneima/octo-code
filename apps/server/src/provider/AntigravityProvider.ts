@@ -331,7 +331,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       missingInstallation || !options.estimateUsage ? undefined : yield* options.estimateUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
-      if (state.authRevision !== before.authRevision) return state;
+      if (
+        state.authRevision !== before.authRevision ||
+        (errorMessage !== undefined &&
+          before.draft.auth.status !== "authenticated" &&
+          state.draft.auth.status === "authenticated")
+      ) {
+        return state;
+      }
       const { message: _previousMessage, usageLimits: _previousUsage, ...draft } = state.draft;
       const authenticated = draft.auth.status === "authenticated";
       const message =
@@ -432,7 +439,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
-        authRevision: state.authRevision + 1,
+        authRevision:
+          state.draft.auth.status === "unauthenticated"
+            ? state.authRevision + 1
+            : state.authRevision,
         draft: {
           ...draft,
           installed: true,

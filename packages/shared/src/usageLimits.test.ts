@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  acpPoolPresentation,
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
@@ -1421,6 +1422,63 @@ describe("pooled account columns", () => {
       now,
     );
     expect(keys(pool!)).toEqual([["b", "a"]]);
+  });
+
+  it("preserves iconUrl on native acpRegistry accounts and resolves single-agent pool branding", () => {
+    const acp = ProviderDriverKind.make("acpRegistry");
+    const checkedAt = "2026-09-03T11:00:00.000Z";
+    const workbuddyIcon =
+      "https://cdn.agentclientprotocol.com/registry/v1/latest/codebuddy-code.svg";
+    const workbuddy = provider({
+      driver: acp,
+      instanceId: ProviderInstanceId.make("acpRegistry_codebuddy_code"),
+      displayName: "WorkBuddy",
+      iconUrl: workbuddyIcon,
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { ...window, id: "deepseek-v4.1-flash-24h", kind: "other", label: "DeepSeek 24h" },
+        ],
+      },
+    });
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { entry: { target: { label: "Laptop" } }, serverConfig: { providers: [workbuddy] } },
+        ],
+      ]),
+    );
+    expect(accounts[0]?.iconUrl).toBe(workbuddyIcon);
+    const [singlePool] = collectLimitPools(accounts, now);
+    expect(acpPoolPresentation(singlePool!)).toEqual({
+      displayName: "WorkBuddy",
+      iconUrl: workbuddyIcon,
+    });
+
+    const qoder = provider({
+      driver: acp,
+      instanceId: ProviderInstanceId.make("acpRegistry_qoder_cli"),
+      displayName: "Qoder CLI",
+      iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/qoder.svg",
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "qoder-5h", kind: "session", label: "Qoder 5h" }],
+      },
+    });
+    const multiAccounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            entry: { target: { label: "Laptop" } },
+            serverConfig: { providers: [workbuddy, qoder] },
+          },
+        ],
+      ]),
+    );
+    const [multiPool] = collectLimitPools(multiAccounts, now);
+    expect(acpPoolPresentation(multiPool!)).toEqual({});
   });
 });
 

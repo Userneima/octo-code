@@ -612,7 +612,7 @@ export const AntigravityDriver: ProviderDriver<
       return parseAntigravityOfficialUsage(stdout, DateTime.formatIso(yield* DateTime.now));
     }).pipe(
       Effect.scoped,
-      Effect.timeout("30 seconds"),
+      Effect.timeout("15 seconds"),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not read Antigravity usage limits.", cause).pipe(
           Effect.as(undefined),

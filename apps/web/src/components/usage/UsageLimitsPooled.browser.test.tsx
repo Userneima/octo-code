@@ -103,3 +103,40 @@ describe("UsageLimitsPooled next refill", () => {
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
 });
+
+describe("UsageLimitsPooled ACP Registry branding", () => {
+  it("renders a single ACP Registry agent's display name instead of ACP Registry", async () => {
+    const workbuddy: ServerProvider = {
+      ...managedChatGpt("acpRegistry_codebuddy_code", "WorkBuddy"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+      iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/codebuddy-code.svg",
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "deepseek-v4.1-flash-24h",
+            label: "DeepSeek-V4.1-Flash 24-hour",
+            kind: "other",
+            usedPercent: 100,
+            resetsAt: "2026-10-25T18:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: { providers: [workbuddy] },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+    );
+
+    await expect.element(screen.getByRole("heading", { name: "WorkBuddy" })).toBeVisible();
+    await expect.element(screen.getByText("ACP Registry")).not.toBeInTheDocument();
+  });
+});
