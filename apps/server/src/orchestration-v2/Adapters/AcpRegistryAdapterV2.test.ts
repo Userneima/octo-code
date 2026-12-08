@@ -654,6 +654,25 @@ describe("AcpRegistryAdapterV2", () => {
       retryable: null,
     });
     assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
+    const workBuddyLimit = new EffectAcpErrors.AcpRequestError({
+      code: -32003,
+      errorMessage:
+        "Quota exceeded: 429 您的使用量已超出频率限制，将在 2026-12-08 15:54:35 UTC+8 重置，您也可以切换其他模型继续使用。 (req/session)",
+    });
+    assert.deepInclude(acpRegistryPromptFailure("codebuddy-code", workBuddyLimit), {
+      class: "usage_limit",
+      resetAt: "2026-12-08T07:54:35.000Z",
+    });
+    assert.equal(
+      acpRegistryPromptFailure(
+        "codebuddy-code",
+        new EffectAcpErrors.AcpRequestError({
+          code: -32003,
+          errorMessage: "Quota exceeded: model is overloaded, try again later",
+        }),
+      ).class,
+      "provider_error",
+    );
     assert.equal(
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
       "Provider turn failed.",

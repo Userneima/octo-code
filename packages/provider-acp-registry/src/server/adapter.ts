@@ -54,6 +54,8 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { CODEBUDDY_AGENT_ID, parseCodebuddyQuotaReset } from "./codebuddyUsageLimits.ts";
+import * as DateTime from "effect/DateTime";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -92,6 +94,8 @@ export interface AcpRegistryAdapterV2Options {
 
 // Mistral Vibe's application rate-limit code, outside ACP.
 const MISTRAL_VIBE_RATE_LIMITED = -31001;
+// CodeBuddy Code prefixes quota and overload failures alike; only a 429 is a spent quota.
+const CODEBUDDY_QUOTA_EXCEEDED = /^Quota exceeded: 429\b/;
 
 const MistralVibeSessionRetrying = Schema.Struct({
   sessionId: Schema.String,
@@ -122,6 +126,11 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 }
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  const codebuddyQuota =
+    isAcpRequestError(cause) &&
+    agentId === CODEBUDDY_AGENT_ID &&
+    CODEBUDDY_QUOTA_EXCEEDED.test(cause.errorMessage);
+  const resetsAtMs = codebuddyQuota ? parseCodebuddyQuotaReset(cause.errorMessage) : undefined;
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
@@ -129,9 +138,13 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
           message: cause.errorMessage,
           code: String(cause.code),
           class:
-            agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
+            (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
+            codebuddyQuota
               ? ("usage_limit" as const)
               : ("provider_error" as const),
+          ...(resetsAtMs === undefined
+            ? {}
+            : { resetAt: DateTime.formatIso(DateTime.makeUnsafe(resetsAtMs)) }),
         }
       : { class: "provider_error" as const }),
   });

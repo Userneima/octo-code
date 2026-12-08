@@ -66,6 +66,13 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
 import {
+  CODEBUDDY_AGENT_ID,
+  codebuddyConfigDirectory,
+  estimateCodebuddyUsageLimits,
+  makeCodebuddyUsageCache,
+  readCodebuddyUsage,
+} from "./codebuddyUsageLimits.ts";
+import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
   makeAcpRegistryLearnedModelOptionsStore,
@@ -780,6 +787,30 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
+    const codebuddyDirectory =
+      effectiveConfig.source !== "local" && effectiveConfig.agentId === CODEBUDDY_AGENT_ID
+        ? codebuddyConfigDirectory(processEnvironment, path)
+        : undefined;
+    const codebuddyUsageCache = makeCodebuddyUsageCache();
+    const withEstimatedUsage = Effect.fn("AcpRegistryDriver.withEstimatedUsage")(function* (
+      provider: ServerProvider,
+    ) {
+      if (
+        codebuddyDirectory === undefined ||
+        !provider.enabled ||
+        !provider.installed ||
+        provider.auth.status === "unauthenticated"
+      ) {
+        return provider;
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const log = yield* readCodebuddyUsage(codebuddyDirectory, nowMs, codebuddyUsageCache).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      const usageLimits = estimateCodebuddyUsageLimits({ log, nowMs });
+      return usageLimits === undefined ? provider : { ...provider, usageLimits };
+    });
     const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.flatMap((provider) =>
@@ -792,6 +823,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ),
       ),
       Effect.flatMap(withLiveRuntimeState),
+      Effect.flatMap(withEstimatedUsage),
     );
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
@@ -995,6 +1027,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
+      refreshUsageWithoutLimits: codebuddyDirectory !== undefined,
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
         snapshot,
         getSnapshot,
