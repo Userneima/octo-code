@@ -11,6 +11,7 @@ import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   resolveThreadHistoryPrefetchDistance,
+  shouldLoadEarlierWhileReadingBack,
   THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
   THREAD_HISTORY_MAX_CONSECUTIVE_AUTO_LOADS,
   THREAD_HISTORY_SETTLE_TIMEOUT_MS,
@@ -1520,6 +1521,57 @@ describe("threadHistoryAutoLoad", () => {
     leadingItemId: "item-100",
     gaps: [],
     ...overrides,
+  });
+
+  it("keeps loading earlier pages once the reader leaves the end, once per boundary", () => {
+    const nearTop = viewport({ scrollOffset: 0 });
+    const load = (overrides: Parameters<typeof shouldLoadEarlierWhileReadingBack>[0]) =>
+      shouldLoadEarlierWhileReadingBack(overrides);
+    // At the top with no scroll motion left, the official direction-based trigger sees nothing.
+    expect(
+      load({ viewport: nearTop, boundary: boundary(), lastLoadedLeadingItemId: undefined }),
+    ).toBe(true);
+    expect(
+      load({ viewport: nearTop, boundary: boundary(), lastLoadedLeadingItemId: "item-100" }),
+    ).toBe(false);
+    expect(
+      load({
+        viewport: nearTop,
+        boundary: boundary({ leadingItemId: "item-50" }),
+        lastLoadedLeadingItemId: "item-100",
+      }),
+    ).toBe(true);
+    // Resting at the end of the thread loads nothing; anywhere above it keeps loading.
+    expect(
+      load({ viewport: viewport(), boundary: boundary(), lastLoadedLeadingItemId: undefined }),
+    ).toBe(false);
+    expect(
+      load({
+        viewport: viewport({ scrollOffset: 1_500 }),
+        boundary: boundary(),
+        lastLoadedLeadingItemId: undefined,
+      }),
+    ).toBe(true);
+    for (const blocked of [
+      { hasMoreHistory: false },
+      { loading: true },
+      { error: "failed" },
+    ] satisfies Partial<ThreadHistoryAutoLoadBoundary>[]) {
+      expect(
+        load({
+          viewport: nearTop,
+          boundary: boundary(blocked),
+          lastLoadedLeadingItemId: undefined,
+        }),
+      ).toBe(false);
+    }
+    expect(
+      load({
+        viewport: viewport({ scrollOffset: 0, suppressed: true }),
+        boundary: boundary(),
+        lastLoadedLeadingItemId: undefined,
+      }),
+    ).toBe(false);
   });
 
   it("never triggers on initial open, suppressed restore, or a small nudge near the bottom, then prefetches on deeper upward scroll", () => {

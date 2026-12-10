@@ -593,3 +593,34 @@ export function transitionThreadHistoryAutoLoad(
     lastScroll: sample,
   });
 }
+
+/**
+ * Fork: once the reader leaves the end of the thread, keeps loading earlier pages one after
+ * another until the whole thread is loaded, so reading upward never stops at the button.
+ * `lastLoadedLeadingItemId` is the boundary this already loaded from, so a page that adds
+ * nothing is not requested again.
+ */
+export function shouldLoadEarlierWhileReadingBack(input: {
+  readonly viewport: ThreadHistoryAutoLoadViewport;
+  readonly boundary: ThreadHistoryAutoLoadBoundary;
+  readonly lastLoadedLeadingItemId: string | null | undefined;
+}): boolean {
+  const { viewport, boundary } = input;
+  if (
+    viewport.suppressed ||
+    viewport.viewportSize <= 0 ||
+    !boundary.hasMoreHistory ||
+    boundary.loading ||
+    boundary.error !== null ||
+    boundary.leadingItemId === input.lastLoadedLeadingItemId
+  ) {
+    return false;
+  }
+  const belowViewport =
+    viewport.contentSize - (Math.max(0, viewport.scrollOffset) + viewport.viewportSize);
+  return (
+    belowViewport > viewport.viewportSize / 2 ||
+    Math.max(0, viewport.scrollOffset) <=
+      resolveThreadHistoryPrefetchDistance(viewport.viewportSize)
+  );
+}

@@ -8,6 +8,7 @@ import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  shouldLoadEarlierWhileReadingBack,
   threadErrorText,
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadBoundary,
@@ -1091,6 +1092,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     findActive ||
     citationPositioning ||
     anchoredEndSpace !== undefined;
+  const onlyAnchorSuppresses =
+    !restoringThreadPosition &&
+    settlingListIdentity === null &&
+    !findActive &&
+    !citationPositioning;
+  const topAutoLoadLeadingItemRef = useRef<string | null | undefined>(undefined);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
@@ -1157,10 +1164,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyAutoLoadRef.current = next.state;
     if (next.effect?.type === "load" && historyControls) {
       if (next.effect.target.kind === "top") {
+        topAutoLoadLeadingItemRef.current = leadingItemId;
         historyControls.onLoadEarlier();
       } else {
         void historyControls.onLoadGap?.(next.effect.target.seamItemId);
       }
+      return;
+    }
+    if (
+      historyControls &&
+      next.state.phase === "idle" &&
+      shouldLoadEarlierWhileReadingBack({
+        // A new turn's pinned end space does not stop reading back; find, citation jumps and restores do.
+        viewport: { ...viewport, suppressed: historyAutoLoadSuppressed && !onlyAnchorSuppresses },
+        boundary,
+        lastLoadedLeadingItemId: topAutoLoadLeadingItemRef.current,
+      })
+    ) {
+      topAutoLoadLeadingItemRef.current = leadingItemId;
+      historyControls.onLoadEarlier();
     }
   };
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);

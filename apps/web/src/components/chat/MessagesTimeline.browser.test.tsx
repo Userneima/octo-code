@@ -1796,6 +1796,50 @@ describe("MessagesTimeline thread find", () => {
     });
     expect(scroller.scrollTop).toBeGreaterThan(0);
   });
+  it("keeps loading earlier turns until the whole thread is loaded once the reader scrolls up", async () => {
+    setup();
+    const reply = (index: number) =>
+      message(
+        `Turn ${index + 10}\n\n${"body line\n\n".repeat(4)}`,
+        { role: index % 2 === 0 ? "user" : "assistant" },
+        `rest-top-${index}`,
+      );
+    const onLoadEarlier = vi.fn();
+    const props = baseProps();
+    const timeline = (entries: ReturnType<typeof reply>[], loading = false) => (
+      <div style={{ height: 480, width: 720 }}>
+        <MessagesTimeline
+          {...props}
+          routeThreadKey="environment-local:thread-rest-top"
+          timelineEntries={entries}
+          historyControls={{ hasMoreHistory: true, loading, error: null, onLoadEarlier }}
+        />
+      </div>
+    );
+    const page = Array.from({ length: 16 }, (_, index) => reply(index + 10));
+    await using screen = await renderElement(timeline(page));
+    const scroller = await vi.waitFor(() => {
+      const node = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll");
+      expect(node).not.toBeNull();
+      expect(node!.scrollTop).toBeGreaterThan(200);
+      return node!;
+    });
+    await act(() => {
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    // Pages land above the reader and nobody scrolls again: loading keeps going past the
+    // official cap of four pages in a row.
+    const loadedEntries = [...page];
+    for (let loaded = 1; loaded <= 6; loaded += 1) {
+      await screen.rerender(timeline(loadedEntries.slice(), true));
+      loadedEntries.unshift(reply(10 - loaded));
+      await screen.rerender(timeline(loadedEntries.slice()));
+      await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(loaded + 1));
+    }
+  });
   it("prefetches a detached history gap when scrolling down toward it", async () => {
     setup();
     const entries = Array.from({ length: 16 }, (_, index) =>
