@@ -41,7 +41,7 @@ export function OpenAtLoginSettingsRow() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not change open at login"),
+          title: gt`Could not change open at login`,
           description: error instanceof Error ? error.message : undefined,
         }),
       );
@@ -53,17 +53,17 @@ export function OpenAtLoginSettingsRow() {
       {...searchableSetting("open-at-login")}
       description={
         !supported
-          ? gt("Update the desktop app to use this setting.")
+          ? gt`Update the desktop app to use this setting.`
           : state?.available === false
-            ? gt("Works only in the installed macOS and Windows app.")
-            : gt("Start T3 Code when you sign in to this computer.")
+            ? gt`Works only in the installed macOS and Windows app.`
+            : gt`Start T3 Code when you sign in to this computer.`
       }
       control={
         <Switch
           checked={state?.enabled === true}
           disabled={!supported || state === null || !state.available}
           onCheckedChange={(checked) => void setEnabled(Boolean(checked))}
-          aria-label={gt("Open at login")}
+          aria-label={gt`Open at login`}
         />
       }
     />

@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { ChevronRightIcon } from "lucide-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { memo, useEffect, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "~/lib/utils";
@@ -38,10 +38,10 @@ const CHILD_DOT_CLASS_NAME = {
 } as const;
 
 const CHILD_DOT_LABEL = {
-  attention: msg(", needs you", { $context: "subagent thread status, read after its name" }),
-  failed: msg(", failed", { $context: "subagent thread status, read after its name" }),
-  unread: msg(", done", { $context: "subagent thread status, read after its name" }),
-  working: msg(", working", { $context: "subagent thread status, read after its name" }),
+  attention: msg({ context: "subagent thread status, read after its name" })`, needs you`,
+  failed: msg({ context: "subagent thread status, read after its name" })`, failed`,
+  unread: msg({ context: "subagent thread status, read after its name" })`, done`,
+  working: msg({ context: "subagent thread status, read after its name" })`, working`,
 } as const;
 
 /** The most urgent state among a row's subagents, with read state applied as rows apply it. */
@@ -91,7 +91,7 @@ export const SidebarChildThreadsToggle = memo(function SidebarChildThreadsToggle
       type="button"
       data-testid="sidebar-child-threads-toggle"
       aria-expanded={props.expanded}
-      aria-label={gt("Subagents of {title}", { title: props.title })}
+      aria-label={gt`Subagents of ${{ title: props.title }}`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => props.onToggle(props.parentKey, !props.expanded)}
       className="absolute start-3 top-2.5 z-10 flex size-4 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -130,9 +130,13 @@ export const SidebarChildThreadsLine = memo(function SidebarChildThreadsLine(pro
           className={cn("size-3 shrink-0 transition-transform", props.expanded && "rotate-90")}
         />
         <span className="min-w-0 flex-1 truncate">
-          {gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-            count: props.childThreads.length,
-          })}
+          {gt`${plural(
+            { count: props.childThreads.length },
+            {
+              one: part`${{ count: props.childThreads.length }} subagent`,
+              other: part`${{ count: props.childThreads.length }} subagents`,
+            },
+          )}`}
         </span>
         {props.expanded || dot === null ? null : <StatusDot dot={dot} />}
       </button>

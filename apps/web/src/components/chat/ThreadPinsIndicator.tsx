@@ -1,6 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { PinIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -33,9 +33,13 @@ export function ThreadPinsIndicator({ threadRef }: { threadRef: ScopedThreadRef 
             size="xs"
             variant="ghost"
             className="shrink-0"
-            aria-label={gt("{count, plural, one {{count} pin} other {{count} pins}}", {
-              count: pins.length,
-            })}
+            aria-label={gt`${plural(
+              { count: pins.length },
+              {
+                one: part`${{ count: pins.length }} pin`,
+                other: part`${{ count: pins.length }} pins`,
+              },
+            )}`}
           />
         }
       >
@@ -66,7 +70,7 @@ export function ThreadPinsIndicator({ threadRef }: { threadRef: ScopedThreadRef 
                 size="icon-xs"
                 variant="ghost-muted"
                 className="mt-1 shrink-0"
-                aria-label={gt("Unpin")}
+                aria-label={gt`Unpin`}
                 onClick={() => unpinAssistantText(threadRef, pin.id)}
               >
                 <XIcon aria-hidden="true" />

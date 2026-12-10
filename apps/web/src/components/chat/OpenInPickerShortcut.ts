@@ -87,7 +87,7 @@ export function useOpenFavoriteEditorShortcut({
         });
         if (url === undefined) return;
         void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(m(msg("Opened in {editor}", { editor: label })));
+          if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
         });
         return;
       }
@@ -99,7 +99,7 @@ export function useOpenFavoriteEditorShortcut({
         },
       }).then((result) => {
         if (openedInRequestedEditor(result, preferredEditor)) {
-          announce(m(msg("Opened in {editor}", { editor: label })));
+          announce(m(msg`Opened in ${{ editor: label }}`));
         }
       });
     };

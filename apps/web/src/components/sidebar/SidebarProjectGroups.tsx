@@ -28,10 +28,10 @@ const GROUP_DOT_CLASS_NAME = {
 } as const;
 
 const GROUP_DOT_LABEL = {
-  attention: msg(", needs you", { $context: "project group status, read after its name" }),
-  failed: msg(", failed", { $context: "project group status, read after its name" }),
-  unread: msg(", done", { $context: "project group status, read after its name" }),
-  working: msg(", working", { $context: "project group status, read after its name" }),
+  attention: msg({ context: "project group status, read after its name" })`, needs you`,
+  failed: msg({ context: "project group status, read after its name" })`, failed`,
+  unread: msg({ context: "project group status, read after its name" })`, done`,
+  working: msg({ context: "project group status, read after its name" })`, working`,
 } as const;
 
 /**
@@ -159,7 +159,7 @@ export function SidebarProjectGroupNameDialog(props: {
         >
           <DialogHeader>
             <DialogTitle>
-              {request?.kind === "rename" ? gt("Rename group") : gt("New project group")}
+              {request?.kind === "rename" ? gt`Rename group` : gt`New project group`}
             </DialogTitle>
           </DialogHeader>
           <DialogPanel>
@@ -167,8 +167,8 @@ export function SidebarProjectGroupNameDialog(props: {
               id={inputId}
               autoFocus
               value={draft.name}
-              aria-label={gt("Group name")}
-              placeholder={gt("School, Work…")}
+              aria-label={gt`Group name`}
+              placeholder={gt`School, Work…`}
               onChange={(event) => setDraft({ key: requestKey, name: event.target.value })}
             />
           </DialogPanel>

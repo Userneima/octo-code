@@ -3,7 +3,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { ClockIcon } from "lucide-react";
 
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -39,7 +39,7 @@ export function SnoozeMenuButton(props: {
             render={
               <button
                 type="button"
-                aria-label={gt("Snooze thread")}
+                aria-label={gt`Snooze thread`}
                 onClick={(event) => event.stopPropagation()}
                 onDoubleClick={(event) => event.stopPropagation()}
                 className={
@@ -58,7 +58,7 @@ export function SnoozeMenuButton(props: {
         }
       >
         <ClockIcon className={variant === "swipe" ? "size-4" : "size-3"} />
-        {variant === "swipe" ? gt("Snooze") : null}
+        {variant === "swipe" ? gt`Snooze` : null}
       </SharedTooltipTrigger>
       <MenuPopup side="bottom" align="end">
         {presets.map((preset) => (

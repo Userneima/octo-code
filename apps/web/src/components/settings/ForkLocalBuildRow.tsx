@@ -33,23 +33,21 @@ function ForkLocalBuildOffer({ environmentId }: { readonly environmentId: Enviro
   const build = data.version.slice(data.version.lastIndexOf("-") + 1);
   return (
     <SettingsRow
-      title={gt("Local build {build}", { build })}
+      title={gt`Local build ${{ build }}`}
       description={
         updateState.status !== "idle" ? (
           <ServerUpdateProgress state={updateState} />
         ) : (
-          gt(
-            "Built on this machine. Installing restarts only the server; running threads continue afterwards.",
-          )
+          gt`Built on this machine. Installing restarts only the server; running threads continue afterwards.`
         )
       }
       control={
         <ServerUpdateAction
           environmentId={environmentId}
-          serverLabel={gt("Local server")}
+          serverLabel={gt`Local server`}
           selfUpdate="boot-service"
           targetVersion={data.version}
-          label={gt("Install {build}", { build })}
+          label={gt`Install ${{ build }}`}
           size="sm"
         />
       }

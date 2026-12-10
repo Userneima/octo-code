@@ -30,7 +30,7 @@ function PrimaryLabel(props: { action: PrimaryAction }) {
   const gt = useGT();
   switch (props.action) {
     case "archive":
-      return gt("Archive");
+      return gt`Archive`;
     case "unsettle":
       return <T>Un-settle</T>;
     case "unsnooze":
@@ -65,12 +65,12 @@ export function SidebarThreadSwipeActions(props: {
   const Icon = primaryIcon[props.primary];
   const ariaLabel =
     props.primary === "archive"
-      ? gt("Archive thread")
+      ? gt`Archive thread`
       : props.primary === "unsettle"
-        ? gt("Un-settle thread")
+        ? gt`Un-settle thread`
         : props.primary === "unsnooze"
-          ? gt("Wake thread")
-          : gt("Settle thread");
+          ? gt`Wake thread`
+          : gt`Settle thread`;
   const visible = props.open || props.dragging;
   return (
     <div

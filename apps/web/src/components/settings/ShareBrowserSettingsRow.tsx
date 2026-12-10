@@ -19,8 +19,8 @@ export function ShareBrowserSettingsRow() {
   const share = async () => {
     const confirmed = await requestConfirmDialog(
       [
-        gt("Use this browser's settings for the other browsers?"),
-        gt("This replaces the interface settings of every browser connected to this host."),
+        gt`Use this browser's settings for the other browsers?`,
+        gt`This replaces the interface settings of every browser connected to this host.`,
       ].join("\n"),
     );
     if (confirmed !== true) return;
@@ -31,25 +31,25 @@ export function ShareBrowserSettingsRow() {
       saved
         ? stackedThreadToast({
             type: "success",
-            title: gt("Settings shared"),
-            description: gt("Every browser connected to this host now uses them."),
+            title: gt`Settings shared`,
+            description: gt`Every browser connected to this host now uses them.`,
           })
         : stackedThreadToast({
             type: "error",
-            title: gt("Settings not saved"),
-            description: gt("Connect to the host and try again."),
+            title: gt`Settings not saved`,
+            description: gt`Connect to the host and try again.`,
           }),
     );
   };
 
   return (
-    <SettingsSection id="browser-settings" title={gt("This browser")}>
+    <SettingsSection id="browser-settings" title={gt`This browser`}>
       <SettingsRow
-        title={gt("Shared settings")}
-        description={gt("Replaces the interface settings of every browser connected to this host.")}
+        title={gt`Shared settings`}
+        description={gt`Replaces the interface settings of every browser connected to this host.`}
         control={
           <Button size="sm" variant="outline" disabled={sharing} onClick={() => void share()}>
-            {sharing ? gt("Syncing…") : gt("Sync this browser's settings to other browsers")}
+            {sharing ? gt`Syncing…` : gt`Sync this browser's settings to other browsers`}
           </Button>
         }
       />
