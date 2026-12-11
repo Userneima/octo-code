@@ -21786,16 +21786,6 @@
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
-  "0470729a34dd357e": [
-    "Belegt ",
-    ["usage"],
-    ", während dieser Rechner wenig Arbeitsspeicher hat. Diesen Agenten zu stoppen hilft den übrigen."
-  ],
-  "1b5ae1eb8c0df5a5": [
-    "Belegt ",
-    ["usage"],
-    ", während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
-  ],
   "1e873c0ae926ec7a": [
     [
       "count",

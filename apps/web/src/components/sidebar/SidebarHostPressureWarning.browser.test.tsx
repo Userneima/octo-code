@@ -73,16 +73,16 @@ function setup(machines: Record<string, Partial<HostPressure>>, disconnected: st
 }
 
 describe("SidebarHostPressureWarning", () => {
-  it("names the machine when only one of several is strained", async () => {
-    setup({ cups: { memory: "severe" }, nucbox: {} });
+  it("warns only about a full disk, naming that machine", async () => {
+    setup({ cups: { memory: "severe", cpu: "severe", io: "severe" }, nucbox: { disk: "severe" } });
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("cups is low on memory");
+    expect(screen.container.textContent).toBe("nucbox is almost out of disk space");
   });
 
   it("stays hidden until the problem clears, then shows its return", async () => {
     using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
-    setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
+    setup({ cups: { disk: "severe", severeSince: { disk: 1_000 } } });
     await using screen = await render(<SidebarHostPressureWarning />);
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
@@ -97,9 +97,9 @@ describe("SidebarHostPressureWarning", () => {
     await act(() => untilClear.click());
     expect(screen.container.textContent).toBe("");
 
-    setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
+    setup({ cups: { disk: "severe", severeSince: { disk: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    expect(screen.container.textContent).toBe("cups is almost out of disk space");
   });
 });

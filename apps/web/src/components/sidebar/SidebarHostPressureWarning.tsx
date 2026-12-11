@@ -56,7 +56,10 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     // A disconnected machine's last sample is stale, not a current warning.
     const connected = presentations.get(environmentId)?.connection.phase === "connected";
     if (!connected || pressure === undefined) return [];
-    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
+    // Fork: busy CPU, IO and memory are normal with several agents on a laptop; only a full disk fails them.
+    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now).filter(
+      (kind) => kind === "disk",
+    );
     return kinds.length > 0
       ? [{ environmentId, label: config.environment.label, pressure, kinds }]
       : [];
@@ -250,7 +253,7 @@ function AgentList(props: {
 }
 
 /** Memory or cores, whichever the server ranked agents by. */
-export function hostPressureAgentUsage(
+function hostPressureAgentUsage(
   gt: GT,
   agent: HostPressureAgent,
   rankedBy: "memory" | "cpu",

@@ -21725,16 +21725,6 @@
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
   "dc86c8aff6df73a3": ["Nova thread no projeto atual: Shift+clique (", ["shortcut"], ")"],
   "632c589328065f7f": "Nova thread no projeto atual: Shift+clique",
-  "0470729a34dd357e": [
-    "Usando ",
-    ["usage"],
-    " enquanto esta máquina está com pouca memória. Pará-lo ajuda os demais."
-  ],
-  "1b5ae1eb8c0df5a5": [
-    "Usando ",
-    ["usage"],
-    " enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais."
-  ],
   "1e873c0ae926ec7a": [
     [
       "count",
