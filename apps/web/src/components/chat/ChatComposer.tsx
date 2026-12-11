@@ -69,8 +69,12 @@ import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
   folderDropTarget,
+  localFileLookupCandidates,
+  pickLocalFileLookupMatch,
   resolveLocalFilePath,
 } from "./folderDrop";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
@@ -715,6 +719,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const browseServerPath = useAtomQueryRunner(filesystemEnvironment.browse, {
+    reportFailure: false,
+  });
+  const getServerFileMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
+    reportFailure: false,
+    refresh: true,
+  });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -3206,6 +3217,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? (file: File) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)
       : null;
 
+  const findServerCopyOfDroppedFile = async (entry: {
+    readonly name: string;
+    readonly sizeBytes: number;
+  }): Promise<string | null> => {
+    const home = await browseServerPath({ environmentId, input: { partialPath: "~/" } });
+    if (home._tag !== "Success") return null;
+    const paths = localFileLookupCandidates(home.value.parentPath, entry.name);
+    if (paths.length === 0) return null;
+    const metadata = await getServerFileMetadata({ environmentId, input: { paths } });
+    if (metadata._tag !== "Success") return null;
+    return pickLocalFileLookupMatch(paths, metadata.value.entries, entry.sizeBytes);
+  };
+
   const commitLocalFileFallbackPaths = (
     paths: ReadonlyArray<string>,
     options: {
@@ -3261,9 +3285,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const promptBeforeConvert = promptRef.current;
     const initialSelection = options.selection ?? readLiveComposerSelection();
-    if (typeof target === "string") {
+    const clientPaths = entries.flatMap((entry) => (entry.path === null ? [] : [entry.path]));
+    if (typeof target === "string" && clientPaths.length === entries.length) {
       const inserted = commitLocalFileFallbackPaths(
-        entries.map((entry) => entry.path),
+        clientPaths,
         {
           originTargetKey: options.originTargetKey,
           selection: initialSelection,
@@ -3277,7 +3302,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     cancelHeldComposerSend(options.originTargetKey);
     pendingDraftWork.begin(options.originTargetKey);
-    return Promise.all(entries.map((entry) => resolveBackendPath(entry.path, target)))
+    return Promise.all(
+      entries.map((entry) =>
+        entry.path === null
+          ? findServerCopyOfDroppedFile(entry)
+          : resolveBackendPath(entry.path, target),
+      ),
+    )
       .then((converted) => {
         if (
           !composerMountedRef.current ||

@@ -65,7 +65,10 @@ import {
 } from "./preparingComposerImages";
 
 export interface LocalFilePathFallbackEntry {
-  readonly path: string;
+  /** Null when the client cannot see the path (a browser); the server then looks it up. */
+  readonly path: string | null;
+  readonly name: string;
+  readonly sizeBytes: number;
   readonly fallbackError: string;
 }
 
@@ -221,16 +224,19 @@ export function useComposerAttachmentIntake(input: {
               : normalizedImage !== null && file.size > MAX_COMPRESSIBLE_SOURCE_BYTES
                 ? m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`)
                 : null;
-      let localFallbackPath: string | null = null;
       if (unstageableError !== null && insertLocalFileFallbackPaths && file.size > 0) {
         if (resolveFallbackPath === undefined) {
           resolveFallbackPath = createLocalFileFallbackPathResolver?.() ?? null;
         }
-        localFallbackPath = resolveFallbackPath?.(file) ?? null;
-      }
-      if (localFallbackPath !== null && unstageableError !== null) {
-        localPathFallbacks.push({ path: localFallbackPath, fallbackError: unstageableError });
-        continue;
+        if (resolveFallbackPath !== null) {
+          localPathFallbacks.push({
+            path: resolveFallbackPath(file),
+            name: file.name,
+            sizeBytes: file.size,
+            fallbackError: unstageableError,
+          });
+          continue;
+        }
       }
       const matchingReattachMarker =
         attachmentKind === "file"

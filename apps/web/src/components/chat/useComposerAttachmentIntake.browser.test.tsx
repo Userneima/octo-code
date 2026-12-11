@@ -370,10 +370,14 @@ it("falls back to local file paths when files exceed attachment limits", async (
     [
       {
         path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        name: "Fight Night Round 3 (USA).7z",
+        sizeBytes: limit + 1,
         fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
       },
       {
         path: "/Users/test/Pictures/panorama.png",
+        name: "panorama.png",
+        sizeBytes: MAX_COMPRESSIBLE_SOURCE_BYTES + 1,
         fallbackError: "'panorama.png' is too large to attach, even after compression.",
       },
     ],
@@ -395,6 +399,8 @@ it("falls back to local file paths when files exceed attachment limits", async (
     failedEntries: [
       {
         path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
+        name: "Fight Night Round 3 (USA).7z",
+        sizeBytes: limit + 1,
         fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
       },
     ],
@@ -406,14 +412,23 @@ it("falls back to local file paths when files exceed attachment limits", async (
     "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
   );
 
-  // A synthetic oversized file (no local disk path) still fails with the attachment limit error.
+  // A file without a client-visible path (a browser drop) goes to the server lookup; a miss keeps the limit error.
   const synthetic = oversizedFile("synthetic.bin", limit + 1, "application/octet-stream");
+  const syntheticEntry = {
+    path: null,
+    name: "synthetic.bin",
+    sizeBytes: limit + 1,
+    fallbackError: "'synthetic.bin' exceeds the 1 MB attachment limit.",
+  };
   insertLocalFileFallbackPaths.mockClear();
+  insertLocalFileFallbackPaths.mockResolvedValueOnce({
+    insertedCount: 0,
+    failedEntries: [syntheticEntry],
+  });
   const nonLocal = await act(() => intake.stageComposerAttachments([synthetic]));
   expect(nonLocal).toEqual({ inserted: false, staged: 0 });
-  expect(insertLocalFileFallbackPaths).not.toHaveBeenCalled();
-  expect(setThreadError).toHaveBeenLastCalledWith(
-    threadId,
-    `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`,
-  );
+  expect(insertLocalFileFallbackPaths).toHaveBeenLastCalledWith([syntheticEntry], {
+    originTargetKey: target,
+  });
+  expect(setThreadError).toHaveBeenLastCalledWith(threadId, syntheticEntry.fallbackError);
 });
