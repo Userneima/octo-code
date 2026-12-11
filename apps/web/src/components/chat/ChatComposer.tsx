@@ -69,8 +69,6 @@ import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
   folderDropTarget,
-  localFileLookupCandidates,
-  pickLocalFileLookupMatch,
   resolveLocalFilePath,
 } from "./folderDrop";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -719,10 +717,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const browseServerPath = useAtomQueryRunner(filesystemEnvironment.browse, {
-    reportFailure: false,
-  });
-  const getServerFileMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
+  const locateDroppedFileOnServer = useAtomQueryRunner(filesystemEnvironment.locateDroppedFile, {
     reportFailure: false,
     refresh: true,
   });
@@ -3217,17 +3212,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? (file: File) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)
       : null;
 
-  const findServerCopyOfDroppedFile = async (entry: {
-    readonly name: string;
-    readonly sizeBytes: number;
-  }): Promise<string | null> => {
-    const home = await browseServerPath({ environmentId, input: { partialPath: "~/" } });
-    if (home._tag !== "Success") return null;
-    const paths = localFileLookupCandidates(home.value.parentPath, entry.name);
-    if (paths.length === 0) return null;
-    const metadata = await getServerFileMetadata({ environmentId, input: { paths } });
-    if (metadata._tag !== "Success") return null;
-    return pickLocalFileLookupMatch(paths, metadata.value.entries, entry.sizeBytes);
+  const findServerCopyOfDroppedFile = async (entry: LocalFilePathFallbackEntry) => {
+    const result = await locateDroppedFileOnServer({
+      environmentId,
+      input: {
+        name: entry.name,
+        sizeBytes: entry.sizeBytes,
+        ...(entry.lastModifiedMs > 0 ? { lastModifiedMs: Math.floor(entry.lastModifiedMs) } : {}),
+      },
+    });
+    return result._tag === "Success" ? result.value.path : null;
   };
 
   const commitLocalFileFallbackPaths = (

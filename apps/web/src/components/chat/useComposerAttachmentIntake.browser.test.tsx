@@ -372,12 +372,14 @@ it("falls back to local file paths when files exceed attachment limits", async (
         path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
         name: "Fight Night Round 3 (USA).7z",
         sizeBytes: limit + 1,
+        lastModifiedMs: archive.lastModified,
         fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
       },
       {
         path: "/Users/test/Pictures/panorama.png",
         name: "panorama.png",
         sizeBytes: MAX_COMPRESSIBLE_SOURCE_BYTES + 1,
+        lastModifiedMs: hugePng.lastModified,
         fallbackError: "'panorama.png' is too large to attach, even after compression.",
       },
     ],
@@ -401,6 +403,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
         path: "/Users/test/Downloads/Fight Night Round 3 (USA).7z",
         name: "Fight Night Round 3 (USA).7z",
         sizeBytes: limit + 1,
+        lastModifiedMs: archive.lastModified,
         fallbackError: "'Fight Night Round 3 (USA).7z' exceeds the 1 MB attachment limit.",
       },
     ],
@@ -418,6 +421,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     path: null,
     name: "synthetic.bin",
     sizeBytes: limit + 1,
+    lastModifiedMs: synthetic.lastModified,
     fallbackError: "'synthetic.bin' exceeds the 1 MB attachment limit.",
   };
   insertLocalFileFallbackPaths.mockClear();

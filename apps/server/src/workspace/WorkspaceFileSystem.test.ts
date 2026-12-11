@@ -684,3 +684,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 });
+
+describe("pickDroppedFileMatch", () => {
+  const copies = [
+    { path: "/Users/me/Movies/clip.mov", size: 900, mtimeMs: 1_000_000 },
+    { path: "/Volumes/Backup/clip.mov", size: 900, mtimeMs: 5_000_000 },
+    { path: "/Users/me/old/clip.mov", size: 100, mtimeMs: 1_000_000 },
+  ];
+
+  it("tells same-named files apart by size, then by modified time", () => {
+    expect(
+      WorkspaceFileSystem.pickDroppedFileMatch({ name: "clip.mov", sizeBytes: 100 }, copies),
+    ).toBe("/Users/me/old/clip.mov");
+    expect(
+      WorkspaceFileSystem.pickDroppedFileMatch(
+        { name: "clip.mov", sizeBytes: 900, lastModifiedMs: 1_000_500 },
+        copies,
+      ),
+    ).toBe("/Users/me/Movies/clip.mov");
+    expect(
+      WorkspaceFileSystem.pickDroppedFileMatch({ name: "clip.mov", sizeBytes: 900 }, copies),
+    ).toBeNull();
+    expect(
+      WorkspaceFileSystem.pickDroppedFileMatch({ name: "clip.mov", sizeBytes: 901 }, copies),
+    ).toBeNull();
+  });
+});

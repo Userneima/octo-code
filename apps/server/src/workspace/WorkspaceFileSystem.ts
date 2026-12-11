@@ -6,6 +6,8 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  FilesystemLocateDroppedFileInput,
+  FilesystemLocateDroppedFileResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -18,7 +20,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
@@ -126,6 +130,9 @@ export class WorkspaceFileSystem extends Context.Service<
     readonly getMetadata: (
       input: FilesystemGetMetadataInput,
     ) => Effect.Effect<FilesystemGetMetadataResult>;
+    readonly locateDroppedFile: (
+      input: FilesystemLocateDroppedFileInput,
+    ) => Effect.Effect<FilesystemLocateDroppedFileResult>;
 
     readonly readFile: (
       input: ProjectReadFileInput,
@@ -146,6 +153,39 @@ export class WorkspaceFileSystem extends Context.Service<
 >()("t3/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
+
+// Spotlight misses unindexed places and other platforms have no index; these are where drops come from.
+const DROPPED_FILE_FALLBACK_FOLDERS = [
+  "Downloads",
+  "Desktop",
+  "Movies",
+  "Documents",
+  "Pictures",
+  "",
+];
+const DROPPED_FILE_SPOTLIGHT_TIMEOUT = "5 seconds";
+const DROPPED_FILE_MAX_CANDIDATES = 200;
+// Browsers report lastModified in ms; filesystems and copies can round it.
+const DROPPED_FILE_MTIME_TOLERANCE_MS = 2000;
+
+/** The single candidate matching size (and modified time when given); otherwise null. */
+export function pickDroppedFileMatch(
+  input: FilesystemLocateDroppedFileInput,
+  candidates: ReadonlyArray<{
+    readonly path: string;
+    readonly size: number;
+    readonly mtimeMs: number;
+  }>,
+): string | null {
+  const sameSize = candidates.filter((candidate) => candidate.size === input.sizeBytes);
+  if (sameSize.length <= 1) return sameSize[0]?.path ?? null;
+  if (input.lastModifiedMs === undefined) return null;
+  const sameTime = sameSize.filter(
+    (candidate) =>
+      Math.abs(candidate.mtimeMs - input.lastModifiedMs!) <= DROPPED_FILE_MTIME_TOLERANCE_MS,
+  );
+  return sameTime.length === 1 ? sameTime[0]!.path : null;
+}
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
@@ -228,6 +268,68 @@ export const make = Effect.gen(function* () {
     const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: 8 });
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
+  });
+
+  const locateDroppedFile: WorkspaceFileSystem["Service"]["locateDroppedFile"] = Effect.fn(
+    "WorkspaceFileSystem.locateDroppedFile",
+  )(function* (input) {
+    if (/[\\/]/.test(input.name) || input.name === "." || input.name === "..") {
+      return { path: null };
+    }
+    const home = yield* HostProcess.HomeDirectory;
+    const spotlightPaths =
+      (yield* HostProcess.Platform) === "darwin"
+        ? yield* spawner
+            .string(
+              ChildProcess.make(
+                "/usr/bin/mdfind",
+                [`kMDItemFSName == '${input.name.replace(/([\\'*?])/gu, "\\$1")}'`],
+                { stdin: "ignore", stderr: "ignore" },
+              ),
+            )
+            .pipe(
+              Effect.timeout(DROPPED_FILE_SPOTLIGHT_TIMEOUT),
+              Effect.map((output) =>
+                output
+                  .split(/\r?\n/u)
+                  .filter((line) => path.isAbsolute(line) && path.basename(line) === input.name),
+              ),
+              Effect.orElseSucceed((): string[] => []),
+            )
+        : [];
+    const fallbackPaths = DROPPED_FILE_FALLBACK_FOLDERS.map((folder) =>
+      path.join(home, folder, input.name),
+    );
+    const paths = [...new Set([...spotlightPaths, ...fallbackPaths])].slice(
+      0,
+      DROPPED_FILE_MAX_CANDIDATES,
+    );
+    const candidates = yield* Effect.forEach(
+      paths,
+      (candidatePath) =>
+        fileSystem.stat(candidatePath).pipe(
+          Effect.map((stat) =>
+            stat.type === "File"
+              ? {
+                  path: candidatePath,
+                  size: Number(stat.size),
+                  mtimeMs: Option.match(stat.mtime, {
+                    onNone: () => 0,
+                    onSome: (d) => d.getTime(),
+                  }),
+                }
+              : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+      { concurrency: 16 },
+    );
+    const found = pickDroppedFileMatch(
+      input,
+      candidates.filter((candidate) => candidate !== null),
+    );
+    if (found === null || (yield* isServerInternalPath(found))) return { path: null };
+    return { path: found };
   });
 
   /** Both paths must already be real paths. */
@@ -661,7 +763,7 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({ getMetadata, locateDroppedFile, readFile, writeFile });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

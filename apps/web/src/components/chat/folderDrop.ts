@@ -77,28 +77,3 @@ export function canFallbackLocalFileToPath(input: {
     !input.runtimeModeLimits.some((limit) => limit.mode === "full-access")
   );
 }
-
-// A browser never reveals where a dropped file lives, so the server checks the usual drop sources.
-const LOCAL_FILE_LOOKUP_FOLDERS = ["Downloads", "Desktop", "Movies", "Documents", "Pictures", ""];
-
-export function localFileLookupCandidates(homePath: string, fileName: string): string[] {
-  if (fileName.length === 0 || /[\\/]/.test(fileName)) return [];
-  const separator = homePath.includes("/") ? "/" : "\\";
-  const home = homePath.endsWith(separator) ? homePath.slice(0, -1) : homePath;
-  return LOCAL_FILE_LOOKUP_FOLDERS.map((folder) =>
-    [home, folder, fileName].filter(Boolean).join(separator),
-  );
-}
-
-/** The one candidate whose size matches; two matches are ambiguous and yield null. */
-export function pickLocalFileLookupMatch(
-  candidates: ReadonlyArray<string>,
-  entries: ReadonlyArray<{ readonly kind: string; readonly byteLength?: number } | null>,
-  sizeBytes: number,
-): string | null {
-  const matches = candidates.filter((_, index) => {
-    const entry = entries[index];
-    return entry?.kind === "file" && entry.byteLength === sizeBytes;
-  });
-  return matches.length === 1 ? matches[0]! : null;
-}

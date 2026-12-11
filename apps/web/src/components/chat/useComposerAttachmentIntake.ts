@@ -69,6 +69,7 @@ export interface LocalFilePathFallbackEntry {
   readonly path: string | null;
   readonly name: string;
   readonly sizeBytes: number;
+  readonly lastModifiedMs: number;
   readonly fallbackError: string;
 }
 
@@ -233,6 +234,7 @@ export function useComposerAttachmentIntake(input: {
             path: resolveFallbackPath(file),
             name: file.name,
             sizeBytes: file.size,
+            lastModifiedMs: file.lastModified,
             fallbackError: unstageableError,
           });
           continue;

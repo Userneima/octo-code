@@ -27,6 +27,20 @@ export const FilesystemGetMetadataResult = Schema.Struct({
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
+// A browser names a dropped file but never says where it lives; the host finds it by its attributes.
+export const FilesystemLocateDroppedFileInput = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_METADATA_PATH_MAX_LENGTH)),
+  sizeBytes: NonNegativeInt,
+  lastModifiedMs: Schema.optionalKey(NonNegativeInt),
+});
+export type FilesystemLocateDroppedFileInput = typeof FilesystemLocateDroppedFileInput.Type;
+
+// Null unless exactly one file on the host matches.
+export const FilesystemLocateDroppedFileResult = Schema.Struct({
+  path: Schema.NullOr(NonBlankString),
+});
+export type FilesystemLocateDroppedFileResult = typeof FilesystemLocateDroppedFileResult.Type;
+
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH))),

@@ -2,12 +2,7 @@ import { BearerConnectionTarget, SshConnectionTarget } from "@t3tools/client-run
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  canFallbackLocalFileToPath,
-  folderDropTarget,
-  localFileLookupCandidates,
-  pickLocalFileLookupMatch,
-} from "./folderDrop";
+import { canFallbackLocalFileToPath, folderDropTarget } from "./folderDrop";
 
 const environmentId = EnvironmentId.make("saved-local");
 const base = { environmentId, label: "server" };
@@ -123,23 +118,5 @@ describe("canFallbackLocalFileToPath", () => {
     ["composer cannot accept text", { ...allowed, canInsertComposerText: false }, false],
   ] as const)("handles %s", (_label, input, expected) => {
     expect(canFallbackLocalFileToPath(input)).toBe(expected);
-  });
-});
-
-describe("browser drop lookup", () => {
-  it("finds the one same-sized file among the usual folders", () => {
-    const candidates = localFileLookupCandidates("/Users/me", "clip.mp4");
-    expect(candidates).toContain("/Users/me/Downloads/clip.mp4");
-    expect(candidates).toContain("/Users/me/clip.mp4");
-    expect(localFileLookupCandidates("/Users/me", "../clip.mp4")).toEqual([]);
-
-    const entries = candidates.map((path) =>
-      path === "/Users/me/Movies/clip.mp4" ? { kind: "file", byteLength: 900 } : null,
-    );
-    expect(pickLocalFileLookupMatch(candidates, entries, 900)).toBe("/Users/me/Movies/clip.mp4");
-    expect(pickLocalFileLookupMatch(candidates, entries, 901)).toBeNull();
-
-    const twoCopies = candidates.map(() => ({ kind: "file", byteLength: 900 }));
-    expect(pickLocalFileLookupMatch(candidates, twoCopies, 900)).toBeNull();
   });
 });

@@ -240,6 +240,11 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:filesystem:get-metadata",
       tag: WS_METHODS.filesystemGetMetadata,
     }),
+    locateDroppedFile: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:locate-dropped-file",
+      tag: WS_METHODS.filesystemLocateDroppedFile,
+      staleTimeMs: 0,
+    }),
     workspaceRecovery: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:workspace-recovery",
       execute: ({ path }: { readonly path: string; readonly failureKey: string }) =>
