@@ -1,121 +1,123 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# octo-code
 
-<h1 align="center">T3 Code</h1>
+**An unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and its logos are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](TRADEMARK.md).
 
-<p align="center">The open-source control plane for coding agents.</p>
+This is my personal build. I change things I run into in daily use, and build a few ideas from the official issues and discussions that I wanted to use right away. It is based on the official `v0.1.15` release. Source only: no prebuilt packages are published here.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+[中文说明](#中文说明)
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+## What's different
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+### Sidebar
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+- Drag project folders into a manual order.
+- Drag threads to reorder them inside a folder, or drop them on another project's folder to move them there (with a confirmation, and ⌘Z to undo for 5 seconds).
+- Drag a thread under another thread to group it as a child, e.g. a project thread with its sub-tasks underneath.
+- Child threads you can keep talking to are indented under their parent; internal model subagents are not listed.
+- Fold a whole group of project folders at once.
+- On touch screens, swipe a thread row in the web app for the same actions as the mobile app (settle / unsettle / wake, snooze).
+- The machine warning at the bottom of the sidebar only appears when the disk is nearly full. CPU, I/O and memory pressure no longer nag; the thread details panel still shows machine load.
 
-## What you get
+### Thread ownership
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+- Move an idle thread into another project (including a thread with no project). Its child threads move with it, and its next turn runs in the target project's root.
+- `delegate_task` can run a local child thread in another project while the child stays listed under the coordinating thread.
 
-## Install
+### Reading threads
 
-### Desktop app
+- Select text in a reply and pin it. Pins sit at the top right of the thread; hover to read, click to jump back.
+- Send selected reply text to a side chat.
+- Cite text selected inside rendered HTML.
+- History stays expanded while you read (a setting controls auto-collapse).
+- Scrolling up keeps loading earlier turns until the start of the thread; no "load earlier" button.
+- Markdown files open rendered by default.
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+### Desktop and scheduled tasks
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+- Open files in Obsidian (only for files inside an Obsidian vault) or the system default app.
+- Open at login.
+- Scheduled tasks accept custom cron rules, and a "China statutory workdays (including make-up workdays)" option based on open holiday data, with no model call.
+- A scheduled task can run a check command first and skip the run when there is nothing new.
+- Clock-time schedules follow the machine's current time zone.
 
-### Command line
+### Usage and cost
 
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+- The usage page shows Antigravity quota (from the official `agy usage` command) and an estimate of WorkBuddy limits from its local session logs.
+- OpenCode does not report when its prompt cache expires, so the server estimates it: before the cache expires an idle thread wraps up once, and it is compacted when you come back.
 
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
-```
+### Privacy and self-hosting
 
-On Windows, in PowerShell:
+- Builds of this fork send no usage data by default (product analytics, relay tracing and update checks are off, and Settings says so).
+- In-app server updates from the official channel are refused. A newer locally built package is installed at startup once all threads are idle, after a database snapshot, and rolls back automatically if it fails to start.
+- Web UI settings (language, theme, sidebar) can be shared through the host, so a different browser sees the same setup.
+- In the web app, dropping a file over the attachment limit inserts its path instead: the local server finds the file by name with Spotlight and checks its size and modified time. It only works when connected to the local server with full access.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
-```
+## Building
 
-To try it once without an install, run `npx t3@latest`.
-
-### Phone
-
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+Build from source the same way as upstream: see [docs/operations/00_development.md](docs/operations/00_development.md). Everything else in this repository (docs, architecture, contribution rules) is inherited from upstream.
 
 ## License
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover T3 Tools, Inc.'s trademarks or branding.
 
-## Trademarks and forks
+---
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
+## 中文说明
 
-If you fork, redistribute, or build on T3 Code's source code:
+**这是基于 [T3 Code](https://github.com/pingdotgg/t3code) 源码改的非官方版本**，和 T3 Tools, Inc. 没有任何关系，也不是他们维护或认可的。「T3 Code」名称和图标是 T3 Tools, Inc. 的商标，见 [TRADEMARK.md](TRADEMARK.md)。
 
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
+这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。这里只放源码，不发布安装包。
 
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
+### 改了什么
 
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+**侧边栏**
+
+- 项目文件夹可以拖动，手动排序。
+- 对话可以在文件夹里拖动排序，也可以拖到别的项目文件夹上，确认后移过去，5 秒内可以 ⌘Z 撤回。
+- 把一条对话拖到另一条下面，变成它的子对话，比如一条项目对话下面挂着各个子任务。
+- 能接着聊的子对话缩进挂在父对话下面，模型内部的子智能体不列出来。
+- 一组项目文件夹可以整组折叠。
+- 网页版在触屏上可以左滑对话行，操作和手机 App 一样（收尾、取消收尾、唤醒、稍后）。
+- 侧边栏底部只在磁盘快满时提醒，CPU、读写和内存紧张不再提示；对话详情面板里照样能看到机器负载。
+
+**对话归属**
+
+- 空闲的对话可以挪到别的项目（没有项目的对话也行），子对话跟着一起走，下一轮在目标项目的根目录里跑。
+- `delegate_task` 可以让本机子对话在别的项目里跑，子对话仍然挂在总控对话下面。
+
+**读对话**
+
+- 选中回复里的一段可以钉成图钉，图钉列在对话右上角，鼠标悬停展开，点击跳回原文。
+- 选中的回复文字可以拿去开旁聊。
+- HTML 渲染里选中的文字也能引用。
+- 翻看历史时不会自动折叠（设置里可以改回来）。
+- 往上滑会一直加载到对话最早的消息，不用点「加载更早的轮次」。
+- Markdown 文件默认按渲染后的样子打开。
+
+**桌面和定时任务**
+
+- 文件可以用 Obsidian（只对 Obsidian 库里的文件出现）或系统默认应用打开。
+- 可以开机自动启动。
+- 定时任务支持 cron 规则，还有「中国法定工作日（含调休）」选项，用的是开源的放假数据，不调用模型。
+- 定时任务可以先跑一个检查命令，没有新东西就跳过这次。
+- 按钟点设的定时任务跟着本机当前时区算。
+
+**额度和花费**
+
+- 用量页能看到 Antigravity 的额度（读官方 `agy usage` 命令）和 WorkBuddy 的额度估算（读本机会话记录）。
+- OpenCode 不会告诉你提示缓存什么时候过期，服务端自己估：快过期时让空闲对话先收尾一次，回来时自动压缩。
+
+**隐私和自己部署**
+
+- 这个版本默认不往外发任何使用数据（产品使用事件、中继追踪、更新检查都关掉，设置页里会显示已关闭）。
+- 不接受官方渠道的在线更新。本机编好的新版本，会等所有对话都空闲了，先给数据库拍快照再装；新版本起不来会自动退回旧版。
+- 网页版的界面设置（语言、主题、侧边栏）可以存到主机上，换个浏览器打开也是同一套。
+- 网页版拖进超过附件上限的文件时，会改成填文件路径：本机服务端用 Spotlight 按文件名找到它，再用大小和修改时间核对。只在连接本机服务端、完全访问时生效。
+
+### 怎么编译
+
+和官方一样从源码编，见 [docs/operations/00_development.md](docs/operations/00_development.md)。仓库里的其他内容（文档、架构、贡献规则）都沿用官方。
+
+### 许可
+
+源码和官方一样是 MIT 许可（[LICENSE](LICENSE)），许可不包括 T3 Tools, Inc. 的商标和品牌。
