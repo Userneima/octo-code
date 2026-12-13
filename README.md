@@ -2,7 +2,7 @@
 
 **An unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and its logos are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](TRADEMARK.md).
 
-This is my personal build. I change things I run into in daily use, and build a few ideas from the official issues and discussions that I wanted to use right away. It is based on the official `v0.1.15` release. Source only: no prebuilt packages are published here.
+This is my personal build. I change things I run into in daily use, and build a few ideas from the official issues and discussions that I wanted to use right away. It is based on the official `v0.1.15` release. [Download octo-code for Apple Silicon Macs](https://github.com/Userneima/octo-code/releases/latest). Extract the ZIP and open `Start.command` to run the web app locally. The build is ad hoc signed and has not been notarized by Apple. macOS may block launch.
 
 [中文说明](#中文说明)
 
@@ -66,7 +66,7 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 **这是基于 [T3 Code](https://github.com/pingdotgg/t3code) 源码改的非官方版本**，和 T3 Tools, Inc. 没有任何关系，也不是他们维护或认可的。「T3 Code」名称和图标是 T3 Tools, Inc. 的商标，见 [TRADEMARK.md](TRADEMARK.md)。
 
-这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。这里只放源码，不发布安装包。
+这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。[下载 Apple 芯片 Mac 版](https://github.com/Userneima/octo-code/releases/latest)。完整解压 ZIP 后，双击 `Start.command`，就能在浏览器里使用。程序未经 Apple 公证，macOS 可能拦截启动。
 
 ### 改了什么
 
