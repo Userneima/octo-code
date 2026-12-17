@@ -642,8 +642,11 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         {thread ? (
                           <>
                             <Text numberOfLines={2} className="flex-1 text-base">
-                              {boringSidebarEnabled ? projectOf(thread)?.title + " · " : ""}
-                              {thread.title}
+                              {boringSidebarEnabled
+                                ? [projectOf(thread)?.title, thread.title]
+                                    .filter(Boolean)
+                                    .join(" · ")
+                                : thread.title}
                             </Text>
                             <DragHandle
                               title={thread.title}
