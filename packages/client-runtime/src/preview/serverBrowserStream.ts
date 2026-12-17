@@ -2,11 +2,19 @@
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PreviewStreamDesignPick,
+  type PreviewAnnotationRect,
+  type PreviewStreamDesignPickInput,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+export type { PreviewStreamDesignPick };
+
+const isDesignPick = Schema.is(PreviewStreamDesignPick);
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 
@@ -18,6 +26,7 @@ export interface PreviewStreamViewport {
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
+  readonly designPick?: boolean;
   readonly canOperate: boolean;
   readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
   readonly generation: number;
@@ -107,6 +116,7 @@ export type PreviewStreamInput =
   | { readonly type: "history"; readonly delta: -1 | 1 }
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
+  | PreviewStreamDesignPickInput
   | { readonly type: "probe"; readonly x: number; readonly y: number }
   | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
 
@@ -226,6 +236,7 @@ export interface PreviewStreamTarget {
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
+  readonly onDesignPick?: (result: PreviewStreamDesignPick) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
@@ -405,6 +416,8 @@ export function createPreviewStreamClient(
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });
+      } else if (type === "designPick" && isDesignPick(message)) {
+        events.onDesignPick?.(message);
       } else if (
         type === "probe" &&
         typeof x === "number" &&
@@ -423,6 +436,7 @@ export function createPreviewStreamClient(
         isPreviewStreamDialog(dialog)
       ) {
         const nextControl: PreviewStreamControl = {
+          ...("designPick" in message && message.designPick === true ? { designPick: true } : {}),
           canOperate,
           controller,
           generation,
@@ -575,3 +589,39 @@ export const previewStreamHostSetupMessage = (
           "This server's host is missing libraries its browser needs. Run this once on the host, then try again:",
         ),
       );
+
+// Keep the click frame locally until the host returns the element bounds. An animation
+// outside those bounds must not invalidate the pick. This copy never becomes an attachment.
+export function rememberFrame(canvas: HTMLCanvasElement | null) {
+  if (!canvas || canvas.width * canvas.height > 8_388_608) return null;
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  const context = copy.getContext("2d");
+  if (!context) return null;
+  context.drawImage(canvas, 0, 0);
+  return context;
+}
+
+export function sameRegion(
+  before: CanvasRenderingContext2D | null,
+  canvas: HTMLCanvasElement,
+  viewport: PreviewStreamViewport,
+  rect: PreviewAnnotationRect,
+) {
+  if (!before || before.canvas.width !== canvas.width || before.canvas.height !== canvas.height)
+    return false;
+  const sx = canvas.width / viewport.width;
+  const sy = canvas.height / viewport.height;
+  const x = Math.max(0, Math.floor(rect.x * sx));
+  const y = Math.max(0, Math.floor(rect.y * sy));
+  const w = Math.min(canvas.width, Math.ceil((rect.x + rect.width) * sx)) - x;
+  const h = Math.min(canvas.height, Math.ceil((rect.y + rect.height) * sy)) - y;
+  if (!(w > 0 && h > 0 && w * h <= 2_000_000)) return false;
+  const current = canvas.getContext("2d")?.getImageData(x, y, w, h);
+  if (!current) return false;
+  const a = new Uint32Array(before.getImageData(x, y, w, h).data.buffer);
+  const b = new Uint32Array(current.data.buffer);
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}

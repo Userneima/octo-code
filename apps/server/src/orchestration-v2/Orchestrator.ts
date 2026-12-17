@@ -32,6 +32,7 @@ import {
   isDeliveredProviderTurn,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
+  isLiveSubagentShell,
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
@@ -439,6 +440,8 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+const automaticArchive = Symbol("automaticArchive");
+
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
   | RunInterruptCommand;
@@ -482,6 +485,12 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  readonly archiveIdleSubagent: (input: {
+    readonly terminalBusy: Effect.Effect<boolean>;
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly parentId: ThreadId;
+  }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -6486,7 +6495,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           id: `effect:${command.commandId}:terminal.cleanup`,
           commandId: command.commandId,
           threadId: command.threadId,
-          request: { type: "terminal.cleanup" },
+          request: {
+            type: "terminal.cleanup",
+            // The idle check cannot exclude a new terminal command before the worker runs.
+            ...(automaticArchive in command ? { preserveTerminals: true } : {}),
+          },
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
@@ -19046,6 +19059,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    archiveIdleSubagent: Effect.fn("OrchestratorV2.archiveIdleSubagent")(function (input) {
+      const { parentId, threadId, commandId } = input;
+      // Serialize with parent restoration and follow-ups. Automatic archive must never
+      // cancel a run that arrived after the sweep or cascade to an unrelated side chat.
+      return threadDispatch.withLock(
+        parentId,
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const command = {
+              type: "thread.archive" as const,
+              threadId,
+              commandId,
+              [automaticArchive]: true,
+            };
+            const [candidate] = yield* projectionStore
+              .getSubagentArchiveCandidates(yield* DateTime.now, threadId)
+              .pipe(mapDispatchError(command));
+            if (candidate?.parentId !== parentId) return;
+            const shell = yield* projectionStore
+              .getThreadShell(threadId)
+              .pipe(mapDispatchError(command));
+            if (
+              !shell ||
+              shell.activeRunId !== null ||
+              isLiveSubagentShell(shell) ||
+              (shell.pendingGuestMessageCount ?? 0) > 0 ||
+              (yield* input.terminalBusy)
+            )
+              return;
+            yield* dispatchWithReceiptEffect(command);
+          }),
+        ),
+      );
+    }),
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {
       return threadDispatch.withLock(
         input.threadId,

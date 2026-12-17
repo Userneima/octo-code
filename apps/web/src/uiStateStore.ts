@@ -519,6 +519,8 @@ interface UiStateStore extends UiState {
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
   ) => void;
+  /** fork: adopts the project order another client saved on the server. */
+  setProjectOrder: (projectOrder: readonly string[]) => void;
   setFolderArranged: (folderKey: string, arranged: boolean) => void;
   setThreadChildrenExpanded: (threadKey: string, expanded: boolean) => void;
   createProjectGroup: (group: { readonly id: string; readonly name: string }) => void;
@@ -545,6 +547,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) =>
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
     ),
+  setProjectOrder: (projectOrder) =>
+    set((state) => ({ ...state, projectOrder: [...projectOrder] })),
   setFolderArranged: (folderKey, arranged) =>
     set((state) => setFolderArranged(state, folderKey, arranged)),
   setThreadChildrenExpanded: (threadKey, expanded) =>

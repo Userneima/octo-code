@@ -1,3 +1,4 @@
+import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -459,13 +460,13 @@ export function AttachmentFilePreview(props: {
     <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
-      <video
-        controls
-        playsInline
+      <MediaVideoPlayer
         src={url}
-        aria-label={props.name}
-        className="max-h-full max-w-full"
-        onError={() => setError(gt`Unable to load video.`)}
+        label={props.name}
+        frameName={hostPath ?? props.name}
+        preload="metadata"
+        className="flex max-h-full max-w-full items-center justify-center"
+        videoClassName="aspect-auto max-h-full w-auto max-w-full"
       />
     </div>
   ) : kind === "image" ? (

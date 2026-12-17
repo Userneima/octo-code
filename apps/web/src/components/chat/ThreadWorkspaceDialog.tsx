@@ -110,6 +110,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
       project.environmentId === thread.environmentId &&
       !project.archivedAt &&
       !project.isScratch &&
+      !project.isAgents &&
       (project.id !== shell?.projectId || shell.worktreePath !== null) &&
       (query === "" ||
         project.title.normalize("NFC").toLowerCase().includes(query) ||

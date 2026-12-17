@@ -24,6 +24,8 @@ import {
   ContextTransferId,
   EnvironmentId,
   EventId,
+  GuestMessageId,
+  GuestShareId,
   IssueTrackerKind,
   MessageId,
   NodeId,
@@ -3488,6 +3490,115 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect("rechecks parent restoration and child activity before automatically archiving", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentId = ThreadId.make("automatic-archive-parent");
+      const threadId = ThreadId.make("automatic-archive-child");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-archive-parent"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentId,
+        projectId: ProjectId.make("automatic-archive-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("create-archive-child"),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...parent,
+              id: threadId,
+              creationSource: "provider",
+              lineage: {
+                parentThreadId: parentId,
+                rootThreadId: parentId,
+                relationshipToParent: "subagent",
+              },
+            },
+          },
+        ],
+      });
+      const archive = (id: string, busy = false) =>
+        orchestrator.archiveIdleSubagent({
+          parentId,
+          threadId,
+          terminalBusy: Effect.succeed(busy),
+          commandId: CommandId.make(id),
+        });
+      const changeParent = (type: "thread.archive" | "thread.unarchive", id: string) =>
+        orchestrator.dispatch({ type, threadId: parentId, commandId: CommandId.make(id) });
+      yield* changeParent("thread.archive", "archive-parent");
+      yield* changeParent("thread.unarchive", "restore-parent");
+      yield* archive("stale-archive");
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      yield* changeParent("thread.archive", "archive-parent-again");
+      yield* archive("busy-terminal", true);
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      const shareId = GuestShareId.make("child-share");
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.open",
+        commandId: CommandId.make("open-child"),
+        threadId,
+        shareId,
+        host: "example.test",
+        expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.redeem",
+        commandId: CommandId.make("redeem-child"),
+        threadId,
+        shareId,
+        guestName: "Guest",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.guest-message.submit",
+        commandId: CommandId.make("submit-child"),
+        threadId,
+        shareId,
+        guestMessageId: GuestMessageId.make("guest-pending"),
+        text: "Please review",
+      });
+      yield* archive("pending-guest");
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("close-child"),
+        threadId,
+      });
+      yield* archive("archive-child");
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const cleanup = (id: string) =>
+        outbox
+          .listByCommandId(CommandId.make(id))
+          .pipe(
+            Effect.map(
+              (effects) =>
+                effects.find((effect) => effect.request.type === "terminal.cleanup")?.request,
+            ),
+          );
+      assert.deepEqual(yield* cleanup("archive-child"), {
+        type: "terminal.cleanup",
+        preserveTerminals: true,
+      });
+      assert.deepEqual(yield* cleanup("archive-parent-again"), { type: "terminal.cleanup" });
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+    }),
+  );
+
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

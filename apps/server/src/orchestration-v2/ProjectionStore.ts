@@ -812,6 +812,13 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  readonly getSubagentArchiveCandidates: (
+    now: DateTime.Utc,
+    threadId?: ThreadId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ threadId: ThreadId; parentId: ThreadId }>,
+    ProjectionStoreV2Error
+  >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -10930,6 +10937,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    const getSubagentArchiveCandidates = Effect.fn("ProjectionStore.getSubagentArchiveCandidates")(
+      function* (now: DateTime.Utc, threadId?: ThreadId) {
+        const cutoff = DateTime.formatIso(DateTime.subtract(now, { hours: 168 }));
+        const rows = yield* sql<{ thread_id: string; parent_id: string }>`
+          SELECT t.thread_id, p.thread_id AS parent_id
+          FROM orchestration_v2_projection_threads t
+          JOIN orchestration_v2_projection_threads p
+            ON p.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND p.deleted_at IS NULL
+            ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
+            AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND (p.archived_at IS NOT NULL OR t.updated_at < ${cutoff})
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id = t.thread_id
+                AND r.status IN ('queued','preparing','starting','running','waiting')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_subagents s
+              WHERE s.child_thread_id = t.thread_id AND (
+                s.status NOT IN ('idle','completed','failed','cancelled','interrupted')
+                OR s.completion_delivery_state IN ('pending','claimed')
+              )
+            )
+        `;
+        return rows.map((row) => ({
+          threadId: ThreadId.make(row.thread_id),
+          parentId: ThreadId.make(row.parent_id),
+        }));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -12188,6 +12227,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
+      getSubagentArchiveCandidates: readOnReader(getSubagentArchiveCandidates),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),

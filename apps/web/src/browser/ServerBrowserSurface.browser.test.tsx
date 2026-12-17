@@ -1,6 +1,6 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type PreviewAnnotationSubmissionResult } from "@t3tools/contracts";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
@@ -48,7 +48,10 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function renderSurface(
+  controller: PreviewStreamControl["controller"],
+  onDesignPick?: (result: PreviewAnnotationSubmissionResult | null) => void,
+) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -56,6 +59,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
     await render(
       <ServerBrowserSurface
         environmentId={EnvironmentId.make("environment-copy")}
+        onDesignPick={onDesignPick}
         threadId="thread-copy"
         tabId="tab-copy"
         visible
@@ -465,4 +469,107 @@ describe("ServerBrowserSurface frames", () => {
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("other");
   });
+});
+
+it("picks from a letterboxed preview without clicking the page or accepting stale results", async () => {
+  setup();
+  const finish = vi.fn();
+  const { screen, canvas } = await renderSurface("you", finish);
+  await using _screen = screen;
+  const handlers = mocks.createClient.mock.calls.at(-1)![1];
+  expect(canvas.parentElement?.querySelector("[data-design-picker]")).toBeNull();
+  canvas.width = 800;
+  canvas.height = 400;
+  await act(() => {
+    handlers.onControl?.({
+      canOperate: true,
+      controller: "you",
+      generation: 1,
+      dialog: null,
+      designPick: true,
+    });
+    mocks.painted?.();
+    handlers.onViewport({ width: 400, height: 200 });
+  });
+  const picker = canvas.parentElement!.querySelector<HTMLElement>("[data-design-picker]")!;
+  const bounds = canvas.getBoundingClientRect();
+  const clientX = bounds.left + bounds.width / 2;
+  const clientY = bounds.top + bounds.height / 2;
+  const point = { isPrimary: true, button: 0, clientX, clientY, bubbles: true };
+  picker.dispatchEvent(new PointerEvent("pointermove", point));
+  await vi.waitFor(() =>
+    expect(mocks.sent.at(-1)).toMatchObject({ type: "designPick", detail: false }),
+  );
+  const hover = mocks.sent.at(-1)!;
+  if (hover.type !== "designPick") throw new Error("Expected hover");
+  const result = {
+    requestId: hover.requestId,
+    rect: { x: 180, y: 90, width: 40, height: 20 },
+    tagName: "button",
+    element: null,
+    screenshot: null,
+  };
+  await act(() => handlers.onDesignPick?.(result));
+  const box = picker.firstElementChild!.getBoundingClientRect();
+  expect(box.x + box.width / 2).toBeCloseTo(clientX, 0);
+  expect(box.y + box.height / 2).toBeCloseTo(clientY, 0);
+  picker.dispatchEvent(new PointerEvent("pointerdown", point));
+  picker.dispatchEvent(new PointerEvent("pointerup", point));
+  const click = mocks.sent.at(-1)!;
+  if (click.type !== "designPick") throw new Error("Expected pick");
+  expect(click).toMatchObject({ detail: true, x: 200, y: 100 });
+  expect(mocks.sent.some((input) => input.type === "mouse")).toBe(false);
+  await act(() => handlers.onDesignPick?.(result));
+  expect(finish).not.toHaveBeenCalled();
+  const picked = {
+    ...result,
+    requestId: click.requestId,
+    screenshot: {
+      width: 80,
+      height: 40,
+      cropRect: result.rect,
+      dataUrl: "data:image/png;base64,AA==",
+    },
+    element: {
+      pageUrl: "https://example.com",
+      pageTitle: null,
+      tagName: "button",
+      selector: "#save",
+      htmlPreview: "<button>",
+      componentName: null,
+      source: null,
+      stack: [],
+      styles: "color: red",
+      pickedAt: "2026-12-16T00:00:00Z",
+    },
+  };
+  await act(() => handlers.onDesignPick?.(picked));
+  expect(finish).toHaveBeenCalledWith(
+    expect.objectContaining({
+      submission: "attach",
+      annotation: expect.objectContaining({
+        screenshot: expect.objectContaining({ width: 80, height: 40 }),
+      }),
+    }),
+  );
+  picker.dispatchEvent(new PointerEvent("pointerup", point));
+  const next = mocks.sent.at(-1)!;
+  if (next.type !== "designPick") throw new Error("Expected another pick");
+  await act(() => {
+    canvas.getContext("2d")!.fillRect(0, 0, 10, 10);
+    mocks.painted?.();
+    handlers.onDesignPick?.({ ...picked, requestId: next.requestId });
+  });
+  expect(finish).toHaveBeenCalledTimes(2);
+  picker.dispatchEvent(new PointerEvent("pointerup", point));
+  const changed = mocks.sent.at(-1)!;
+  if (changed.type !== "designPick") throw new Error("Expected changed pick");
+  await act(() => {
+    canvas.getContext("2d")!.fillRect(395, 195, 10, 10);
+    mocks.painted?.();
+    handlers.onDesignPick?.({ ...picked, requestId: changed.requestId });
+  });
+  expect(finish).toHaveBeenCalledTimes(2);
+  await userEvent.keyboard("{Escape}");
+  expect(finish).toHaveBeenLastCalledWith(null);
 });

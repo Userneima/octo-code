@@ -250,6 +250,21 @@ export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
  * `${NAME}` references come along as they are.
  */
 export const AgentMcpServer = Schema.Struct({
+  codexHealth: Schema.optionalKey(
+    Schema.Struct({
+      state: Schema.Literals([
+        "starting",
+        "ready",
+        "timeout",
+        "disconnected",
+        "failed",
+        "auth",
+        "retrying",
+        "cancelled",
+      ]),
+      lastSuccess: Schema.optionalKey(Schema.Number),
+    }),
+  ),
   /** The agent's name for it, which T3 may not accept as is. */
   name: Schema.String,
   /** Absent when T3 can't run it: `sse` servers predate the HTTP transport T3 speaks. */

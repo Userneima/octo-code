@@ -1,3 +1,4 @@
+import { useThreadSplit, opposite } from "../../threadSplitStore";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -762,6 +763,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const splitOpen = useThreadSplit((state) => state.pair !== null);
+  const companion = useThreadSplit(
+    ({ pair }) => !!pair && scopedThreadKey(pair[opposite(pair.active)]) === threadKey,
+  );
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1190,6 +1195,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
+    props.isActive && splitOpen && "ring-1 ring-inset ring-primary/60 light:ring-primary/60",
+    companion && "bg-sidebar-row-hover text-sidebar-foreground ring-1 ring-inset ring-primary/20",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
     props.groupDropTarget &&

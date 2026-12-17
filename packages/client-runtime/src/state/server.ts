@@ -2191,6 +2191,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    agentsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agents:live",
+      tag: WS_METHODS.agentsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2568,6 +2572,38 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    createAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:create",
+      tag: WS_METHODS.agentsCreate,
+    }),
+    updateAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:update",
+      tag: WS_METHODS.agentsUpdate,
+    }),
+    deleteAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:delete",
+      tag: WS_METHODS.agentsDelete,
+    }),
+    readAgentFiles: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:read-files",
+      tag: WS_METHODS.agentsReadFiles,
+    }),
+    writeAgentFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:write-file",
+      tag: WS_METHODS.agentsWriteFile,
+    }),
+    upsertAgentGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:upsert-group",
+      tag: WS_METHODS.agentsUpsertGroup,
+    }),
+    deleteAgentGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:delete-group",
+      tag: WS_METHODS.agentsDeleteGroup,
+    }),
+    postAgentGroupMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:post-group-message",
+      tag: WS_METHODS.agentsPostGroupMessage,
     }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",

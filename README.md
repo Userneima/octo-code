@@ -8,6 +8,12 @@ This is my personal build. I change things I run into in daily use, and build a 
 
 ## What's different
 
+### Agents and collaboration
+
+- Create agents from templates, edit their profiles and memory, and send group messages to everyone or to specific members. Open the attention list for approvals and questions.
+- Compare two conversations side by side, pin project folders, and pick elements in the streamed browser to add context to a draft.
+- The native mobile source includes agent groups, project ordering, browser picking and MCP status. The downloadable ZIP runs the local web app on Apple Silicon Macs. It does not include an iOS app.
+
 ### Sidebar
 
 - Drag project folders into a manual order.
@@ -69,6 +75,12 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。[下载 Apple 芯片 Mac 版](https://github.com/Userneima/octo-code/releases/latest)。完整解压 ZIP 后，双击 `Start.command`，就能在浏览器里使用。程序未经 Apple 公证，macOS 可能拦截启动。
 
 ### 改了什么
+
+**智能体和协作**
+
+- 从模板创建智能体，编辑身份和记忆，在群聊里点名、群发或引用回复，集中处理审批和提问。
+- 两条对话可并排查看，项目可以置顶，浏览器预览里能选取网页元素加入草稿。
+- 手机端源码包含智能体群聊、项目排序、网页元素选取和 MCP 状态。下载包仅提供 Apple 芯片 Mac 上运行的本机网页版，不含 iOS 安装包。
 
 **侧边栏**
 

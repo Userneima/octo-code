@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
+import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function useThreadListV2ShelfPreferences() {
@@ -24,6 +26,57 @@ export function useThreadListV2ShelfPreferences() {
     () => new Set(collapsedFolders ?? []),
     [collapsedFolders],
   );
+  const arrangedFolders = loaded ? preferencesResult.value.threadListArrangedProjectFolders : null;
+  const arrangedProjectFolderKeys = useMemo(
+    () => new Set(arrangedFolders ?? []),
+    [arrangedFolders],
+  );
+
+  // fork: the folder order lives in each server's settings so desktop and phone share it.
+  const { environments } = useEnvironments();
+  const sharedOrderText = [
+    ...new Set(
+      environments.flatMap(
+        (environment) => environment.serverConfig?.settings.sidebarProjectOrder ?? [],
+      ),
+    ),
+  ].join("\n");
+  const sharedOrder = useMemo(
+    () => (sharedOrderText === "" ? [] : sharedOrderText.split("\n")),
+    [sharedOrderText],
+  );
+  const byActivity = loaded && preferencesResult.value.threadListProjectFoldersByActivity === true;
+  const legacyOrder = loaded ? preferencesResult.value.threadListProjectFolderOrder : undefined;
+  const projectFolderOrder = !loaded
+    ? null
+    : sharedOrder.length > 0 || legacyOrder === undefined
+      ? sharedOrder
+      : legacyOrder;
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save project folder order",
+  });
+  const setProjectFolderOrder = (keys: ReadonlyArray<string>) => {
+    if (!loaded) return;
+    if (keys.length === 0) {
+      void savePreferences({ transform: () => ({ threadListProjectFoldersByActivity: true }) });
+      return;
+    }
+    if (byActivity) {
+      void savePreferences({ transform: () => ({ threadListProjectFoldersByActivity: false }) });
+    }
+    const legacyKeys = new Set(legacyOrder ?? []);
+    // Each server keeps only its own projects' keys: another machine's paths never leave it.
+    for (const environment of environments) {
+      const own = keys.filter(
+        (key) => key.startsWith(`${environment.environmentId}:`) && !legacyKeys.has(key),
+      );
+      if (own.length === 0) continue;
+      void updateServerSettings({
+        environmentId: environment.environmentId,
+        input: { patch: { sidebarProjectOrder: own } },
+      });
+    }
+  };
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -61,6 +114,18 @@ export function useThreadListV2ShelfPreferences() {
     });
   };
 
+  const setProjectFolderArranged = (folderKey: string, arranged: boolean) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const next = new Set(current.threadListArrangedProjectFolders ?? []);
+        if (arranged) next.add(folderKey);
+        else next.delete(folderKey);
+        return { threadListArrangedProjectFolders: [...next] };
+      },
+    });
+  };
+
   return {
     loaded,
     settledShelfExpanded,
@@ -69,6 +134,11 @@ export function useThreadListV2ShelfPreferences() {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    arrangedProjectFolderKeys,
+    setProjectFolderArranged,
+    projectFolderOrder,
+    projectFoldersByActivity: byActivity,
+    setProjectFolderOrder,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,

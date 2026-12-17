@@ -217,7 +217,9 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const focus = (name: string, restore = true, selector?: string, keepScroll = false) => {
     const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(
-      isWorkspaceElementVisible,
+      (element) =>
+        !element.closest('[data-thread-pane][data-pane-active="false"]') &&
+        isWorkspaceElementVisible(element),
     );
     const area =
       name === "content"

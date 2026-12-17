@@ -19,6 +19,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
   type PreviewAnnotationPayload,
+  type PreviewAnnotationSubmissionResult,
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
@@ -257,6 +258,8 @@ export function PreviewView({
     );
   }, [serverToolbarShown]);
   const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const [pickerTab, setPickerTab] = useState<string | null>(null);
+  const [pickingServerTab, setPickingServerTab] = useState<string | null>(null);
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -273,6 +276,19 @@ export function PreviewView({
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
+  const serverPdfUrl =
+    isServerTab && navStatus._tag === "Success"
+      ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
+      : null;
+  const canPickServer =
+    isServerTab && !!runtimeTabId && runtimeTabId === pickerTab && !serverPdfUrl && !showEmptyState;
+  const serverPicking =
+    canPickServer &&
+    runtimeTabId === pickingServerTab &&
+    visible &&
+    !serverInputDisabled &&
+    !loading &&
+    !isUnreachable;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
   const browserDefaults = useBrowserDefaults();
@@ -753,7 +769,58 @@ export function PreviewView({
     );
   };
 
+  const saveAnnotation = async (result: PreviewAnnotationSubmissionResult) => {
+    const { annotation: picked, submission, screenshotFailed = false } = result;
+    // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
+    // claim an attachment.
+    const capture = capturePreviewAnnotationScreenshot(picked);
+    const cropDropped = screenshotFailed || capture.status === "failed";
+    const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
+    if (capture.status === "captured") await readComposerImageBytes(capture.file);
+    addPreviewAnnotation(threadRef, annotation);
+    if (cropDropped) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not capture the picked element`,
+          description: gt`The annotation was kept without the screenshot.`,
+        }),
+      );
+    }
+    const screenshotFile = capture.status === "captured" ? capture.file : null;
+    const image =
+      screenshotFile && annotation.screenshot
+        ? ({
+            type: "image",
+            id: annotation.id,
+            name: screenshotFile.name,
+            mimeType: screenshotFile.type,
+            sizeBytes: screenshotFile.size,
+            previewUrl: annotation.screenshot.dataUrl,
+            file: screenshotFile,
+          } satisfies ComposerImageAttachment)
+        : null;
+    if (image) {
+      addImage(threadRef, image);
+    }
+    if (
+      submission === "send" &&
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      onSendAnnotation?.(annotation, image);
+    }
+  };
+
+  const finishServerPick = (result: PreviewAnnotationSubmissionResult | null) => {
+    setPickingServerTab(null);
+    if (result) void settlePromise(() => saveAnnotation(result));
+  };
+
   const handlePickElement = () => {
+    if (isServerTab) {
+      setPickingServerTab(serverPicking ? null : runtimeTabId);
+      return;
+    }
     if (!previewBridge || !runtimeTabId) return;
     if (pickActiveRef.current) {
       pickActiveRef.current.cancelled = true;
@@ -813,45 +880,7 @@ export function PreviewView({
         setAnnotationVoice(null);
         submitted = true;
       }
-      const { annotation: picked, submission, screenshotFailed = false } = result;
-      // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
-      // claim an attachment.
-      const capture = capturePreviewAnnotationScreenshot(picked);
-      const cropDropped = screenshotFailed || capture.status === "failed";
-      const annotation = capture.status === "failed" ? { ...picked, screenshot: null } : picked;
-      if (capture.status === "captured") await readComposerImageBytes(capture.file);
-      addPreviewAnnotation(threadRef, annotation);
-      if (cropDropped) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not capture the picked element`,
-            description: gt`The annotation was kept without the screenshot.`,
-          }),
-        );
-      }
-      const screenshotFile = capture.status === "captured" ? capture.file : null;
-      const image =
-        screenshotFile && annotation.screenshot
-          ? ({
-              type: "image",
-              id: annotation.id,
-              name: screenshotFile.name,
-              mimeType: screenshotFile.type,
-              sizeBytes: screenshotFile.size,
-              previewUrl: annotation.screenshot.dataUrl,
-              file: screenshotFile,
-            } satisfies ComposerImageAttachment)
-          : null;
-      if (image) {
-        addImage(threadRef, image);
-      }
-      if (
-        submission === "send" &&
-        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-      ) {
-        onSendAnnotation?.(annotation, image);
-      }
+      await saveAnnotation(result);
     }).then(finishPick);
   };
 
@@ -994,13 +1023,23 @@ export function PreviewView({
         pictureInPictureDisabled={
           isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
-        onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
-        pickActive={pickActive}
-        pickDisabled={!tabId || isUnreachable}
+        onPickElement={
+          canPickServer || (previewBridge && tabId && !isServerTab) ? handlePickElement : undefined
+        }
+        designMode={isServerTab}
+        pickActive={isServerTab ? serverPicking : pickActive}
+        pickDisabled={
+          !tabId ||
+          isUnreachable ||
+          serverInputDisabled ||
+          (isServerTab && (loading || serverStreamPending))
+        }
         pickDisabledReason={
-          isUnreachable
-            ? gt`Page didn't load. Pick is unavailable until the page renders`
-            : undefined
+          serverInputDisabled
+            ? gt`Take control`
+            : isUnreachable
+              ? gt`Page didn't load. Pick is unavailable until the page renders`
+              : undefined
         }
         leadingActions={
           activeProfileId !== browserDefaults.profileId ? (
@@ -1076,17 +1115,17 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={serverPdfUrl}
+                onDesignPick={serverPicking ? finishServerPick : undefined}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  setPickerTab(control?.designPick ? runtimeTabId : null);
+                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null);
+                  if (control?.controller !== "you" || !control.designPick)
+                    setPickingServerTab(null);
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"

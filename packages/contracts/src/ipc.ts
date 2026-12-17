@@ -850,6 +850,17 @@ export const PreviewAnnotationRectSchema: Schema.Codec<PreviewAnnotationRect> = 
   height: Schema.Number,
 });
 
+const DesignPickRequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
+
+export const PreviewStreamDesignPickInput = Schema.Struct({
+  type: Schema.Literal("designPick"),
+  requestId: DesignPickRequestId,
+  x: Schema.Number.check(Schema.isFinite()),
+  y: Schema.Number.check(Schema.isFinite()),
+  detail: Schema.Boolean,
+});
+export type PreviewStreamDesignPickInput = typeof PreviewStreamDesignPickInput.Type;
+
 export interface PreviewAnnotationPoint {
   x: number;
   y: number;
@@ -932,6 +943,15 @@ export const PreviewAnnotationScreenshotSchema: Schema.Codec<PreviewAnnotationSc
     height: Schema.Number,
     cropRect: PreviewAnnotationRectSchema,
   });
+
+export const PreviewStreamDesignPick = Schema.Struct({
+  requestId: DesignPickRequestId,
+  rect: Schema.NullOr(PreviewAnnotationRectSchema),
+  tagName: Schema.String.check(Schema.isMaxLength(128)),
+  element: Schema.NullOr(PickedElementPayloadSchema),
+  screenshot: Schema.NullOr(PreviewAnnotationScreenshotSchema),
+});
+export type PreviewStreamDesignPick = typeof PreviewStreamDesignPick.Type;
 
 export interface PreviewAnnotationPayload {
   id: string;

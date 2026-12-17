@@ -1,4 +1,6 @@
 import {
+  rememberFrame,
+  sameRegion,
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamModifiers,
@@ -43,7 +45,11 @@ const AGENT_CURSOR_ACTIVE_MS = 700;
 const AGENT_CURSOR_SVG =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
 
+export function pick(x: number, y: number, id: string) {
+  activeViewer?.pick(x, y, id);
+}
 interface Viewer {
+  readonly pick: typeof pick;
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
   readonly togglePictureInPicture: () => void;
@@ -136,8 +142,16 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
+  let pending: {
+    id: string;
+    before: ReturnType<typeof rememberFrame>;
+    viewport: PreviewStreamViewport;
+    frame: number;
+  } | null = null;
+  let frame = 0;
   const painter = createPreviewFramePainter(canvas, () => {
     if (!streaming && !stopped) reportStatus("streaming");
+    frame++;
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
@@ -202,6 +216,20 @@ export function start(configuration: PreviewStreamConfiguration) {
           // Late answers can raise Android's keyboard; iOS needs another tap.
           if (result.editable) input.focus({ preventScroll: true });
           else input.blur();
+        },
+        onDesignPick: (result) => {
+          if (!pending || pending.id !== result.requestId) return;
+          const request = pending;
+          pending = null;
+          const valid =
+            control?.controller === "you" &&
+            viewport &&
+            viewport.width === request.viewport.width &&
+            viewport.height === request.viewport.height &&
+            result.rect &&
+            result.element &&
+            (request.frame === frame || sameRegion(request.before, canvas, viewport, result.rect));
+          post({ type: "pick", requestId: request.id, result: valid ? result : null });
         },
         onControl: (nextControl) => {
           const previous = control;
@@ -685,6 +713,18 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
 
   activeViewer = {
+    pick: (x, y, id) => {
+      const point = pagePoint(x, y, false);
+      if (!point || !viewport || !control?.designPick) {
+        post({ type: "pick", requestId: id, result: null });
+        return;
+      }
+      pending = { id, viewport, frame, before: rememberFrame(canvas) };
+      if (!send({ type: "designPick", requestId: id, x: point.x, y: point.y, detail: true })) {
+        pending = null;
+        post({ type: "pick", requestId: id, result: null });
+      }
+    },
     stop: () => {
       stopped = true;
       observer.disconnect();

@@ -45,6 +45,7 @@ interface Props {
   pictureInPicture?: boolean | undefined;
   pictureInPictureDisabled?: boolean | undefined;
   onPickElement?: (() => void) | undefined;
+  designMode?: boolean;
   pickActive?: boolean | undefined;
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
@@ -75,6 +76,7 @@ export function PreviewChromeRow({
   pictureInPicture,
   pictureInPictureDisabled,
   onPickElement,
+  designMode,
   pickActive,
   pickDisabled,
   pickDisabledReason,
@@ -233,7 +235,13 @@ export function PreviewChromeRow({
                 size="icon-xs"
                 onClick={onPickElement}
                 disabled={pickDisabled}
-                aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
+                aria-label={
+                  pickActive
+                    ? gt`Cancel annotation`
+                    : designMode
+                      ? gt`Design mode`
+                      : gt`Annotate preview`
+                }
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"
               />
@@ -243,7 +251,9 @@ export function PreviewChromeRow({
                 ? pickDisabledReason
                 : pickActive
                   ? gt`Cancel annotation (Esc)`
-                  : gt`Annotate elements, regions, and drawings`
+                  : designMode
+                    ? gt`Click an element to add it to chat`
+                    : gt`Annotate elements, regions, and drawings`
             }
           >
             <MousePointerClick className={cn(pickActive && "text-primary")} />

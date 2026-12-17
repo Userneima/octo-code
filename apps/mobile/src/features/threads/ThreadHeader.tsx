@@ -4,7 +4,10 @@ import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+
 import * as Dialog from "../../components/ui/Dialog";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -34,6 +37,8 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** fork: the open thread, so it can be settled without going back to the list. */
+  readonly thread?: EnvironmentThreadShell | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -45,6 +50,7 @@ export function ThreadHeader(props: {
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { settleThread, unsettleThread } = useThreadListActions();
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
@@ -76,6 +82,25 @@ export function ThreadHeader(props: {
         if (AsyncResult.isFailure(result)) {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
         }
+      },
+    });
+  }
+  const thread = props.thread ?? null;
+  if (thread !== null && !props.draft) {
+    const settled = thread.settledOverride === "settled";
+    actions.push({
+      accessibilityLabel: settled
+        ? gt`Un-settle ${{ title: thread.title }}`
+        : gt`Settle ${{ title: thread.title }}`,
+      icon: settled ? "arrow.uturn.backward" : "checkmark.circle",
+      separateBackground: false,
+      onPress: async () => {
+        if (settled) {
+          await unsettleThread(thread);
+          return;
+        }
+        // Back on the list, the settle undo notice shows which thread just left.
+        if (await settleThread(thread)) goBack();
       },
     });
   }

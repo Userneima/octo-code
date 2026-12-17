@@ -157,6 +157,11 @@ import {
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
 } from "@t3tools/shared/mcpApp";
+import {
+  makeCodexMcpRecovery,
+  connectionFailure,
+  makeObservationKeys,
+} from "../../mcp/CodexMcpRecovery.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   ProviderAdapterDriverCreateError,
@@ -1100,6 +1105,7 @@ const codexMcpStartupNeedsSignIn = (payload: {
 
 /** A sign-in Codex started, waiting for its callback page on this machine to be opened. */
 interface CodexMcpSignIn {
+  readonly pauseRecoveryUntil: number;
   readonly redirectUri: string;
   readonly state: string;
   readonly succeeded: Deferred.Deferred<boolean>;
@@ -2472,6 +2478,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }),
             );
         // Read per thread: a workspace's project config can add its own servers.
+        const observationKeys = makeObservationKeys();
         const readStdioMcpServers = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
             Effect.andThen(
@@ -2480,7 +2487,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
+            Effect.map((response) => {
+              observationKeys.read(response.config.mcp_servers);
+              return codexStdioMcpServerNames(response.config.mcp_servers);
+            }),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as<ReadonlyArray<string>>([]),
@@ -2559,6 +2569,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
+        const mcpRecovery = makeCodexMcpRecovery({
+          observationKey: observationKeys.get,
+          scope,
+          busy: Effect.gen(function* () {
+            // Closing an OAuth popup does not notify the adapter. Never block all servers indefinitely.
+            for (const login of mcpSignIns.values()) {
+              if (
+                login.pauseRecoveryUntil > DateTime.toEpochMillis(yield* DateTime.now) &&
+                !(yield* Deferred.isDone(login.succeeded))
+              )
+                return true;
+            }
+            return (
+              (yield* Ref.get(activeTurns)).size > 0 ||
+              (yield* Ref.get(pendingRootTurns)).size > 0 ||
+              (yield* Ref.get(pendingSubagentTurns)).size > 0
+            );
+          }),
+          probe: (threadId, serverName) =>
+            client
+              .request("mcpServerStatus/list", { threadId, serverName, detail: "toolsAndAuthOnly" })
+              .pipe(Effect.map((r) => r.data.find((entry) => entry.name === serverName))),
+          reload: Effect.suspend(() => client.request("config/mcpServer/reload", undefined)),
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => mcpRecovery.close()));
         const nextProviderTurnOrdinals = yield* Ref.make(new Map<string, number>());
         const providerRetries = yield* Ref.make(
           new Map<ProviderTurnId, ActiveCodexProviderRetry>(),
@@ -5738,6 +5773,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>
           Effect.gen(function* () {
             if (payload.threadId == null) return;
+            yield* mcpRecovery.observe(
+              payload.threadId,
+              payload.name,
+              payload.status === "failed"
+                ? codexMcpStartupNeedsSignIn(payload)
+                  ? "auth"
+                  : (connectionFailure(payload.error ?? "") ?? "failed")
+                : payload.status,
+            );
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
@@ -6042,12 +6086,60 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         });
 
+        // A hook (e.g. a blocking Stop hook) fed Codex a prompt that continues the turn.
+        // Mirrors the Claude adapter's Stop hook notice so the user sees what Codex was told.
+        const emitHookPromptItem = Effect.fn("CodexAdapterV2.emitHookPromptItem")(function* (
+          context: ActiveCodexTurnContext,
+          item: Extract<
+            | CodexSchema.V2ItemStartedNotification__ThreadItem
+            | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+            { type: "hookPrompt" }
+          >,
+          updatedAt: DateTime.Utc,
+        ) {
+          const detail = item.fragments
+            .map((fragment) => fragment.text.trim())
+            .filter((text) => text.length > 0)
+            .join("\n\n");
+          if (detail.length === 0) return;
+          const { ordinal, startedAt } = yield* resolveItemPosition(context, item.id, updatedAt);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId: item.id,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: codexNativeItemRef(item.id),
+              parentItemId: null,
+              ordinal,
+              type: "notification",
+              status: "completed",
+              title: "Hook asked Codex to continue",
+              source: { kind: "system" },
+              outcome: "updated",
+              summary: "Hook asked Codex to continue",
+              detail,
+              startedAt,
+              completedAt: updatedAt,
+              updatedAt,
+            },
+          });
+        });
+
         // Unloading an idle thread kills its terminals without completing
         // their command items, while the shared provider session stays alive.
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
+            mcpRecovery.close(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -6106,6 +6198,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 context,
                 payload.item.id,
                 "running",
+                DateTime.makeUnsafe(payload.startedAtMs),
+              );
+              return;
+            }
+
+            if (payload.item.type === "hookPrompt") {
+              yield* emitHookPromptItem(
+                context,
+                payload.item,
                 DateTime.makeUnsafe(payload.startedAtMs),
               );
               return;
@@ -6295,6 +6396,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
+            if (payload.item.type === "hookPrompt") {
+              yield* emitHookPromptItem(
+                context,
+                payload.item,
+                DateTime.makeUnsafe(payload.completedAtMs),
+              );
+              return;
+            }
+
             if (payload.item.type === "userMessage") {
               context.promptPending = false;
               yield* markSteerRecorded(context, payload.item.clientId);
@@ -6395,6 +6505,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.type === "mcpToolCall" || payload.item.type === "dynamicToolCall") {
+              if (payload.item.type === "mcpToolCall") {
+                const state = payload.item.error
+                  ? connectionFailure(payload.item.error.message)
+                  : payload.item.status === "completed"
+                    ? "ready"
+                    : undefined;
+                if (state) yield* mcpRecovery.observe(payload.threadId, payload.item.server, state);
+              }
               yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
               const appResourceUri = codexMcpAppResourceUri(payload.item);
               if (appResourceUri !== undefined && payload.item.type === "mcpToolCall") {
@@ -9891,6 +10009,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const state = params.get("state");
                 if (redirectUri !== null && state !== null) {
                   mcpSignIns.set(server, {
+                    pauseRecoveryUntil: DateTime.toEpochMillis(yield* DateTime.now) + 120000,
                     redirectUri,
                     state,
                     succeeded: yield* Deferred.make<boolean>(),

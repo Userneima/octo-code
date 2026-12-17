@@ -48,6 +48,10 @@ it("keeps the search query and results after opening a result", async () => {
   await router.load();
   // AppRoot owns the application router.
   await using screen = await render(<AppRoot router={router} />, { router: false });
+  const searchToggle = screen.getByRole("button", { name: "Search threads" });
+  await expect.element(searchToggle).toHaveAttribute("aria-pressed", "false");
+  await searchToggle.click();
+  await expect.element(searchToggle).toHaveAttribute("aria-pressed", "true");
   const search = screen.getByRole("combobox", { name: "Search threads" });
   const results = screen.getByRole("listbox", { name: "Thread search results" });
   await vi.waitFor(() => {
@@ -94,6 +98,7 @@ it("keeps the search query and results after opening a result", async () => {
     storageKey,
     JSON.stringify({ state: { queries: ["other tab"] }, version: 0 }),
   );
+  await screen.getByRole("button", { name: "Search threads" }).click();
   await userEvent.fill(search, "current tab");
   await userEvent.keyboard("{Escape}");
   await recent.click();
@@ -129,4 +134,22 @@ it("keeps the search query and results after opening a result", async () => {
     .toBeVisible();
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
   await expect.element(recent).not.toBeInTheDocument();
+
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Search threads" })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Search threads" }).click();
+  await expect.element(search).toHaveFocus();
+  await screen.getByRole("button", { name: "Close search" }).click();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(searchToggle).toHaveAttribute("aria-pressed", "false");
+
+  await searchToggle.click();
+  await expect.element(search).toBeVisible();
+  await expect.element(searchToggle).toHaveAttribute("aria-pressed", "true");
+  await searchToggle.click();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(searchToggle).toHaveAttribute("aria-pressed", "false");
 });

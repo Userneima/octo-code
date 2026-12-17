@@ -163,6 +163,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as AgentService from "./agents/AgentService.ts";
 import { withCheckDetailsFor } from "./scheduledTasks/CheckCommand.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2047,6 +2048,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const agents = yield* AgentService.AgentService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2556,6 +2558,7 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
+          agentsWorkspaceRoot: config.agentsDir,
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
@@ -2714,6 +2717,13 @@ export const layerWsRpc = (
                 .pipe(
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
+                  ),
+                  Effect.tap(() =>
+                    command.type === "thread.model-selection.set"
+                      ? agents
+                          .syncThreadModelSelection(command.threadId, command.modelSelection)
+                          .pipe(Effect.ignore)
+                      : Effect.void,
                   ),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
@@ -3216,6 +3226,15 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
+        [WS_METHODS.agentsSubscribe]: (_input) => agents.subscribe(),
+        [WS_METHODS.agentsCreate]: (input) => agents.createAgent(input),
+        [WS_METHODS.agentsUpdate]: (input) => agents.updateAgent(input),
+        [WS_METHODS.agentsDelete]: (input) => agents.deleteAgent(input),
+        [WS_METHODS.agentsReadFiles]: (input) => agents.readFiles(input),
+        [WS_METHODS.agentsWriteFile]: (input) => agents.writeFile(input),
+        [WS_METHODS.agentsUpsertGroup]: (input) => agents.upsertGroup(input),
+        [WS_METHODS.agentsDeleteGroup]: (input) => agents.deleteGroup(input),
+        [WS_METHODS.agentsPostGroupMessage]: (input) => agents.postGroupMessage(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

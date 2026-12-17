@@ -1,3 +1,5 @@
+import { uuidv4 } from "../../lib/uuid";
+import type { PreviewStreamDesignPick } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -56,6 +58,7 @@ export interface PreviewPictureInPictureState {
 }
 
 type NativeStreamBridge = {
+  readonly onPick?: (result: PreviewStreamDesignPick) => void;
   readonly ref?: Ref<PreviewStreamRef>;
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
@@ -242,6 +245,7 @@ function PreviewStreamDocumentView({
   pdfUri,
   onUnauthorized,
   onGone,
+  onPick,
   onViewport,
   onScrollDirection,
   onControl,
@@ -258,6 +262,8 @@ function PreviewStreamDocumentView({
   readonly onStreaming: () => void;
   readonly onRecoverProcess: () => boolean;
 }) {
+  const [picking, setPicking] = useState(false);
+  const pickId = useRef<string | null>(null);
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
   const messages = useMessages();
@@ -400,7 +406,20 @@ function PreviewStreamDocumentView({
             const message = previewStreamMessage(event.nativeEvent.data);
             if (message === null) return;
             switch (message.type) {
+              case "pick": {
+                if (message.requestId !== pickId.current) return;
+                pickId.current = null;
+                if (message.result?.element && control?.controller === "you") {
+                  setPicking(false);
+                  onPick?.(message.result);
+                } else Dialog.alert(gt`Page changed. Pick again.`);
+                break;
+              }
               case "control": {
+                if (message.controller !== "you") {
+                  pickId.current = null;
+                  setPicking(false);
+                }
                 setControl(message);
                 if (message.controller !== "you") setSelectMenu(null);
                 const previousDialog = dialogRef.current;
@@ -465,6 +484,39 @@ function PreviewStreamDocumentView({
             }
           }}
         />
+        {onPick &&
+        !pdfUri &&
+        status === "streaming" &&
+        control?.controller === "you" &&
+        control.designPick ? (
+          <>
+            {picking ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Pick an element`}
+                className="absolute inset-0 border-2 border-foreground"
+                onPress={(e) => {
+                  const id = uuidv4();
+                  pickId.current = id;
+                  const { locationX, locationY } = e.nativeEvent;
+                  webView.current?.injectJavaScript(
+                    `window.T3PreviewStream?.pick(${locationX},${locationY},${JSON.stringify(id)});true;`,
+                  );
+                }}
+              />
+            ) : null}
+            <View className="absolute bottom-3 right-3">
+              <Button
+                tone="secondary"
+                label={picking ? gt`Cancel` : gt`Pick an element`}
+                onPress={() => {
+                  pickId.current = null;
+                  setPicking(!picking);
+                }}
+              />
+            </View>
+          </>
+        ) : null}
         {pdfUri ? (
           <View className="absolute inset-0">
             <PdfPreview key={pdfUri} uri={pdfUri} />

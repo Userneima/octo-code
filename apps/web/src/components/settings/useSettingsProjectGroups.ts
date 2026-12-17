@@ -4,7 +4,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environmen
 import { useProjects } from "../../state/entities";
 
 export function useSettingsProjectGroups() {
-  const projects = useProjects();
+  const projects = useProjects().filter((project) => !project.isAgents);
   // Avoid object selector identities that rebuild groups and every settings row on each write.
   const sidebarProjectGroupingMode = useClientSettings(
     (settings) => settings.sidebarProjectGroupingMode,

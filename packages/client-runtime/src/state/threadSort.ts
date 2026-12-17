@@ -339,3 +339,57 @@ export function sortActiveThreadsByOrderKey<
     );
   });
 }
+
+/**
+ * A drag inside one boring-sidebar folder. The first drag freezes the folder as shown with
+ * plain-tier keys, since it was in latest-message order; later drags write only the moved
+ * row. A thread arriving later has no key, so its implied leading-tier key puts it on top.
+ */
+export function planFolderThreadReorder(input: {
+  readonly folderOrder: readonly string[];
+  readonly activeKey: string;
+  readonly overKey: string;
+  readonly arranged: boolean;
+  /** Sort keys (`activeThreadSortKey`) of every Active thread. */
+  readonly sortKeysById: ReadonlyMap<string, string>;
+  /** Stored `activeOrderKey` of every Active thread. */
+  readonly storedKeysById: ReadonlyMap<string, string | null>;
+}): {
+  readonly order: string[];
+  readonly position: "before" | "after";
+  readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
+} | null {
+  const { folderOrder, activeKey, overKey } = input;
+  const from = folderOrder.indexOf(activeKey);
+  const to = folderOrder.indexOf(overKey);
+  if (from === -1 || to === -1 || from === to) return null;
+  const order = [...folderOrder];
+  order.splice(from, 1);
+  order.splice(to, 0, activeKey);
+  const position = from < to ? "after" : "before";
+  if (input.arranged) {
+    return {
+      order,
+      position,
+      assignments: planPinnedReorder({
+        orderedIds: order,
+        keysById: input.sortKeysById,
+        movedId: activeKey,
+      }),
+    };
+  }
+  const inFolder = new Set(order);
+  const reserved = new Set(
+    [...input.storedKeysById].flatMap(([id, key]) =>
+      inFolder.has(id) || key == null ? [] : [key],
+    ),
+  );
+  const keys = generateSpreadPinOrderKeys(order.length + reserved.size)
+    .filter((key) => !reserved.has(key))
+    .slice(0, order.length);
+  return {
+    order,
+    position,
+    assignments: order.map((id, index) => ({ id, orderKey: keys[index]! })),
+  };
+}

@@ -72,6 +72,7 @@ const mutations = [
   { type: "reload" },
   { type: "stopLoading" },
   { type: "probe", x: 10, y: 10 },
+  { type: "designPick", requestId: "pick", x: 10, y: 10, detail: true },
   { type: "takeControl" },
   { type: "releaseControl" },
   { type: "dialog", accept: true },

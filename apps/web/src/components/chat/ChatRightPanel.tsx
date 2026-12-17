@@ -36,6 +36,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   }
   return (
     <RightPanelSheet
+      maximized={maximized}
       animationDurationMs={sheetAnimationDurationMs}
       open={tabs.open === true}
       onClose={onCloseSheet}

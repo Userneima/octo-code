@@ -131,6 +131,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.gitCwd !== null &&
     serverConfig !== undefined &&
     project !== null &&
+    !project.isAgents &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
   const branchToolbarProps = {
     showGitControls: folderIsRepo,

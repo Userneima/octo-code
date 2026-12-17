@@ -3155,6 +3155,52 @@ const realSelectPage = (html: string) =>
     return { page, viewer, click, output, evaluate };
   });
 
+it.live("design picks inspect shadow content without activating it or exposing form values", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, evaluate } = yield* realSelectPage(`
+        <title>Form?token=secret</title>
+        <section style="position:fixed;top:80px;left:0;width:300px;height:100px"></section>
+        <div id="host"></div>
+        <script>
+          const root = document.querySelector("#host").attachShadow({mode:"open"});
+          root.innerHTML = '<button hidden>Other</button><button data-token="secret" style="position:fixed;left:10px;top:20px;width:80px;height:40px;color:red" onclick="window.clicked=true">Save</button><input style="position:fixed;left:10px;top:90px" value="secret">';
+        </script>`);
+      const pick = (y: number, detail: boolean) =>
+        Effect.gen(function* () {
+          yield* viewer.input({ type: "designPick", requestId: "sample", x: 20, y, detail });
+          const results = yield* Queue.clear(viewer.output);
+          return results.find((item) => item._tag === "designPick");
+        });
+      const hovered = yield* pick(30, false);
+      expect(hovered).toMatchObject({
+        tagName: "button",
+        rect: { x: 10, y: 20, width: 80, height: 40 },
+        element: null,
+      });
+      const button = yield* pick(30, true);
+      expect(button).toMatchObject({
+        requestId: "sample",
+        screenshot: {
+          width: 80,
+          height: 40,
+          dataUrl: expect.stringMatching(/^data:image\/png;base64,/),
+        },
+        element: {
+          selector: "#host >>> button:nth-child(2)",
+          styles: expect.stringContaining("color: rgb(255, 0, 0)"),
+        },
+      });
+      expect(JSON.stringify(button)).not.toContain("secret");
+      expect(yield* evaluate("window.clicked")).toBeUndefined();
+      const field = yield* pick(95, true);
+      expect(field).toMatchObject({ tagName: "input", screenshot: null });
+      expect(JSON.stringify(field)).not.toContain("secret");
+      expect(yield* pick(150, true)).toMatchObject({ tagName: "section", screenshot: null });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live("a click on a native select offers its options to the viewer and takes its choice", () =>
   Effect.scoped(
     Effect.gen(function* () {

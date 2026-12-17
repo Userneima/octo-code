@@ -299,6 +299,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  peekOnHover = false,
   resizable = false,
   className,
   children,
@@ -307,6 +308,7 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  peekOnHover?: boolean;
   resizable?: boolean | SidebarResizableOptions;
 }) {
   const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted } = useSidebar();
@@ -317,7 +319,9 @@ function Sidebar({
   );
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
+  const [peeking, setPeeking] = React.useState(false);
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  if (peeking && (!peekOnHover || !offcanvasCollapsed)) setPeeking(false);
 
   const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
@@ -395,7 +399,8 @@ function Sidebar({
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
-        inert={offcanvasCollapsed}
+        inert={offcanvasCollapsed && !peeking}
+        onPointerLeave={() => setPeeking(false)}
         data-side={side}
         data-slot="sidebar"
         data-state={state}
@@ -415,6 +420,7 @@ function Sidebar({
         />
         <div
           className={cn(
+            peeking && offcanvasCollapsed && "left-0! z-50! shadow-xl",
             "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
             "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             side === "left"
@@ -437,7 +443,16 @@ function Sidebar({
           </div>
         </div>
       </div>
-      {offcanvasCollapsed && side === "left" && resolvedResizable?.collapseOnResize && (
+      {offcanvasCollapsed && peekOnHover && !peeking && (
+        <div
+          data-slot="sidebar-peek"
+          className="fixed inset-y-0 left-0 z-50 w-1 [-webkit-app-region:no-drag]"
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse") setPeeking(true);
+          }}
+        />
+      )}
+      {offcanvasCollapsed && !peeking && side === "left" && resolvedResizable?.collapseOnResize && (
         <SidebarRestoreHandle options={resolvedResizable} />
       )}
     </SidebarInstanceContext>

@@ -1,9 +1,12 @@
+import type { ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
+import { ComposerUsageBars } from "./ComposerUsageBars";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
+import { useComposerHandleContext } from "../../composerHandleContext";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -430,6 +433,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  usageContext?: ThreadDetailsUsageInput["contextWindow"];
+  usageSources?: ThreadDetailsUsageInput["sources"];
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -2907,6 +2912,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
+        usageBars={
+          <ComposerUsageBars
+            contextWindow={props.usageContext ?? null}
+            providers={providerStatuses}
+            sources={props.usageSources ?? []}
+            providerInstanceId={
+              providerCatalogPending || (multipleModelSelections?.length ?? 0) > 1
+                ? null
+                : selectedInstanceId
+            }
+            model={selectedModel}
+          />
+        }
         environmentId={environmentId}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
@@ -4127,6 +4145,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactThreadContextStable,
     ],
   );
+  // In-flight sends keep their own handle even when another pane takes over the command palette.
+  const globalComposer = useComposerHandleContext();
+  useImperativeHandle<ChatComposerHandle | null, ChatComposerHandle | null>(
+    globalComposer,
+    () => composerRef.current,
+  );
 
   // Built outside the form's JSX so typing, which rebuilds that JSX, leaves them cached.
   const composerAttachmentMediaRow =
@@ -4631,6 +4655,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-chat-composer-footer="true"
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
+                  !showProviderUnavailable &&
+                    !dictationTakesFooter &&
+                    "@max-[480px]/composer-surface:relative @max-[480px]/composer-surface:pt-8",
                   pendingUserInputs.length > 0 && "pt-2",
                   showMobilePendingAnswerActions &&
                     speechInput.state.phase === "idle" &&
@@ -4653,7 +4680,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5 @max-[480px]/composer-surface:static",
                       dictationTakesFooter && "hidden",
                     )}
                   >

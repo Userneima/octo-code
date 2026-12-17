@@ -44,6 +44,7 @@ import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import { useProjectPinToggle } from "./useProjectPinToggle";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
@@ -219,6 +220,27 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ),
   );
   const visibleScopes = filterProjectScopes(listScopes, searchText);
+  const projectPin = useProjectPinToggle(projects);
+  const renderPinButton = (scope: (typeof visibleScopes)[number]) =>
+    projectPin.canToggle(scope.projects) ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          scope.pinned ? gt`Unpin ${{ title: scope.title }}` : gt`Pin ${{ title: scope.title }}`
+        }
+        accessibilityState={{ selected: scope.pinned }}
+        disabled={projectPin.pendingKey !== null}
+        onPress={() => void projectPin.toggle(scope.key, scope.projects, !scope.pinned)}
+        className="min-h-11 min-w-10 items-center justify-center active:opacity-65"
+      >
+        <SymbolView
+          name="pin"
+          size={14}
+          tintColorClassName={scope.pinned ? "accent-foreground" : "accent-icon-muted"}
+          style={{ opacity: scope.pinned ? 1 : 0.45 }}
+        />
+      </Pressable>
+    ) : null;
   const resumedDestinationKeyRef = useRef<string | null>(null);
   const reservedDestinationProject = incomingShare?.destination
     ? (projects.find(
@@ -568,6 +590,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       subtitleEllipsizeMode="middle"
                       disabled={reservedDestinationProject !== null}
                       onPress={() => chooseProject(selectionTarget)}
+                      trailing={renderPinButton(scope) ?? undefined}
                       leading={
                         <ProjectFavicon
                           environmentId={scope.representative.environmentId}
@@ -590,53 +613,64 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     key={scope.key}
                     className={cn(scopeIndex > 0 && "border-t border-border-subtle")}
                   >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={scope.title}
-                      disabled={reservedDestinationProject !== null}
-                      onPress={() => chooseProject(selectionTarget)}
-                      className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
-                    >
-                      <View className="h-7 w-7 items-center justify-center">
-                        <ProjectFavicon
-                          environmentId={scope.representative.environmentId}
-                          faviconPath={scope.representative.faviconPath}
-                          projectIcon={scope.representative.projectIcon}
-                          size={20}
-                          projectTitle={scope.representative.title}
-                          workspaceRoot={scope.representative.workspaceRoot}
-                          fallbackProjects={groupIconFallbacks(
-                            scope.projects,
-                            scope.representative,
-                          )}
+                    <View className="flex-row items-center bg-grouped-card pr-2">
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={scope.title}
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(selectionTarget)}
+                        className="min-w-0 flex-1 flex-row items-center gap-3 py-3.5 pl-4"
+                      >
+                        <View className="h-7 w-7 items-center justify-center">
+                          <ProjectFavicon
+                            environmentId={scope.representative.environmentId}
+                            faviconPath={scope.representative.faviconPath}
+                            projectIcon={scope.representative.projectIcon}
+                            size={20}
+                            projectTitle={scope.representative.title}
+                            workspaceRoot={scope.representative.workspaceRoot}
+                            fallbackProjects={groupIconFallbacks(
+                              scope.projects,
+                              scope.representative,
+                            )}
+                          />
+                        </View>
+                        <View className="min-w-0 flex-1">
+                          <Text className={cn("text-base leading-snug", "font-t3-bold")}>
+                            {scope.title}
+                          </Text>
+                          <Text
+                            className="text-xs leading-snug text-foreground-muted"
+                            ellipsizeMode="middle"
+                            numberOfLines={1}
+                          >
+                            {hasMultipleProjects
+                              ? gt`${plural(
+                                  { count: scope.projects.length },
+                                  {
+                                    other: part`${{ count: scope.projects.length }} workspaces`,
+                                  },
+                                )}`
+                              : selectionTarget.workspaceRoot}
+                          </Text>
+                        </View>
+                      </Pressable>
+                      {renderPinButton(scope)}
+                      <Pressable
+                        accessibilityElementsHidden
+                        importantForAccessibility="no"
+                        disabled={reservedDestinationProject !== null}
+                        onPress={() => chooseProject(selectionTarget)}
+                        className="min-h-11 justify-center pr-2"
+                      >
+                        <SymbolView
+                          name="chevron.right"
+                          size={14}
+                          tintColorClassName="accent-chevron"
+                          type="monochrome"
                         />
-                      </View>
-                      <View className="min-w-0 flex-1">
-                        <Text className={cn("text-base leading-snug", "font-t3-bold")}>
-                          {scope.title}
-                        </Text>
-                        <Text
-                          className="text-xs leading-snug text-foreground-muted"
-                          ellipsizeMode="middle"
-                          numberOfLines={1}
-                        >
-                          {hasMultipleProjects
-                            ? gt`${plural(
-                                { count: scope.projects.length },
-                                {
-                                  other: part`${{ count: scope.projects.length }} workspaces`,
-                                },
-                              )}`
-                            : selectionTarget.workspaceRoot}
-                        </Text>
-                      </View>
-                      <SymbolView
-                        name="chevron.right"
-                        size={14}
-                        tintColorClassName="accent-chevron"
-                        type="monochrome"
-                      />
-                    </Pressable>
+                      </Pressable>
+                    </View>
                   </View>
                 );
               })}

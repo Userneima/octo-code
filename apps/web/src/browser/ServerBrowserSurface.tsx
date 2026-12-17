@@ -16,6 +16,7 @@ import {
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type {
+  PreviewAnnotationSubmissionResult,
   EnvironmentId,
   PreviewStreamHostSetup,
   PreviewViewportSetting,
@@ -36,6 +37,7 @@ import {
 } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
+import { DesignPicker, type DesignPickerHandle } from "./DesignPicker";
 import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
 import { CommandBlock } from "~/components/CommandBlock";
 import { Button } from "~/components/ui/button";
@@ -197,6 +199,7 @@ export function ServerBrowserSurface(props: {
   readonly threadId: string;
   readonly tabId: string;
   readonly visible: boolean;
+  readonly onDesignPick?: ((result: PreviewAnnotationSubmissionResult | null) => void) | undefined;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
@@ -213,6 +216,7 @@ export function ServerBrowserSurface(props: {
     threadId,
     tabId,
     visible,
+    onDesignPick,
     followSize = true,
     controlPosition = "top",
     onFirstFrame,
@@ -226,6 +230,8 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const paintedFrame = useRef(0);
+  const pickerRef = useRef<DesignPickerHandle | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -501,6 +507,7 @@ export function ServerBrowserSurface(props: {
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
+      paintedFrame.current++;
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
       syncNoFrameTimer(true);
@@ -520,6 +527,9 @@ export function ServerBrowserSurface(props: {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
+        },
+        onDesignPick: (result) => {
+          if (controlRef.current?.controller === "you") pickerRef.current?.receive(result);
         },
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
@@ -976,6 +986,21 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
+        {visible &&
+        !pdfUrl &&
+        control?.controller === "you" &&
+        control.designPick &&
+        onDesignPick ? (
+          <DesignPicker
+            ref={pickerRef}
+            paintedFrame={paintedFrame}
+            canvasRef={canvasRef}
+            viewportRef={viewportRef}
+            pagePoint={pagePoint}
+            send={send}
+            finish={onDesignPick}
+          />
+        ) : null}
         {!pdfUrl && agentCursor && control?.controller !== "you" ? (
           <AgentCursorMark
             {...agentCursor}

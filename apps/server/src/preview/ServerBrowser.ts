@@ -12,6 +12,7 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
+  type PreviewStreamDesignPick,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
@@ -92,6 +93,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
+import { pickDesignElement } from "./DesignPick.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -324,6 +326,7 @@ export type ServerBrowserViewerOutput =
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
       readonly _tag: "control";
+      readonly designPick?: boolean;
       readonly canOperate: boolean;
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
@@ -341,6 +344,7 @@ export type ServerBrowserViewerOutput =
       readonly y: number;
       readonly editable: boolean;
     }
+  | ({ readonly _tag: "designPick" } & PreviewStreamDesignPick)
   | { readonly _tag: "clipboard"; readonly text: string }
   | {
       readonly _tag: "pointer";
@@ -893,6 +897,7 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers)
       viewer.push({
         _tag: "control",
+        designPick: true,
         canOperate: viewer.canOperate,
         controller:
           tab.control.controller === viewer.id
@@ -3708,6 +3713,36 @@ const make = Effect.gen(function* () {
         releaseSelectHandle(viewer, session, offer.objectId);
         return;
       }
+      case "designPick": {
+        const generation = tab.navigationGeneration;
+        const pick = await pickDesignElement(session, message, (rect) =>
+          withCaptureLock(tab, async () => {
+            if (
+              tab.dialog ||
+              tab.navigationGeneration !== generation ||
+              tab.control.controller !== viewer.id
+            )
+              return null;
+            const png = await tab.page.screenshot({
+              clip: rect,
+              type: "png",
+              scale: "css",
+              caret: "initial",
+              timeout: 1500,
+            });
+            if (png.length > 2_000_000) return null;
+            return {
+              dataUrl: "data:image/png;base64," + png.toString("base64"),
+              width: png.readUInt32BE(16),
+              height: png.readUInt32BE(20),
+              cropRect: rect,
+            };
+          }),
+        );
+        if (pick && tab.navigationGeneration === generation && tab.control.controller === viewer.id)
+          viewer.push({ _tag: "designPick", ...pick });
+        return;
+      }
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
@@ -4101,6 +4136,8 @@ const make = Effect.gen(function* () {
                   message,
                   dispatch,
                 );
+              } else if (message.type === "designPick" && message.detail === false) {
+                await tab.control.humanLatest(viewer.id, "designPick", message, dispatch);
               } else if (message.type === "wheel") {
                 // A reversal stays separate so scrolling clamped at an edge behaves as if unmerged.
                 await tab.control.humanLatest(

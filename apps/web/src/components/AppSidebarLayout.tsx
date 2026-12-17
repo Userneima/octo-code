@@ -1,3 +1,5 @@
+import { AgentDialogsHost } from "./agents/AgentDialogsHost";
+import { useThreadSplit } from "../threadSplitStore";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -426,6 +428,7 @@ export function AppSidebarLayout({
   children: ReactNode;
   showSidebar?: boolean;
 }) {
+  const splitOpen = useThreadSplit((state) => state.pair !== null);
   const gt = useGT();
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
@@ -487,6 +490,7 @@ export function AppSidebarLayout({
             <Sidebar
               side="left"
               collapsible="offcanvas"
+              peekOnHover={splitOpen}
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
@@ -509,6 +513,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <AgentDialogsHost />
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

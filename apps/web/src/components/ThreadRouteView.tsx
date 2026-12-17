@@ -6,8 +6,22 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
+import {
+  useThreadSplit,
+  closeSplit,
+  routeSplit,
+  opposite,
+  splitQuery,
+  SplitPaneContext,
+  useSplitPane,
+  type Side,
+} from "../threadSplitStore";
+import { cn } from "../lib/utils";
+import { SplitControls } from "./chat/ChatHeader";
 import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
@@ -69,19 +83,95 @@ export function useThreadLoadFailure(
   return next?.error ?? null;
 }
 
+type ViewProps = { target: ThreadRouteTarget; background?: boolean };
+
+export function ThreadRouteView({ target, background = false }: ViewProps) {
+  const navigate = useNavigate();
+  const wide = useMediaQuery(splitQuery);
+  const { pair: stored, single, drop } = useThreadSplit();
+  const pair =
+    stored && wide && target.kind === "server" ? routeSplit(stored, target.threadRef) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expose the router's committed pane to the sidebar and its drag sensor
+  useLayoutEffect(() => {
+    if (pair !== stored) {
+      if (pair) useThreadSplit.setState({ pair });
+      else closeSplit(stored?.active);
+    }
+  }, [pair, stored]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sidebar outlives the thread routes
+  useLayoutEffect(() => () => closeSplit(), []);
+  const sides: Side[] = pair ? ["left", "right"] : [stored?.active ?? single];
+  return sides.map((side) => {
+    const passive = !!pair && side !== pair.active;
+    const focus = (next: Side) => {
+      if (!pair || next === pair.active) return Promise.resolve();
+      return navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(pair[next]),
+        replace: true,
+      });
+    };
+    const pane = pair
+      ? {
+          side,
+          passive,
+          maximized: pair.maximized,
+          close: () => {
+            const keep = opposite(side);
+            if (passive) closeSplit(keep);
+            else
+              void focus(keep).then(() => {
+                if (useThreadSplit.getState().pair?.active === keep) closeSplit(keep);
+              });
+          },
+          toggle: () => {
+            useThreadSplit.setState({ pair: { ...pair, maximized: !pair.maximized } });
+            void focus(side);
+          },
+        }
+      : null;
+    return (
+      <SplitPaneContext key={side} value={pane}>
+        <ThreadPane
+          target={pair && passive ? { kind: "server", threadRef: pair[side] } : target}
+          background={background}
+          side={side}
+          highlight={drop !== null && (!pair || pair.maximized || drop === side)}
+          activate={() => {
+            void focus(side);
+          }}
+        />
+      </SplitPaneContext>
+    );
+  });
+}
+
 /**
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
  * layout, since an element only survives a route swap when the same parent renders it. Draft
  * promotion runs in the draft store; this only follows the redirect it leaves behind.
  * `background` keeps the thread mounted, inert and in place under Settings or Usage.
  */
-export function ThreadRouteView({
+function ThreadPane({
   target,
   background = false,
-}: {
-  target: ThreadRouteTarget;
-  background?: boolean;
-}) {
+  side,
+  highlight,
+  activate,
+}: ViewProps & { side: Side; highlight: boolean; activate: () => void }) {
+  const pane = useSplitPane();
+  const globalComposer = useComposerHandleContext();
+  const passive = pane?.passive ?? false;
+  const hidden = !!pane?.maximized && passive;
+  const activatePane = (event: React.SyntheticEvent) => {
+    if (
+      passive &&
+      !background &&
+      !hidden &&
+      !(event.target as Element).closest("[data-split-controls]")
+    )
+      activate();
+  };
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
   const navigating = useRouterState({ select: (state) => state.isLoading });
@@ -179,11 +269,11 @@ export function ThreadRouteView({
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
       // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (!background && !navigating) {
+      if (!background && !passive && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
+  }, [passive, background, bootstrapComplete, navigate, navigating, renderState, target]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -259,15 +349,45 @@ export function ThreadRouteView({
     );
   }
 
+  const gone = passive && (redirect !== null || (bootstrapComplete && renderState === "missing"));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release an unavailable companion without redirecting the focused route
+  useEffect(() => {
+    if (gone) closeSplit(opposite(side));
+  }, [gone, side]);
   return (
     <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-      inert={background}
+      className={cn("h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh", hidden && "hidden")}
+      data-thread-pane={side}
+      data-pane-active={!passive}
+      inert={background || hidden}
+      onPointerDownCapture={activatePane}
+      onFocusCapture={activatePane}
     >
-      <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-      </BackgroundThreadContext>
-      {background ? null : redirect}
+      <ComposerHandleContext value={passive ? null : globalComposer}>
+        <BackgroundThreadContext value={background || passive}>
+          <HiddenThreadContext value={background || hidden}>{view}</HiddenThreadContext>
+        </BackgroundThreadContext>
+      </ComposerHandleContext>
+      {pane && !pane.maximized && side === "right" ? (
+        <div className="pointer-events-none absolute inset-y-0 left-0 z-30 w-px bg-border" />
+      ) : null}
+      {pane && !pane.maximized && !passive ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-primary/50" />
+      ) : null}
+      {pane && (renderState === "unreachable" || loadFailure !== null || view === null) ? (
+        <div className="absolute top-2 left-1/2 z-30 -translate-x-1/2">
+          <SplitControls />
+        </div>
+      ) : null}
+      {highlight ? (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-1 z-40 rounded-lg border-2 border-primary/50 bg-primary/10",
+            (!pane || pane.maximized) && "left-1/2",
+          )}
+        />
+      ) : null}
+      {background || passive ? null : redirect}
     </SidebarInset>
   );
 }

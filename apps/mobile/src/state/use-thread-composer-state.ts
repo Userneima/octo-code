@@ -5,7 +5,11 @@ import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
+import {
+  compactBeforeSendTokens,
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
@@ -489,6 +493,18 @@ export function useThreadComposerState(input: {
           now,
         })
       : null;
+  const contextWindow = (() => {
+    const projection = selectedThreadProjection?.projection;
+    if (projection == null) return null;
+    const providerThread = projection.providerThreads.find(
+      (thread) => thread.id === projection.thread.activeProviderThreadId,
+    );
+    return deriveLatestContextWindowSnapshot(
+      selectedThreadVisibleTurnItems,
+      latestProviderTurnTokenUsage(projection.providerTurns, projection, providerThread),
+      providerThread,
+    );
+  })();
   const nowMinuteMs = useNowMinuteMs();
   const compactTokens =
     selectedDraft.freshContext === true
@@ -1073,6 +1089,7 @@ export function useThreadComposerState(input: {
     ),
     providerSubagentStatus,
     isCompacting,
+    contextWindow,
     compactBeforeSend:
       compactTokens === null || selectedThreadKey === null
         ? null
@@ -1102,12 +1119,15 @@ export function useThreadComposerState(input: {
     onPickDraftMedia,
     onPickDraftFiles,
     onNativePasteImages,
-    onAttachPreviewFile: async (loadFile: Parameters<typeof onAttachPreviewFile>[0]) => {
+    onAttachPreviewFile: async (
+      loadFile: Parameters<typeof onAttachPreviewFile>[0],
+      citation?: string,
+    ) => {
       if (selectedThreadKey !== null && isQueuedRunEditSaving(selectedThreadKey)) {
         Dialog.alert(m(msg("Could not attach photo or video")), m(msg("Try again.")));
         return;
       }
-      await onAttachPreviewFile(loadFile);
+      await onAttachPreviewFile(loadFile, citation);
     },
     onNativePasteText,
     onRemoveDraftImage,

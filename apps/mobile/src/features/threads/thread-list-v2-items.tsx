@@ -28,7 +28,13 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  isGroupedThreadLineage,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import {
@@ -93,6 +99,8 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+import { useProjectPinToggle } from "./useProjectPinToggle";
+import type { ProjectFolderOrdering } from "./useThreadListV2";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -537,9 +545,12 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   readonly onToggle: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
+  /** Present when the folder keeps a manual order; restores latest-message order. */
+  readonly onResetOrder?: ((folderKey: string) => void) | undefined;
+  readonly folderOrdering?: ProjectFolderOrdering | null | undefined;
 }) {
   const gt = useGT();
-  const { scope, targetProject, onNewThreadInProject } = props;
+  const { scope, targetProject, onNewThreadInProject, onResetOrder, folderOrdering } = props;
   const project = scope.representative;
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
@@ -554,44 +565,133 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
           : props.dot === "working"
             ? gt`${{ project: scope.title }}, working`
             : scope.title;
+  const projectPin = useProjectPinToggle(scope.projects);
+  const canPin = projectPin.canToggle(scope.projects) && !scope.archived;
+  const menuActions: MenuAction[] = [
+    ...(canPin
+      ? [
+          scope.pinned
+            ? { id: "unpin", title: gt`Unpin ${{ title: scope.title }}`, image: "pin.slash" }
+            : { id: "pin", title: gt`Pin ${{ title: scope.title }}`, image: "pin" },
+        ]
+      : []),
+    ...(onResetOrder
+      ? [{ id: "sort-latest", title: gt`Sort by latest message`, image: "arrow.up.arrow.down" }]
+      : []),
+    ...(folderOrdering
+      ? [
+          {
+            id: "folder-move-up",
+            title: gt`Move up`,
+            image: "arrow.up",
+            attributes: { disabled: !folderOrdering.availability(scope.key).canMoveUp },
+          },
+          {
+            id: "folder-move-down",
+            title: gt`Move down`,
+            image: "arrow.down",
+            attributes: { disabled: !folderOrdering.availability(scope.key).canMoveDown },
+          },
+          ...(folderOrdering.reset
+            ? [
+                {
+                  id: "folder-order-reset",
+                  title: gt`Sort projects by recent activity`,
+                  image: "clock.arrow.circlepath",
+                },
+              ]
+            : []),
+        ]
+      : []),
+  ];
+  const handleMenuAction = ({ nativeEvent }: { nativeEvent: { event: string } }) => {
+    if (nativeEvent.event === "pin" || nativeEvent.event === "unpin") {
+      if (projectPin.pendingKey === null) {
+        void projectPin.toggle(scope.key, scope.projects, nativeEvent.event === "pin");
+      }
+    } else if (nativeEvent.event === "folder-move-up") {
+      folderOrdering?.move(scope.key, "up");
+    } else if (nativeEvent.event === "folder-move-down") {
+      folderOrdering?.move(scope.key, "down");
+    } else if (nativeEvent.event === "folder-order-reset") {
+      folderOrdering?.reset?.();
+    } else if (nativeEvent.event === "sort-latest" && onResetOrder) {
+      Dialog.confirm({
+        title: gt`Sort ${{ project: scope.title }} by latest message?`,
+        message: gt`Threads you moved go back to latest-message order.`,
+        confirmText: gt`Sort by latest message`,
+        onConfirm: () => onResetOrder(scope.key),
+      });
+    }
+  };
+  const header = (
+    <Pressable
+      accessibilityLabel={folderLabel}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+      className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
+      disabled={props.disabled}
+      onPress={() => props.onToggle(scope.key)}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <ProjectFavicon
+        environmentId={project.environmentId}
+        faviconPath={project.faviconPath}
+        projectIcon={project.projectIcon}
+        size={20}
+        projectTitle={project.title}
+        workspaceRoot={project.workspaceRoot}
+        fallbackProjects={groupIconFallbacks(scope.projects, project)}
+      />
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-base font-t3-medium",
+          sidebarPane ? "text-drawer-foreground" : "text-foreground",
+        )}
+        numberOfLines={1}
+      >
+        {scope.title}
+      </Text>
+      {props.dot ? (
+        <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
+      ) : null}
+      {props.collapsed && props.hiddenCount > 0 ? (
+        <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>{props.hiddenCount}</Text>
+      ) : null}
+    </Pressable>
+  );
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
-      <Pressable
-        accessibilityLabel={folderLabel}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
-        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
-        disabled={props.disabled}
-        onPress={() => props.onToggle(scope.key)}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-      >
-        <ProjectFavicon
-          environmentId={project.environmentId}
-          faviconPath={project.faviconPath}
-          projectIcon={project.projectIcon}
-          size={20}
-          projectTitle={project.title}
-          workspaceRoot={project.workspaceRoot}
-          fallbackProjects={groupIconFallbacks(scope.projects, project)}
-        />
-        <Text
-          className={cn(
-            "min-w-0 flex-1 text-base font-t3-medium",
-            sidebarPane ? "text-drawer-foreground" : "text-foreground",
-          )}
-          numberOfLines={1}
+      {menuActions.length > 0 && !props.disabled ? (
+        <Menu
+          actions={menuActions}
+          onPressAction={handleMenuAction}
+          shouldOpenOnLongPress
+          style={{ flex: 1, minWidth: 0 }}
         >
-          {scope.title}
-        </Text>
-        {props.dot ? (
-          <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
-        ) : null}
-        {props.collapsed && props.hiddenCount > 0 ? (
-          <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
-            {props.hiddenCount}
-          </Text>
-        ) : null}
-      </Pressable>
+          {header}
+        </Menu>
+      ) : (
+        header
+      )}
+      {canPin && !props.disabled ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            scope.pinned ? gt`Unpin ${{ title: scope.title }}` : gt`Pin ${{ title: scope.title }}`
+          }
+          disabled={projectPin.pendingKey !== null}
+          className="h-10 w-10 items-center justify-center"
+          onPress={() => void projectPin.toggle(scope.key, scope.projects, !scope.pinned)}
+        >
+          <SymbolView
+            name={scope.pinned ? "pin.slash" : "pin"}
+            size={14}
+            tintColorClassName={scope.pinned ? "accent-foreground" : mutedTint}
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
@@ -675,6 +775,9 @@ export function renderThreadListV2ProjectFolderRow(input: {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
+  readonly arrangedKeys: ReadonlySet<string>;
+  readonly onResetFolderOrder: (folderKey: string) => void;
+  readonly folderOrdering?: ProjectFolderOrdering | null;
   readonly pane: "screen" | "sidebar";
 }) {
   if (input.item.type === "v2-project-folder-more") {
@@ -700,6 +803,8 @@ export function renderThreadListV2ProjectFolderRow(input: {
       onToggle={input.onToggle}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
+      onResetOrder={input.arrangedKeys.has(scope.key) ? input.onResetFolderOrder : undefined}
+      folderOrdering={input.folderOrdering}
       pane={input.pane}
     />
   );
@@ -1138,6 +1243,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
+  /** Fork: indent levels for a thread grouped under another one. */
+  readonly groupDepth?: number;
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const metrics = useThreadRowMetrics();
@@ -1272,6 +1379,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const setThreadGroupParent = useAtomCommand(threadEnvironment.setLineageParent, {
+    reportFailure: false,
+  });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
       onToggleMultiSelect?.(thread);
@@ -1309,6 +1419,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(thread.handoff) &&
     thread.archivedAt === null;
+  // Fork: grouping is display-only; real subagents and side chats cannot join a group.
+  const canGroup =
+    canOperateThread &&
+    !props.preview &&
+    thread.archivedAt === null &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    thread.lineage.sideChat !== true;
+  const grouped = isGroupedThreadLineage(thread.lineage);
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
     if (issueCount === 1 && firstIssue) {
@@ -1536,6 +1654,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...(canGroup
+        ? [
+            { id: "group-under", title: gt`Group under…`, image: "square.stack.3d.up" },
+            ...(grouped
+              ? [
+                  {
+                    id: "ungroup",
+                    title: gt`Remove from group`,
+                    image: "arrow.uturn.backward",
+                  },
+                ]
+              : []),
+          ]
+        : []),
       ...(canContinueElsewhere
         ? [
             {
@@ -1629,6 +1761,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
+    canGroup,
+    grouped,
     onStartMultiSelect,
     thread.runtime,
     canUnsettle,
@@ -1697,6 +1831,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           mode: "project",
         });
       }
+      if (nativeEvent.event === "group-under") {
+        navigation.navigate("ThreadGroup", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "ungroup") {
+        void setThreadGroupParent({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, parentThreadId: null },
+        }).then((result) => {
+          if (result._tag === "Failure") {
+            Dialog.alert(
+              gt`Could not remove thread from its group`,
+              errorDisplayMessage(squashAtomCommandFailure(result), m) ?? "",
+            );
+          }
+        });
+      }
       if (nativeEvent.event === "continue-elsewhere") {
         navigation.navigate("ThreadHandoff", {
           environmentId: thread.environmentId,
@@ -1744,6 +1897,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleUnsettle,
       handleUnsnooze,
       markThreadUnread,
+      setThreadGroupParent,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,
@@ -2207,6 +2361,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+          {inFolder && rowItemContent.agents
+            ? threadRowItemNode(
+                { id: "agents", form: null, key: "agents" },
+                { ...rowItemContent, agents: { ...rowItemContent.agents, nameLabel: null } },
+              )
+            : null}
           {inFolder && statusNode ? (
             fadeCard ? (
               <View className="opacity-55">{statusNode}</View>
@@ -2252,11 +2412,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
+  const groupIndent = props.groupDepth ? { marginLeft: props.groupDepth * 20 } : null;
   if (props.preview || selectionMode || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={[rowAppearance.swipeContainerStyle, groupIndent]}>{rowContent(() => {})}</View>
+    );
 
   return (
-    <View collapsable={false}>
+    <View collapsable={false} style={groupIndent}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}

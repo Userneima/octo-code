@@ -755,13 +755,36 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+  const archiveIdleSubagents = Effect.fn("ThreadSettlementServiceV2.archiveIdleSubagents")(
+    function* () {
+      const candidates = yield* projections.getSubagentArchiveCandidates(yield* DateTime.now);
+      for (const candidate of candidates) {
+        yield* Effect.gen(function* () {
+          const { threadId } = candidate;
+          const uuid = yield* random.uuidV4();
+          yield* orchestrator.archiveIdleSubagent({
+            ...candidate,
+            terminalBusy: terminals.hasActiveSubprocess({ threadId, forArchive: true }),
+            commandId: CommandId.make(`server:auto-archive:${threadId}:${uuid}`),
+          });
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Subagent archive deferred", { threadId: candidate.threadId, cause }),
+          ),
+        );
+      }
+    },
+  );
   let fullSweepPending = false;
   // A thread that just stopped must not wait behind a full sweep or another thread's host
   // reads: clients hold it in Working only briefly, so a late settle makes it appear and then vanish.
   const fullSweeps = yield* makeDrainableWorker(() => {
     // Clear at the start so events during this sweep can request one follow-up.
     fullSweepPending = false;
-    return runSweep(null);
+    return archiveIdleSubagents().pipe(
+      Effect.catch((cause) => Effect.logWarning("Subagent archive sweep failed", { cause })),
+      Effect.andThen(runSweep(null)),
+    );
   });
   const enqueueFullSweep = () =>
     Effect.suspend(() => {

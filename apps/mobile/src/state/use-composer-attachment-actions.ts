@@ -23,6 +23,7 @@ import {
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftSnapshot,
+  insertComposerDraftText,
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -136,7 +137,7 @@ export function useComposerAttachmentActions(props: {
       }
     });
   };
-  const onAttachPreviewFile: AttachPreviewFile = async (loadFile) => {
+  const onAttachPreviewFile: AttachPreviewFile = async (loadFile, citation) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
@@ -173,6 +174,11 @@ export function useComposerAttachmentActions(props: {
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)
         report(m(msg("Could not attach photo or video")), result.error, rejected);
+      if (citation && !signal.aborted && !rejected && result.attachments.length > 0) {
+        const at = captureComposerDraftInsertion(key);
+        const leading = /\S$/.test(at.text.slice(0, at.start)) ? " " : "";
+        insertComposerDraftText(key, leading + citation, at);
+      }
     });
   };
   const onNativePasteText = async (paste: ComposerTextPaste) => {

@@ -2,6 +2,7 @@ import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access"
 import type { PreviewStreamHostSetup } from "@t3tools/contracts";
 import type {
   PreviewStreamControl,
+  PreviewStreamDesignPick,
   PreviewStreamDownload,
   PreviewStreamFileChooser,
   PreviewStreamSelectMenu,
@@ -23,6 +24,11 @@ export interface PreviewStreamConfiguration {
 }
 
 export type PreviewStreamMessage =
+  | {
+      readonly type: "pick";
+      readonly requestId: string;
+      readonly result: PreviewStreamDesignPick | null;
+    }
   | ({ readonly type: "control" } & PreviewStreamControl)
   | {
       readonly type: "status";

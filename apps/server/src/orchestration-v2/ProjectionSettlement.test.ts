@@ -469,6 +469,36 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
   }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect("archives only inactive subagents past seven days or under an archived parent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* createThread("active-parent");
+    const archived = yield* createThread("archived-parent", { archivedAt: now });
+    const child = (name: string, parentId: ThreadId, updatedAt = now) =>
+      createThread(name, {
+        lineage: {
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+          rootThreadId: parentId,
+        },
+        updatedAt,
+      });
+    const stale = yield* child("stale", parent, old);
+    const recent = yield* child("recent", archived);
+    yield* child("boundary", parent, DateTime.subtract(now, { days: 7 }));
+    yield* child("fresh", parent);
+    const queued = yield* child("queued", archived);
+    yield* createRun(queued, "queued");
+    yield* createThread("fork", {
+      lineage: { parentThreadId: archived, relationshipToParent: "fork", rootThreadId: archived },
+    });
+    assert.deepEqual(
+      new Set((yield* store.getSubagentArchiveCandidates(now)).map((row) => row.threadId)),
+      new Set([stale, recent]),
+    );
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect("sql: a finished subagent waits for its active parent to hold the result", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

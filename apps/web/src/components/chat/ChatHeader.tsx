@@ -1,3 +1,5 @@
+import { openAgentProfileDialog, useAgentForThread } from "../../agents/useAgents";
+import { AgentAvatar } from "../agents/AgentIcon";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -16,7 +18,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { useSplitPane } from "../../threadSplitStore";
+import { Button } from "../ui/button";
+import {
+  FileTextIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  Settings2Icon,
+  XIcon,
+  ChevronDownIcon,
+} from "lucide-react";
 import {
   memo,
   useEffect,
@@ -93,6 +104,7 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const split = useSplitPane();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -105,6 +117,10 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const activeAgent = useAgentForThread(
+    isServerThread ? activeThreadEnvironmentId : null,
+    isServerThread ? activeThreadId : null,
+  );
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -166,7 +182,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Text and font changes can resize the breadcrumb without resizing its list.
     activeProjectName,
     activeThreadTitle,
     parentThreadLink,
@@ -226,6 +242,12 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
   });
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (
+      split &&
+      event.detail > 0 &&
+      !(event.target as Element).closest("[data-thread-title-chevron]")
+    )
+      return;
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     openMenu({ x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
@@ -235,7 +257,8 @@ export const ChatHeader = memo(function ChatHeader({
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
     closeMenu();
-    startRename();
+    if (split) split.toggle();
+    else startRename();
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
@@ -275,7 +298,13 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        split?.side === "left" && !split.maximized
+          ? null
+          : rightPanelOpen
+            ? "pr-10"
+            : activeAgent
+              ? "pr-32"
+              : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -283,7 +312,21 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeAgent ? (
+          <>
+            <WorkspaceBreadcrumbItem className="shrink">
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
+                <AgentAvatar icon={activeAgent.icon} size="xs" />
+                <WorkspaceBreadcrumbText>
+                  <T>Agents</T>
+                </WorkspaceBreadcrumbText>
+              </span>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbSeparator>
+          </>
+        ) : activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               <SharedTooltipTrigger
@@ -380,7 +423,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
-                  onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+                  onDoubleClick={split || canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
@@ -409,6 +452,11 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && activeAgent ? (
+            <Badge variant="secondary" size="sm">
+              {`@${activeAgent.handle}`}
+            </Badge>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}
@@ -428,8 +476,67 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {activeAgent ? (
+        <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() =>
+              openAgentProfileDialog(activeThreadEnvironmentId, activeAgent.id, "soul")
+            }
+          >
+            <FileTextIcon className="size-3.5" />
+            <span className="hidden sm:inline">
+              <T>SOUL & memory</T>
+            </span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={gt`Agent settings`}
+            title={gt`Agent settings`}
+            onClick={() =>
+              openAgentProfileDialog(activeThreadEnvironmentId, activeAgent.id, "settings")
+            }
+          >
+            <Settings2Icon className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
       {isServerThread ? <ThreadPinsIndicator threadRef={activeThreadRef} /> : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      <SplitControls />
     </div>
   );
 });
+
+export function SplitControls() {
+  const gt = useGT();
+  const split = useSplitPane();
+  const toggleLabel = split?.maximized ? gt`Restore split view` : gt`Maximize conversation`;
+  return split ? (
+    <div
+      className="flex shrink-0 items-center text-muted-foreground [-webkit-app-region:no-drag]"
+      data-split-controls
+    >
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        onClick={split.toggle}
+      >
+        {split.maximized ? <Minimize2Icon /> : <Maximize2Icon />}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label={gt`Close pane`}
+        title={gt`Close pane`}
+        onClick={split.close}
+      >
+        <XIcon />
+      </Button>
+    </div>
+  ) : null;
+}

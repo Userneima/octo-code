@@ -9,6 +9,8 @@ export type AttachPreviewFile = (
     readonly mimeType: string;
     readonly dispose: () => void;
   } | null>,
+  /** Text placed after the attached image, such as a video frame's source and timestamp. */
+  citation?: string,
 ) => Promise<void>;
 
 export type MediaActionsSource = {

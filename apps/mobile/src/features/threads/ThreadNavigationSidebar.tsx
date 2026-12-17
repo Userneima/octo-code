@@ -1,3 +1,5 @@
+import { AgentShelf } from "../home/AgentShelf";
+import { folderAwareMove } from "./folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -197,6 +199,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     unpinThread,
     setThreadAutoSettle,
     moveThread,
+    moveFolderThread,
     renameThread,
     regenerateThreadTitle,
   } = threadListActions;
@@ -321,6 +324,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    arrangedProjectFolderKeys,
+    setProjectFolderArranged,
+    projectFolderOrder,
+    projectFoldersByActivity,
+    setProjectFolderOrder,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -328,6 +336,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
+    folderOrderingFor,
     scopeByKey: folderScopeByKey,
     preferredProjectKey: preferredFolderProjectKey,
     toggleShowAll: toggleProjectFolderShowAll,
@@ -338,7 +347,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threads: launchingThreads,
     filterScope: selectedProjectScope,
     collapsedKeys: collapsedProjectFolderKeys,
+    arrangedKeys: arrangedProjectFolderKeys,
     selectedThreadKey,
+    savedOrder: projectFolderOrder,
+    onSaveOrder: setProjectFolderOrder,
+    byActivity: projectFoldersByActivity,
   });
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -390,6 +403,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+  });
+  const handleMoveThread = folderAwareMove({
+    move: moveThread,
+    moveInFolder: moveFolderThread,
+    folders: threadListV2Layout.projectFolders,
+    arrangedKeys: arrangedProjectFolderKeys,
+    setArranged: setProjectFolderArranged,
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
     item.type === "v2-thread" ? [item.item.thread] : [],
@@ -590,6 +610,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
+            groupDepth={item.item.groupDepth ?? 0}
             hasQueuedMessages={item.hasQueuedMessages}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
@@ -658,7 +679,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPinThread={pinThread}
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
+            onMoveThread={handleMoveThread}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}
@@ -678,6 +699,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onNewThreadInProject,
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
+          arrangedKeys: arrangedProjectFolderKeys,
+          onResetFolderOrder: (folderKey) => setProjectFolderArranged(folderKey, false),
+          folderOrdering: folderOrderingFor(
+            threadListV2Layout.projectFolders?.map((folder) => folder.key) ?? [],
+          ),
           pane: "sidebar",
         });
       case "v2-working-shelf":
@@ -760,6 +786,21 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
+  const agentShelf =
+    !selectionMode && !props.searchQuery && !selectedProjectKey ? (
+      <>
+        {environments
+          .filter((env) => searchEnvironmentIds.includes(env.environmentId))
+          .map((env) => (
+            <AgentShelf
+              key={env.environmentId}
+              environmentId={env.environmentId}
+              label={searchEnvironmentIds.length > 1 ? env.label : ""}
+              onOpenThread={props.onOpenThread}
+            />
+          ))}
+      </>
+    ) : null;
   const listEmpty = (
     <View>
       <Text
@@ -838,6 +879,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={agentShelf}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -901,6 +943,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={agentShelf}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

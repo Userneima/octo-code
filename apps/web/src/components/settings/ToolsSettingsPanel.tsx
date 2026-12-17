@@ -941,6 +941,11 @@ function AgentMcpServerRows({
                   command={server.transport?.type === "stdio"}
                   dimmed={quiet}
                 />
+                {server.codexHealth &&
+                !Object.hasOwn(configs, server.name) &&
+                (shown === "all" || shown === "codex") ? (
+                  <CodexHealth health={server.codexHealth} />
+                ) : null}
               </div>
 
               <div className="col-start-1 row-start-2 min-w-0 @min-[42rem]/tools-table:col-start-2 @min-[42rem]/tools-table:row-start-1">
@@ -1012,7 +1017,34 @@ function AgentMcpServerRows({
         })}
       </div>
     </div>,
-    filter,
+    <div className="flex items-center gap-2">
+      {filter}
+      <Button size="sm" variant="outline" onClick={() => query.refresh()}>{gt`Refresh`}</Button>
+    </div>,
+  );
+}
+
+function CodexHealth({ health }: { health: NonNullable<AgentMcpServer["codexHealth"]> }) {
+  const gt = useGT();
+  const label = {
+    starting: gt`Connecting…`,
+    ready: gt`Connected`,
+    auth: gt`Sign in`,
+    failed: gt`Connection failed`,
+    timeout: gt`Connection timed out`,
+    disconnected: gt`Connection lost`,
+    retrying: gt`Retrying…`,
+    cancelled: gt`Cancelled`,
+  }[health.state];
+  return (
+    <div className="text-xs text-muted-foreground wrap-anywhere">
+      <div>Codex · {label}</div>
+      {health.lastSuccess !== undefined ? (
+        <div>
+          {gt`Last connected`} · {new Date(health.lastSuccess).toLocaleString()}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

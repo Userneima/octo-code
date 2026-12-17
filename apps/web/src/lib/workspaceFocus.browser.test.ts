@@ -131,6 +131,18 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("returns focus to the active conversation when the floating sidebar closes", async () => {
+    using fixture = setup();
+    const left = fixture.append('<main data-thread-pane="left" data-pane-active="false"></main>');
+    const right = fixture.append('<main data-thread-pane="right" data-pane-active="true"></main>');
+    fixture.area("composer", 2, left);
+    const active = fixture.area("composer", 2, right);
+    const sidebar = fixture.area("sidebar", 0);
+    sidebar.button.focus();
+    sidebar.element.inert = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(active.button));
+  });
+
   it("focuses a side chat's message input when the panel opens on it", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);

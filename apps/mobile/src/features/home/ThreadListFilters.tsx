@@ -37,35 +37,38 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
-      <ListFilterMenu
-        label={selectedEnvironment?.label ?? gt`All environments`}
-        accessibilityLabel={gt`Filter threads by environment`}
-        active={selectedEnvironment !== undefined}
-        actions={[
-          {
-            id: "all",
-            title: gt`All environments`,
-            state: props.selectedEnvironmentId === null ? "on" : "off",
-          },
-          ...props.environments.map((environment) => ({
-            id: JSON.stringify(environment.environmentId),
-            title: environment.label,
-            state:
-              environment.environmentId === props.selectedEnvironmentId
-                ? ("on" as const)
-                : ("off" as const),
-          })),
-        ]}
-        onSelect={(id) => {
-          if (id === "all") props.onEnvironmentChange(null);
-          else {
-            const environment = props.environments.find(
-              (candidate) => JSON.stringify(candidate.environmentId) === id,
-            );
-            if (environment) props.onEnvironmentChange(environment.environmentId);
-          }
-        }}
-      />
+      {/* A single machine has nothing to filter by; a stale selection keeps the pill so it can be cleared. */}
+      {props.environments.length > 1 || selectedEnvironment !== undefined ? (
+        <ListFilterMenu
+          label={selectedEnvironment?.label ?? gt`All environments`}
+          accessibilityLabel={gt`Filter threads by environment`}
+          active={selectedEnvironment !== undefined}
+          actions={[
+            {
+              id: "all",
+              title: gt`All environments`,
+              state: props.selectedEnvironmentId === null ? "on" : "off",
+            },
+            ...props.environments.map((environment) => ({
+              id: JSON.stringify(environment.environmentId),
+              title: environment.label,
+              state:
+                environment.environmentId === props.selectedEnvironmentId
+                  ? ("on" as const)
+                  : ("off" as const),
+            })),
+          ]}
+          onSelect={(id) => {
+            if (id === "all") props.onEnvironmentChange(null);
+            else {
+              const environment = props.environments.find(
+                (candidate) => JSON.stringify(candidate.environmentId) === id,
+              );
+              if (environment) props.onEnvironmentChange(environment.environmentId);
+            }
+          }}
+        />
+      ) : null}
       <ListFilterMenu
         label={selectedProject?.label ?? gt`All projects`}
         accessibilityLabel={gt`Filter threads by project`}

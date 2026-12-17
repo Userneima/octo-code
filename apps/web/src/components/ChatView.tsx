@@ -1,3 +1,4 @@
+import { VideoFrameContext } from "./media/VideoFrameCitation";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -157,6 +158,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSplitPane } from "../threadSplitStore";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -332,6 +334,8 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { AgentHomeHero } from "./agents/AgentHomeHero";
+import { useAgentForThread } from "../agents/useAgents";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -420,7 +424,6 @@ import {
   hasCompactableConversation,
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
@@ -575,6 +578,9 @@ export default function ChatView(props: ChatViewProps) {
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
+  const backgroundThread = use(BackgroundThreadContext);
+  const splitPane = useSplitPane();
+  const passive = !!splitPane?.passive;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -648,8 +654,7 @@ export default function ChatView(props: ChatViewProps) {
           lastVisitedAt: fallbackLastVisitedAt,
         });
   const promptRef = useRef("");
-  const localComposerRef = useRef<ChatComposerHandle | null>(null);
-  const composerRef = useComposerHandleContext() ?? localComposerRef;
+  const composerRef = useRef<ChatComposerHandle | null>(null);
   const queuedRunEdit = useQueuedRunEdit({
     environmentId,
     routeThreadRef,
@@ -1274,7 +1279,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet =
+    !!splitPane || (prefersPlanSidebarSheet && rightPanelState.maximized !== true);
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -1293,7 +1299,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  const rightPanelOpen = !passive && rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -1307,7 +1313,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     panelAnimationDurationMs,
   );
-  const rightPanelPresent = rightPanelPresence.present;
+  const rightPanelPresent = !passive && rightPanelPresence.present;
   const rightPanelControlsInPanel =
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
@@ -1321,6 +1327,7 @@ export default function ChatView(props: ChatViewProps) {
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
     !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
+  const hideChatColumn = rightPanelMaximized && !shouldUsePlanSidebarSheet;
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
@@ -1910,6 +1917,24 @@ export default function ChatView(props: ChatViewProps) {
     backgroundSubmissionPending,
     hasWorktreeSetupCard: worktreeSetup !== null,
   });
+  const activeAgent = useAgentForThread(
+    isServerThread ? environmentId : null,
+    isServerThread ? threadId : null,
+  );
+  const showAgentHomeHero =
+    activeAgent !== null &&
+    isServerThread &&
+    !isDraftHeroState &&
+    !threadDetailLoading &&
+    !isWorking &&
+    timelineEntries.length === 0 &&
+    !serverThreadHistory.hasMoreHistory;
+  const insertAgentStarter = (starter: string) => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    composer.insertTextAtEnd(starter, { ensureLeadingBoundary: true });
+    scheduleComposerFocusStable();
+  };
   const {
     transitionGroupRef: draftHeroTransitionGroupRef,
     composerAnchorRef: draftHeroComposerAnchorRef,
@@ -1969,7 +1994,7 @@ export default function ChatView(props: ChatViewProps) {
     refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const backgroundThread = use(BackgroundThreadContext);
+
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -2175,8 +2200,11 @@ export default function ChatView(props: ChatViewProps) {
   const onInterruptStable = useStableCallback(onInterrupt);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
   useEffect(
-    () => (embedded ? undefined : subscribeSnapShotComposerFocus(focusComposerStable)),
-    [embedded, focusComposerStable],
+    () =>
+      embedded || backgroundThread
+        ? undefined
+        : subscribeSnapShotComposerFocus(focusComposerStable),
+    [embedded, backgroundThread, focusComposerStable],
   );
   const insertArtifactTemplate = (template: CodexArtifactTemplate) => {
     const composer = composerRef.current;
@@ -2271,7 +2299,7 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-  const detailsCardThread = embedded ? null : activeThreadRef;
+  const detailsCardThread = embedded || passive ? null : activeThreadRef;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
@@ -2466,7 +2494,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded,
+    !embedded && !splitPane,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
   );
@@ -2475,6 +2503,7 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (
       embedded ||
+      backgroundThread ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
       isMobileViewport ||
@@ -2506,6 +2535,7 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [
     activeThread?.id,
+    backgroundThread,
     embedded,
     focusComposerStable,
     isCoarsePointer,
@@ -3210,7 +3240,7 @@ export default function ChatView(props: ChatViewProps) {
     closeActiveRightPanelSurfaceStable,
   ]);
 
-  usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
+  usePasteToFocusComposer(embedded || backgroundThread ? null : activeThreadId, composerRef);
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
@@ -3478,48 +3508,74 @@ export default function ChatView(props: ChatViewProps) {
     supportsAttachmentUploads &&
     !isProviderSubagent &&
     activeThreadRef !== null;
-  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
-    const draftKey = composerRef.current?.getAttachmentTargetKey();
-    if (!canAttachPreviewFile || draftKey === undefined) return;
-    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
-    pendingDraftWork.begin(draftKey);
-    const attach = async () => {
-      const file = await readFile();
-      if (
-        currentRouteThreadKeyRef.current !== routeThreadKey ||
-        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-      )
-        return;
-      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
-        focus: false,
-      });
-      if (staging) {
-        await staging;
-        return;
-      }
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: gt`The chat isn't ready to accept input right now.`,
-      });
-    };
-    // A .finally() call, since the React Compiler cannot compile try/finally.
-    await attach()
-      .catch((error: unknown) => {
+  const onAttachPreviewFile = useStableCallback(
+    async (readFile: () => Promise<File>, citation?: string, onAttached?: () => void) => {
+      const draftKey = composerRef.current?.getAttachmentTargetKey();
+      if (!canAttachPreviewFile || draftKey === undefined) return;
+      // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+      pendingDraftWork.begin(draftKey);
+      const attach = async () => {
+        const file = await readFile();
         if (
           currentRouteThreadKeyRef.current !== routeThreadKey ||
-          composerRef.current?.getAttachmentTargetKey() !== draftKey
+          composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
         )
           return;
+        const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+          focus: false,
+        });
+        if (staging) {
+          const accepted = await staging;
+          if (!accepted || !citation) return;
+          if (
+            currentRouteThreadKeyRef.current === routeThreadKey &&
+            composerRef.current?.getAttachmentTargetKey() === draftKey
+          ) {
+            onAttached?.();
+            if (!composerRef.current?.insertTextAtEnd(citation, { ensureLeadingBoundary: true })) {
+              toastManager.add({
+                type: "error",
+                title: gt`Unable to add to chat`,
+                description: citation,
+              });
+            }
+          } else if (draftKey === composerDraftTargetKey) {
+            // Image intake can finish after navigation. Keep the time with its image in the original draft.
+            const store = useComposerDraftStore.getState();
+            const draft = store.getComposerDraft(composerDraftTarget);
+            if (draft?.images.some((image) => image.name === file.name)) {
+              store.setPrompt(
+                composerDraftTarget,
+                draft.prompt + (/\S$/.test(draft.prompt) ? " " : "") + citation,
+              );
+            }
+          }
+          return;
+        }
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: gt`The chat isn't ready to accept input right now.`,
         });
-      })
-      .finally(() => pendingDraftWork.end(draftKey));
-  });
+      };
+      // A .finally() call, since the React Compiler cannot compile try/finally.
+      await attach()
+        .catch((error: unknown) => {
+          if (
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            composerRef.current?.getAttachmentTargetKey() !== draftKey
+          )
+            return;
+          toastManager.add({
+            type: "error",
+            title: gt`Unable to add to chat`,
+            description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          });
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+    },
+  );
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });
@@ -3850,16 +3906,16 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          hideChatColumn ? "w-0 flex-none" : "flex-1",
         )}
-        data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
+        data-chat-column-maximized-away={hideChatColumn ? "true" : "false"}
         data-chat-column
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
-        inert={rightPanelMaximized}
+        inert={hideChatColumn}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {embedded ? null : (
@@ -3876,7 +3932,8 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              (splitPane?.side !== "right" || splitPane.maximized) &&
+                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -3885,7 +3942,9 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+            {!passive && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
@@ -4066,7 +4125,9 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || showAgentHomeHero
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined
@@ -4074,6 +4135,15 @@ export default function ChatView(props: ChatViewProps) {
                     : { historyControls: threadHistoryControls })}
                 />
               </WorkspaceMutationIdContext>
+
+              {showAgentHomeHero && activeAgent !== null ? (
+                <AgentHomeHero
+                  environmentId={environmentId}
+                  agent={activeAgent}
+                  bottomInset={composerReservedHeight}
+                  onUseStarter={insertAgentStarter}
+                />
+              ) : null}
 
               {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
@@ -4240,6 +4310,10 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                usageContext={activeContextWindow}
+                                usageSources={
+                                  serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&
@@ -4434,7 +4508,7 @@ export default function ChatView(props: ChatViewProps) {
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser && !embedded ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
             ) : null}
-            {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
+            {activeThreadRef && shownPreviewMiniPlayer && !passive && !embedded ? (
               <ThreadPreviewMiniPlayerHost
                 key={`${activeThreadKey}:${previewMiniPlayerSourceKey(shownPreviewMiniPlayer.source)}`}
                 threadRef={activeThreadRef}
@@ -4442,7 +4516,7 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
 
-            {embedded ? null : (
+            {embedded || passive ? null : (
               <>
                 <BranchRestoreConfirmHost
                   threadKey={activeThreadKey}
@@ -4536,7 +4610,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {embedded || passive ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4634,9 +4708,9 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath={activeThread?.worktreePath ?? null}
         onConfirm={onConfirmRevertStable}
       />
-      {embedded ? null : <LinkPullRequestDialogHost />}
+      {embedded || passive ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
+      {passive && splitPane.maximized ? null : <ThreadVisitWatermark threadRef={routeThreadRef} />}
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
@@ -4650,7 +4724,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <VideoFrameContext.Provider value={canAttachPreviewFile ? onAttachPreviewFile : undefined}>
+        {content}
+      </VideoFrameContext.Provider>
     </FileMetadataThreadProvider>
   );
 }

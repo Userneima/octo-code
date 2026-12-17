@@ -16,6 +16,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
@@ -31,7 +32,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -50,7 +51,9 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { readEnvironment, useEnvironmentIdentities } from "../state/environments";
+import { projectEnvironment } from "../state/projects";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -93,7 +96,7 @@ vi.mock("../commandPaletteBus", () => ({
   isCommandPaletteOpen: () => false,
 }));
 vi.mock("./sidebar/SidebarChrome", () => ({
-  SidebarChromeHeader: () => null,
+  SidebarChromeHeader: ({ children }: { children?: ReactNode }) => children ?? null,
   SidebarChromeFooter: () => null,
 }));
 
@@ -1178,5 +1181,163 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+  });
+});
+
+describe("sidebar project folder pinning", () => {
+  it("renders pin controls left of new-thread, distinguishes pinned folders, and separates pinned from unpinned", async () => {
+    await page.viewport(1024, 768);
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+    });
+
+    const envId = EnvironmentId.make("local");
+    const pinnedProject: Project = {
+      ...project("pinned-alpha"),
+      title: "Pinned Alpha",
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const unpinnedProject: Project = {
+      ...project("unpinned-beta"),
+      title: "Unpinned Beta",
+      pinnedAt: null,
+    };
+    const threads = [threadShell(pinnedProject.id, 1), threadShell(unpinnedProject.id, 2)];
+    const serverConfig = {
+      environment: { capabilities: { projectOrganization: true } },
+    } as unknown as EnvironmentServerConfig;
+    const updateProject = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+
+    vi.mocked(useProjects).mockReturnValue([pinnedProject, unpinnedProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[envId, serverConfig]]));
+    vi.mocked(readEnvironment).mockReturnValue({
+      connection: { phase: "connected" },
+      serverConfig,
+    } as unknown as ReturnType<typeof readEnvironment>);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([envId]));
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockImplementation((action) =>
+      action === projectEnvironment.update
+        ? (updateProject as never)
+        : (vi.fn().mockResolvedValue(AsyncResult.success(undefined)) as never),
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: envId, projectId: pinnedProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(readEnvironment).mockRestore();
+      vi.mocked(useEnvironmentsWithScope).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+      vi.mocked(useOrchestrationCommand).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const folders = Array.from(
+      screen.container.querySelectorAll<HTMLLIElement>('[data-testid="sidebar-project-folder"]'),
+    );
+    expect(folders).toHaveLength(2);
+    const pinnedFolder = folders.find((el) => el.textContent?.includes("Pinned Alpha"))!;
+    const unpinnedFolder = folders.find((el) => el.textContent?.includes("Unpinned Beta"))!;
+    expect(pinnedFolder.dataset.pinned).toBe("true");
+    expect(unpinnedFolder.dataset.pinned).toBeUndefined();
+
+    const divider = screen.getByTestId("sidebar-pinned-projects-divider").element();
+    expect(
+      pinnedFolder.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    expect(
+      divider.compareDocumentPosition(unpinnedFolder) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    const pinnedUnpinButton = screen.getByRole("button", { name: "Unpin Pinned Alpha" });
+    const pinnedNewThreadButton = screen.getByRole("button", {
+      name: "New thread in Pinned Alpha",
+    });
+    expect(pinnedUnpinButton.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      pinnedNewThreadButton.element().getBoundingClientRect().left,
+    );
+
+    const pinnedFolderToggle = screen.getByRole("button", { name: /^Pinned Alpha/ });
+    const pinnedExpandedBefore = pinnedFolderToggle.element().getAttribute("aria-expanded");
+    await userEvent.click(pinnedUnpinButton);
+    expect(updateProject).toHaveBeenCalledWith({
+      environmentId: envId,
+      input: { projectId: pinnedProject.id, pinned: false },
+    });
+    expect(pinnedFolderToggle.element().getAttribute("aria-expanded")).toBe(pinnedExpandedBefore);
+
+    const unpinnedFolderToggle = screen.getByRole("button", { name: /^Unpinned Beta/ });
+    const unpinnedExpandedBefore = unpinnedFolderToggle.element().getAttribute("aria-expanded");
+    await userEvent.hover(unpinnedFolderToggle);
+    const unpinnedPinButton = screen.getByRole("button", { name: "Pin Unpinned Beta" });
+    const unpinnedNewThreadButton = screen.getByRole("button", {
+      name: "New thread in Unpinned Beta",
+    });
+    expect(unpinnedPinButton.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      unpinnedNewThreadButton.element().getBoundingClientRect().left,
+    );
+
+    await userEvent.click(unpinnedPinButton);
+    expect(updateProject).toHaveBeenCalledWith({
+      environmentId: envId,
+      input: { projectId: unpinnedProject.id, pinned: true },
+    });
+    expect(unpinnedFolderToggle.element().getAttribute("aria-expanded")).toBe(
+      unpinnedExpandedBefore,
+    );
+    expect(readEnvironmentScope).toHaveBeenCalledWith(envId, AuthOrchestrationOperateScope);
+
+    // When no projects are pinned, the pinned-projects divider disappears.
+    vi.mocked(useProjects).mockReturnValue([{ ...pinnedProject, pinnedAt: null }, unpinnedProject]);
+    await screen.rerender(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-pinned-projects-divider"]'),
+    ).toBeNull();
+
+    // When all visible projects are pinned, the divider also stays absent.
+    vi.mocked(useProjects).mockReturnValue([
+      pinnedProject,
+      { ...unpinnedProject, pinnedAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    await screen.rerender(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-pinned-projects-divider"]'),
+    ).toBeNull();
   });
 });

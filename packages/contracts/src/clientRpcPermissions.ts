@@ -1,8 +1,11 @@
 import * as Schema from "effect/Schema";
+import { AgentDeleteInput } from "./agents.ts";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -90,6 +93,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsWriteFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.agentsUpsertGroup]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsDeleteGroup]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentsPostGroupMessage]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
@@ -117,6 +127,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+const decodeAgentDeleteInput = Schema.decodeUnknownSync(AgentDeleteInput);
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
@@ -131,6 +142,15 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.agentsWriteFile) {
+    return [AuthFilesystemWriteScope, AuthFilesystemReadScope];
+  }
+  if (method === WS_METHODS.agentsDelete && input !== undefined) {
+    const payload = decodeAgentDeleteInput(input);
+    if (payload.deleteFolder === true) {
+      return [AuthOrchestrationOperateScope, AuthFilesystemWriteScope];
+    }
+  }
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

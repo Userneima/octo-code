@@ -1,3 +1,19 @@
+import { readEnvironmentScope } from "../../state/session";
+import {
+  AuthOrchestrationOperateScope,
+  type ThreadId,
+  isListedThreadLineage,
+  isGroupedThreadLineage,
+} from "@t3tools/contracts";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
+import { useProjects } from "../../state/entities";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { buildHomeProjectScopes } from "../home/homeThreadList";
+import { projectEnvironment } from "../../state/projects";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import * as Dialog from "../../components/ui/Dialog";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -13,12 +29,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
-import { threadDragGapOffset } from "./threadDragGap";
+import { folderDropOverKey, threadDragGapOffset } from "./threadDragGap";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { scopedThreadKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -74,6 +90,7 @@ type Drag = {
   startY: number;
   translation: number;
   destination: Destination | null;
+  center?: EnvironmentThreadShell | null;
 };
 
 const SECTION_LABELS = {
@@ -201,8 +218,32 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   // Moves plan from the server's rows, so the sheet lists them as they come.
   useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
-  const { moveThread } = useThreadListActions();
-  const { workingShelfEnabled, boringSidebarEnabled } = useThreadListV2ShelfPreferences();
+  const { moveThread, moveFolderThread } = useThreadListActions();
+  const moveProject = useAtomCommand(projectEnvironment.moveThreadWorkspace);
+  const group = useAtomCommand(threadEnvironment.setLineageParent);
+  const projects = useProjects();
+  const grouping = useMobileProjectGroupingSettings();
+
+  const folders = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const scope of buildHomeProjectScopes(
+      { projects, environmentId: null, projectGroupingMode: grouping.sidebarProjectGroupingMode },
+      m,
+    )) {
+      for (const p of scope.projects) map.set(scopedProjectKey(p.environmentId, p.id), scope.key);
+    }
+    return map;
+  }, [projects, grouping.sidebarProjectGroupingMode, m]);
+  const folderOf = (t: EnvironmentThreadShell) =>
+    folders.get(scopedProjectKey(t.environmentId, t.projectId));
+  const projectOf = (t: EnvironmentThreadShell) =>
+    projects.find((p) => p.environmentId === t.environmentId && p.id === t.projectId);
+  const {
+    workingShelfEnabled,
+    boringSidebarEnabled,
+    arrangedProjectFolderKeys,
+    setProjectFolderArranged,
+  } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(
@@ -225,6 +266,14 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
+    const buckets = new Map<string, EnvironmentThreadShell[]>();
+    if (boringSidebarEnabled)
+      for (const t of sortWorkingThreadsBySend(active)) {
+        const key = folders.get(scopedProjectKey(t.environmentId, t.projectId)) ?? keyOf(t);
+        const bucket = buckets.get(key) ?? [];
+        bucket.push(t);
+        buckets.set(key, bucket);
+      }
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
@@ -232,7 +281,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     return {
       pinned,
       active: boringSidebarEnabled
-        ? sortWorkingThreadsBySend(active)
+        ? [...buckets].flatMap(([key, items]) =>
+            arrangedProjectFolderKeys.has(key) ? sortActiveThreadsByOrderKey(items) : items,
+          )
         : workingShelfEnabled
           ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
           : active,
@@ -247,6 +298,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     pendingOrder,
     workingShelfEnabled,
     boringSidebarEnabled,
+    folders,
+    arrangedProjectFolderKeys,
   ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
@@ -357,11 +410,75 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       } else if (latest.current.planners[target.section](keyOf(current.thread), candidate) !== null)
         destination = candidate;
     }
+    let center: EnvironmentThreadShell | null = null;
+    const over = target?.thread;
+    const source = current.thread;
     if (
+      target &&
+      over &&
+      keyOf(over) !== keyOf(source) &&
+      current.sourceSection === "active" &&
+      target.section === "active" &&
+      y >= 0 &&
+      y <= height
+    ) {
+      const fraction = (contentY - target.offset) / target.height;
+      if (
+        fraction >= 0.25 &&
+        fraction <= 0.75 &&
+        over.environmentId === source.environmentId &&
+        isListedThreadLineage(source.lineage) &&
+        isListedThreadLineage(over.lineage)
+      ) {
+        destination = null;
+        const env = source.environmentId;
+        if (source.projectId === over.projectId) {
+          const seen = new Set([source.id]);
+          let node: EnvironmentThreadShell | undefined = over;
+          while (node && !seen.has(node.id)) {
+            seen.add(node.id);
+            const id: ThreadId | null | undefined = node.lineage.groupParentThreadId;
+            node = id ? threads.find((t) => t.environmentId === env && t.id === id) : undefined;
+          }
+          if (
+            !node &&
+            (!isGroupedThreadLineage(source.lineage) ||
+              source.lineage.groupParentThreadId !== over.id) &&
+            readEnvironmentScope(env, AuthOrchestrationOperateScope)
+          )
+            center = over;
+        } else {
+          const project = projectOf(over);
+          if (
+            project &&
+            !project.archivedAt &&
+            !project.isScratch &&
+            threadCanStartHandoff(source.handoff) &&
+            configs.get(env)?.environment.capabilities.threadWorkspaceMoves &&
+            appAtomRegistry.get(projectEnvironment.moveThreadWorkspace.permissionAtom(env))
+          )
+            center = over;
+        }
+      } else if (
+        boringSidebarEnabled &&
+        folderOf(source) &&
+        folderOf(source) === folderOf(over) &&
+        listEnvironments.activeReorderEnvironmentIds.has(source.environmentId)
+      ) {
+        destination = {
+          section: "active",
+          targetId: target.key,
+          placement: fraction < 0.5 ? "before" : "after",
+        };
+      }
+    }
+    if (
+      current.center !== center ||
       current.destination?.targetId !== destination?.targetId ||
       current.destination?.section !== destination?.section ||
       current.destination?.placement !== destination?.placement
     ) {
+      current.center = center;
       current.destination = destination;
       setPreview({ ...current });
     }
@@ -442,7 +559,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                 accessibilityLabel={gt`Close arrange threads`}
               />
               <Text className="px-5 pb-3 text-sm text-foreground-muted">
-                <T>Drag to reorder, pin, or settle. Changes save when you drop.</T>
+                <T>Drag to an edge to reorder, or to the middle to group or move projects.</T>
               </Text>
               <View
                 onLayout={(event) => {
@@ -525,6 +642,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                         {thread ? (
                           <>
                             <Text numberOfLines={2} className="flex-1 text-base">
+                              {boringSidebarEnabled ? projectOf(thread)?.title + " · " : ""}
                               {thread.title}
                             </Text>
                             <DragHandle
@@ -563,6 +681,38 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                               onMove={update}
                               onEnd={(cancelled) => {
                                 const current = drag.current;
+                                if (!cancelled && current?.center) {
+                                  const t = current.thread,
+                                    over = current.center;
+                                  stop();
+                                  const environmentId = t.environmentId,
+                                    threadId = t.id;
+                                  const same = t.projectId === over.projectId;
+                                  Dialog.confirm({
+                                    title: same ? gt`Group under…` : gt`Move thread to project`,
+                                    message:
+                                      t.title +
+                                      " → " +
+                                      (same ? over.title : projectOf(over)?.title),
+                                    confirmText: same ? gt`Group` : gt`Move`,
+                                    onConfirm: () => {
+                                      if (same)
+                                        void group({
+                                          environmentId,
+                                          input: { threadId, parentThreadId: over.id },
+                                        });
+                                      else
+                                        void moveProject({
+                                          environmentId,
+                                          input: {
+                                            threadId,
+                                            target: { type: "project", projectId: over.projectId },
+                                          },
+                                        });
+                                    },
+                                  });
+                                  return;
+                                }
                                 if (cancelled || !current?.destination) {
                                   stop();
                                   return;
@@ -570,6 +720,41 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 if (frame.current !== null) cancelAnimationFrame(frame.current);
                                 frame.current = null;
                                 drag.current = null;
+                                if (
+                                  boringSidebarEnabled &&
+                                  current.sourceSection === "active" &&
+                                  current.destination.section === "active" &&
+                                  current.destination.targetId
+                                ) {
+                                  const key = folderOf(current.thread);
+                                  if (!key) {
+                                    stop();
+                                    return;
+                                  }
+                                  const threadKeys = sections.active
+                                    .filter((t) => folderOf(t) === key)
+                                    .map(keyOf);
+                                  const overKey = folderDropOverKey(
+                                    threadKeys,
+                                    keyOf(current.thread),
+                                    current.destination.targetId,
+                                    current.destination.placement,
+                                  );
+                                  if (!overKey) {
+                                    stop();
+                                    return;
+                                  }
+                                  void moveFolderThread(
+                                    current.thread,
+                                    { overKey },
+                                    { threadKeys, arranged: arrangedProjectFolderKeys.has(key) },
+                                  )
+                                    .then((ok) => {
+                                      if (ok) setProjectFolderArranged(key, true);
+                                    })
+                                    .finally(stop);
+                                  return;
+                                }
                                 void moveThread(
                                   current.thread,
                                   current.destination,
@@ -638,11 +823,22 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                     style={{ top: 0, height: rowHeight, transform: [{ translateY }] }}
                   >
                     <Text
-                      numberOfLines={visiblePreview.destination?.section ? 1 : 2}
+                      numberOfLines={
+                        visiblePreview.center || visiblePreview.destination?.section ? 1 : 2
+                      }
                       className="text-base font-t3-medium"
                     >
                       {visiblePreview.thread.title}
                     </Text>
+                    {visiblePreview.center ? (
+                      <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                        {visiblePreview.center.projectId === visiblePreview.thread.projectId
+                          ? gt`Group under…` + " " + visiblePreview.center.title
+                          : gt`Move thread to project` +
+                            " " +
+                            projectOf(visiblePreview.center)?.title}
+                      </Text>
+                    ) : null}
                     {visiblePreview.destination?.section ? (
                       <Text className="text-xs text-foreground-muted">
                         {threadDragAction(

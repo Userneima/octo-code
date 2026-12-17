@@ -15,7 +15,11 @@ import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
-import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  pinOrderKeyBetween,
+  planFolderThreadReorder,
+} from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -285,6 +289,11 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
     options?: { readonly skipActiveReorder?: boolean },
+  ) => Promise<boolean>;
+  readonly moveFolderThread: (
+    thread: EnvironmentThreadShell,
+    direction: "up" | "down" | { overKey: string },
+    folder: { readonly threadKeys: ReadonlyArray<string>; readonly arranged: boolean },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -977,6 +986,80 @@ export function useThreadListActions(): {
       return true;
     })();
     if (!moved) pending?.cancel();
+    appAtomRegistry.set(threadDropBusyAtom, false);
+    return moved;
+  };
+
+  /**
+   * Moves a row inside a boring-mode project folder. A folder not yet arranged is frozen as
+   * shown first (keys for every row), so it stops following latest-message order.
+   */
+  const moveFolderThread = async (
+    thread: EnvironmentThreadShell,
+    direction: "up" | "down" | { overKey: string },
+    folder: { readonly threadKeys: ReadonlyArray<string>; readonly arranged: boolean },
+  ) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not move thread")))) return false;
+    if (appAtomRegistry.get(threadDropBusyAtom)) return false;
+    const movedKey = scopedThreadKey(thread.environmentId, thread.id);
+    const from = folder.threadKeys.indexOf(movedKey);
+    const overKey =
+      typeof direction === "object"
+        ? direction.overKey
+        : folder.threadKeys[direction === "up" ? from - 1 : from + 1];
+    if (from === -1 || overKey === undefined) return false;
+    const shells = appAtomRegistry.get(steadyNavigationThreadShellsAtom);
+    const active = shells.filter((shell) => shell.archivedAt === null && shell.pinnedAt == null);
+    const plan = planFolderThreadReorder({
+      folderOrder: [...folder.threadKeys],
+      activeKey: movedKey,
+      overKey,
+      arranged: folder.arranged,
+      sortKeysById: new Map(
+        active.map((shell) => [
+          scopedThreadKey(shell.environmentId, shell.id),
+          activeThreadSortKey(shell),
+        ]),
+      ),
+      storedKeysById: new Map(
+        active.map((shell) => [
+          scopedThreadKey(shell.environmentId, shell.id),
+          shell.activeOrderKey ?? null,
+        ]),
+      ),
+    });
+    if (plan === null) return false;
+    const shellByKey = new Map(
+      shells.map((shell) => [scopedThreadKey(shell.environmentId, shell.id), shell]),
+    );
+    for (const assignment of plan.assignments) {
+      const target = shellByKey.get(assignment.id);
+      if (target && !checkThreadOperationPermission(target, m(msg("Could not move thread"))))
+        return false;
+    }
+    selectionHaptic();
+    appAtomRegistry.set(threadDropBusyAtom, true);
+    const moved = await (async () => {
+      for (const assignment of plan.assignments) {
+        const target = shellByKey.get(assignment.id);
+        if (target === undefined) continue;
+        const result = await reorderActiveMutation({
+          environmentId: target.environmentId,
+          input: { threadId: target.id, orderKey: assignment.orderKey },
+        });
+        if (result._tag === "Failure") {
+          const error = Cause.squash(result.cause);
+          Dialog.alert(
+            m(msg("Could not move thread")),
+            error instanceof Error && errorDisplayMessage(error, m) !== null
+              ? (errorDisplayMessage(error, m) ?? error.message)
+              : m(msg("The thread could not be moved.")),
+          );
+          return false;
+        }
+      }
+      return true;
+    })();
     appAtomRegistry.set(threadDropBusyAtom, false);
     return moved;
   };
@@ -1758,6 +1841,7 @@ export function useThreadListActions(): {
       setThreadAutoSettle(liveThread(thread), enabled),
     ),
     moveThread: useStableCallback(moveThread),
+    moveFolderThread: useStableCallback(moveFolderThread),
     renameThread: useStableCallback((thread: EnvironmentThreadShell) =>
       renameThread(liveThread(thread)),
     ),

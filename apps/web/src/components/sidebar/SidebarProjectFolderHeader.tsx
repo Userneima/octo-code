@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@t3tools/contracts";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PinIcon, PinOffIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 
@@ -49,6 +49,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
+  onTogglePin?: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -85,10 +86,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
+  const isPinned = group.pinned;
+  const canPin = props.onTogglePin !== undefined;
+  const showPinSlot = isPinned || canPin;
+  const pinLabel = isPinned
+    ? gt`Unpin ${{ name: group.displayName }}`
+    : gt`Pin ${{ name: group.displayName }}`;
   return (
     <li
       data-testid="sidebar-project-folder"
       data-project-folder-key={group.projectKey}
+      data-pinned={isPinned ? "true" : undefined}
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
       {dropIndicator ? (
@@ -145,7 +153,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none group-hover/project-folder:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isPinned &&
+            !threadMoveTarget &&
+            "bg-sidebar-foreground/[0.045] dark:bg-sidebar-foreground/[0.055]",
           threadMoveTarget === "allowed" && "bg-primary/5 ring-2 ring-inset ring-primary/60",
           threadMoveTarget === "blocked" &&
             "bg-destructive/5 ring-2 ring-inset ring-destructive/60",
@@ -156,7 +167,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
           className="size-4 shrink-0"
         />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-sm",
+            isPinned
+              ? "font-semibold text-sidebar-foreground"
+              : "font-medium text-sidebar-foreground/75",
+          )}
+        >
           {group.displayName}
         </span>
         {threadMoveTarget ? (
@@ -177,12 +195,22 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
           </span>
         ) : null}
-        {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
+        {/* Widens to the action buttons while they show; pinned rows always reserve space for Pin. */}
         <span
           className={cn(
-            "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-4 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 pointer-coarse:min-w-4",
-            !hasCount &&
-              "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
+            "flex shrink-0 justify-end",
+            threadMoveTarget
+              ? cn("min-w-0", !hasCount && "-ml-2.5")
+              : isPinned
+                ? "min-w-12 sm:min-w-10"
+                : cn(
+                    "min-w-0",
+                    showPinSlot
+                      ? "group-hover/project-folder:min-w-12 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-12 pointer-coarse:min-w-12 sm:group-hover/project-folder:min-w-10 sm:group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-10 sm:pointer-coarse:min-w-10"
+                      : "group-hover/project-folder:min-w-5 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-5 pointer-coarse:min-w-5 sm:group-hover/project-folder:min-w-4 sm:group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-4 sm:pointer-coarse:min-w-4",
+                    !hasCount &&
+                      "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
+                  ),
           )}
         >
           {hasCount ? (
@@ -199,33 +227,85 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
       </button>
-      {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
+      {/* Sits over the count/spacer, which reserves space on hover/focus/pinned, left of the chevron. */}
       <span
         className={cn(
-          "absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100",
+          "absolute inset-y-0 right-6 flex items-center",
+          !isPinned &&
+            "pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/project-folder:pointer-events-auto group-hover/project-folder:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
           threadMoveTarget && "hidden",
         )}
       >
-        <SharedTooltipTrigger
-          render={
-            <Button
-              data-sidebar-action-for={rowId}
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`New thread in ${{ project: group.displayName }}`}
-              onClick={() => props.onNewThread(group)}
-            />
-          }
-          label={
-            <>
-              <T>
-                New thread in <Var>{group.displayName}</Var>
-              </T>
-            </>
-          }
+        {showPinSlot ? (
+          canPin ? (
+            <span className="group/pin inline-flex">
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    data-sidebar-action-for={rowId}
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-pressed={isPinned}
+                    aria-label={pinLabel}
+                    onClick={() => props.onTogglePin?.(group)}
+                  />
+                }
+                label={pinLabel}
+              >
+                {isPinned ? (
+                  <>
+                    <PinIcon
+                      aria-hidden
+                      className="fill-current text-sidebar-foreground/75 group-hover/pin:hidden group-has-[:focus-visible]/pin:hidden"
+                    />
+                    <PinOffIcon
+                      aria-hidden
+                      className="hidden group-hover/pin:block group-has-[:focus-visible]/pin:block"
+                    />
+                  </>
+                ) : (
+                  <PinIcon aria-hidden />
+                )}
+              </SharedTooltipTrigger>
+            </span>
+          ) : (
+            <span className="pointer-events-none flex size-7 items-center justify-center sm:size-6">
+              <PinIcon
+                aria-label={gt`Pinned`}
+                role="img"
+                className="size-4 fill-current text-sidebar-foreground/70 sm:size-3.5"
+              />
+            </span>
+          )
+        ) : null}
+        <span
+          className={cn(
+            "inline-flex",
+            isPinned &&
+              "pointer-events-none opacity-0 group-hover/project-folder:pointer-events-auto group-hover/project-folder:opacity-100 group-has-[[data-sidebar-action-for]:focus]/project-folder:pointer-events-auto group-has-[[data-sidebar-action-for]:focus]/project-folder:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+          )}
         >
-          <PlusIcon aria-hidden />
-        </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                data-sidebar-action-for={rowId}
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`New thread in ${{ project: group.displayName }}`}
+                onClick={() => props.onNewThread(group)}
+              />
+            }
+            label={
+              <>
+                <T>
+                  New thread in <Var>{group.displayName}</Var>
+                </T>
+              </>
+            }
+          >
+            <PlusIcon aria-hidden />
+          </SharedTooltipTrigger>
+        </span>
       </span>
     </li>
   );

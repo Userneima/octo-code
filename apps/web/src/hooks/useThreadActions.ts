@@ -316,6 +316,7 @@ export function threadMoveToProjectTargets(
         project.environmentId === threadRef.environmentId &&
         project.id !== thread.projectId &&
         project.archivedAt == null &&
+        !project.isAgents &&
         !isScratchProject(project, config.scratchWorkspaceRoot),
     )
     .toSorted(

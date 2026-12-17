@@ -869,6 +869,53 @@ it.effect("serializes two projects claiming the same workspace root", () =>
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
+it.effect("refuses updating or deleting the managed Agents workspace project directly", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const service = yield* ProjectService.make;
+    const agentsProjectId = ProjectId.make("project:managed-agents");
+    yield* service.bootstrap({
+      commandId: CommandId.make("command:managed-agents:bootstrap"),
+      projectId: agentsProjectId,
+      title: "Agents",
+      workspaceRoot: config.agentsDir,
+    });
+    const moved = yield* service
+      .update({
+        commandId: CommandId.make("command:managed-agents:move"),
+        projectId: agentsProjectId,
+        workspaceRoot: "/work/elsewhere",
+      })
+      .pipe(Effect.flip);
+    assert.equal(moved._tag, "ProjectInvalidError");
+
+    const normalProjectId = ProjectId.make("project:normal-workspace");
+    yield* service.create({
+      commandId: CommandId.make("command:normal:create"),
+      projectId: normalProjectId,
+      title: "Normal",
+      workspaceRoot: "/work/normal",
+    });
+    const hijacked = yield* service
+      .update({
+        commandId: CommandId.make("command:normal:hijack"),
+        projectId: normalProjectId,
+        workspaceRoot: config.agentsDir,
+      })
+      .pipe(Effect.flip);
+    assert.equal(hijacked._tag, "ProjectInvalidError");
+
+    const rejected = yield* service
+      .delete({
+        commandId: CommandId.make("command:managed-agents:delete"),
+        projectId: agentsProjectId,
+        force: true,
+      })
+      .pipe(Effect.flip);
+    assert.equal(rejected._tag, "ProjectInvalidError");
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
 it.effect("bumps topologyRevision even when interrupted after a durable project commit", () =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;

@@ -4325,6 +4325,90 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("shows the prompt a hook fed Codex as a notice", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "hook-prompt-thread";
+      const nativeTurnId = "hook-prompt-turn";
+      const item = {
+        type: "hookPrompt",
+        id: "hook-prompt-item",
+        fragments: [
+          { hookRunId: "stop-hook", text: "  Update progress.md before stopping.  " },
+          { hookRunId: "other-hook", text: " " },
+          { hookRunId: "other-hook", text: "Then summarize." },
+        ],
+      };
+      const transcript = makeCodexReplayTranscript({
+        scenario: "hook-prompt",
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }),
+          ...(
+            [
+              { method: "item/started", startedAtMs: 1782622441000 },
+              { method: "item/completed", completedAtMs: 1782622442000 },
+            ] as const
+          ).map(({ method, ...timestamps }) => ({
+            type: "emit_inbound" as const,
+            label: method,
+            frame: {
+              method,
+              params: { threadId: nativeThreadId, turnId: nativeTurnId, item, ...timestamps },
+            },
+          })),
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("hook-prompt-attempt"),
+          text: "work",
+        }),
+      );
+      yield* harness.firstTerminal;
+      const notices = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "notification"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.equal(notices.length, 2);
+      assert.equal(notices[0]?.id, notices[1]?.id);
+      assert.equal(notices[1]?.title, "Hook asked Codex to continue");
+      assert.equal(notices[1]?.detail, "Update progress.md before stopping.\n\nThen summarize.");
+      assert.deepEqual(notices[1]?.startedAt, DateTime.makeUnsafe(1782622441000));
+      assert.deepEqual(notices[1]?.completedAt, DateTime.makeUnsafe(1782622442000));
+      assert.isFalse(
+        harness.events.some(
+          (event) =>
+            event.type === "message.updated" && event.message.text.includes("Update progress.md"),
+        ),
+      );
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { itemType: "contextCompaction", outcome: "failed" },
     { itemType: "webSearch", outcome: "completed" },

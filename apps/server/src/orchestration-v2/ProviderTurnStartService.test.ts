@@ -42,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as AgentTurnContext from "../agents/AgentTurnContext.ts";
 import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
@@ -544,6 +545,7 @@ function makeLocalCommandHarness(input: {
   readonly previousMessages?: ReadonlyArray<string>;
   readonly createdBy?: "agent" | "system";
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly agentTurnContext?: AgentTurnContext.AgentTurnContextProviderShape;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
   readonly ensureThreadFailure?: unknown;
@@ -1246,7 +1248,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.agentTurnContext !== undefined
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1282,7 +1284,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.agentTurnContext !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1523,6 +1525,9 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        ...(input.agentTurnContext === undefined
+          ? []
+          : [Layer.succeed(AgentTurnContext.AgentTurnContextProvider, input.agentTurnContext)]),
       ),
     ),
   );
@@ -2903,4 +2908,39 @@ effectIt.effect.each([
       expect.objectContaining({ sentByPerson: false }),
     );
   }),
+);
+
+effectIt.effect(
+  "injects persistent agent profile context on normal turns without pending context handoffs",
+  () =>
+    Effect.gen(function* () {
+      const resolveForThread = vi.fn(() =>
+        Effect.succeed('<t3_agent_profile name="Ops">SOUL</t3_agent_profile>'),
+      );
+      const harness = makeLocalCommandHarness({
+        text: "Draft our weekly status",
+        agentTurnContext: { resolveForThread },
+      });
+
+      yield* harness.start;
+
+      expect(resolveForThread).toHaveBeenCalledExactlyOnceWith({
+        threadId: harness.projection().thread.id,
+        modelSelection: harness.projection().runs.at(-1)?.modelSelection,
+      });
+      expect(harness.startTurn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.objectContaining({
+            text: expect.stringContaining('<t3_agent_profile name="Ops">SOUL</t3_agent_profile>'),
+          }),
+        }),
+      );
+      expect(harness.startTurn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.objectContaining({
+            text: expect.stringContaining("Draft our weekly status"),
+          }),
+        }),
+      );
+    }),
 );

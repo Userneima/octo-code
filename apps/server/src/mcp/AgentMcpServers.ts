@@ -8,6 +8,7 @@ import {
   type AgentMcpServerSource,
   McpServerTransport,
 } from "@t3tools/contracts";
+import { codexHealth, observationKey } from "./CodexMcpRecovery.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -341,7 +342,14 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       }
     }
   }
-  const servers = [...merged.values()].map(({ server }) => server);
+  const servers = [...merged.values()].map(({ server }) => {
+    const key = observationKey(server.name, server.transport);
+    const health =
+      key && server.sources.some((source) => source.driver === "codex" && !source.disabled)
+        ? codexHealth(key)
+        : undefined;
+    return health ? { ...server, codexHealth: health } : server;
+  });
   if (Option.isNone(icons)) return { servers };
   return {
     servers: yield* Effect.forEach(

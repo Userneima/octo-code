@@ -484,6 +484,14 @@
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
     },
+    "./threadGrouping": {
+      "types": "./src/threadGrouping.ts",
+      "import": "./src/threadGrouping.ts"
+    },
+    "./composerUsage": {
+      "types": "./src/composerUsage.ts",
+      "import": "./src/composerUsage.ts"
+    },
     "./desktopAppControl": {
       "types": "./src/desktopAppControl.ts",
       "import": "./src/desktopAppControl.ts"

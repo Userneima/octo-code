@@ -39,7 +39,6 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  generateSpreadPinOrderKeys,
   activeOrderKeyAt,
   getThreadSortTimestamp,
   planPinnedReorder,
@@ -1332,60 +1331,6 @@ export function planProjectFolderDrop<
   };
 }
 
-/**
- * A drag inside one boring-sidebar folder. The first drag freezes the folder as shown with
- * plain-tier keys, since it was in latest-message order; later drags write only the moved
- * row. A thread arriving later has no key, so its implied leading-tier key puts it on top.
- */
-export function planFolderThreadReorder(input: {
-  readonly folderOrder: readonly string[];
-  readonly activeKey: string;
-  readonly overKey: string;
-  readonly arranged: boolean;
-  /** Sort keys (`activeThreadSortKey`) of every Active thread. */
-  readonly sortKeysById: ReadonlyMap<string, string>;
-  /** Stored `activeOrderKey` of every Active thread. */
-  readonly storedKeysById: ReadonlyMap<string, string | null>;
-}): {
-  readonly order: string[];
-  readonly position: "before" | "after";
-  readonly assignments: ReadonlyArray<{ readonly id: string; readonly orderKey: string }>;
-} | null {
-  const { folderOrder, activeKey, overKey } = input;
-  const from = folderOrder.indexOf(activeKey);
-  const to = folderOrder.indexOf(overKey);
-  if (from === -1 || to === -1 || from === to) return null;
-  const order = [...folderOrder];
-  order.splice(from, 1);
-  order.splice(to, 0, activeKey);
-  const position = from < to ? "after" : "before";
-  if (input.arranged) {
-    return {
-      order,
-      position,
-      assignments: planPinnedReorder({
-        orderedIds: order,
-        keysById: input.sortKeysById,
-        movedId: activeKey,
-      }),
-    };
-  }
-  const inFolder = new Set(order);
-  const reserved = new Set(
-    [...input.storedKeysById].flatMap(([id, key]) =>
-      inFolder.has(id) || key == null ? [] : [key],
-    ),
-  );
-  const keys = generateSpreadPinOrderKeys(order.length + reserved.size)
-    .filter((key) => !reserved.has(key))
-    .slice(0, order.length);
-  return {
-    order,
-    position,
-    assignments: order.map((id, index) => ({ id, orderKey: keys[index]! })),
-  };
-}
-
 /** The thread that started a child: its subagent parent, or a linked environment's delegator. */
 export function childThreadParentRef(
   thread: Pick<SidebarThreadSummary, "environmentId" | "lineage" | "delegatedFrom">,
@@ -1447,60 +1392,6 @@ export function groupChildThreadsByParent<
     );
   }
   return byParent;
-}
-
-/**
- * A user-grouped thread sits directly under its parent when both are in the same section, one
- * indent per level. A child whose parent is in another section keeps its sorted place, and a
- * chain the sorted split breaks leaves the rest in their order.
- */
-export function arrangeSidebarGroupedThreads<T>(input: {
-  readonly threads: ReadonlyArray<T>;
-  readonly keyOf: (thread: T) => string;
-  readonly parentKeyOf: (thread: T) => string | null;
-}): {
-  readonly threads: ReadonlyArray<T>;
-  readonly depthByKey: ReadonlyMap<string, number>;
-  readonly parentKeyByKey: ReadonlyMap<string, string>;
-} {
-  const keys = new Set(input.threads.map(input.keyOf));
-  const childrenByParent = new Map<string, T[]>();
-  const roots: T[] = [];
-  const detachedRoots = new Set<string>();
-  for (const thread of input.threads) {
-    const key = input.keyOf(thread);
-    const parentKey = input.parentKeyOf(thread);
-    if (parentKey === null) {
-      roots.push(thread);
-      continue;
-    }
-    if (!keys.has(parentKey)) {
-      // The parent sits in another section; the child keeps its place but stays indented.
-      roots.push(thread);
-      detachedRoots.add(key);
-      continue;
-    }
-    const siblings = childrenByParent.get(parentKey);
-    if (siblings) siblings.push(thread);
-    else childrenByParent.set(parentKey, [thread]);
-  }
-  const threads: T[] = [];
-  const depthByKey = new Map<string, number>();
-  const parentKeyByKey = new Map<string, string>();
-  const visited = new Set<string>();
-  const visit = (thread: T, depth: number) => {
-    const key = input.keyOf(thread);
-    if (visited.has(key)) return;
-    visited.add(key);
-    threads.push(thread);
-    const parentKey = input.parentKeyOf(thread);
-    if (depth > 0) depthByKey.set(key, depth);
-    if (parentKey !== null) parentKeyByKey.set(key, parentKey);
-    for (const child of childrenByParent.get(key) ?? []) visit(child, depth + 1);
-  };
-  for (const root of roots) visit(root, detachedRoots.has(input.keyOf(root)) ? 1 : 0);
-  for (const thread of input.threads) visit(thread, 0);
-  return { threads, depthByKey, parentKeyByKey };
 }
 
 /**

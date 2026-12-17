@@ -1,3 +1,5 @@
+import { AgentShelf } from "./AgentShelf";
+import { folderAwareMove } from "../threads/folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -180,6 +182,7 @@ interface HomeScreenProps {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
+  readonly onMoveFolderThread: Parameters<typeof folderAwareMove>[0]["moveInFolder"];
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -424,7 +427,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
   const handlePinThread = props.onPinThread;
-  const handleMoveThread = props.onMoveThread;
   const handleUnpinThread = props.onUnpinThread;
   const handleSetThreadAutoSettle = props.onSetThreadAutoSettle;
   const handleRegenerateThreadTitle = props.onRegenerateThreadTitle;
@@ -451,6 +453,11 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     boringSidebarEnabled,
     collapsedProjectFolderKeys,
+    arrangedProjectFolderKeys,
+    setProjectFolderArranged,
+    projectFolderOrder,
+    projectFoldersByActivity,
+    setProjectFolderOrder,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
@@ -458,6 +465,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListV2ShelfPreferences();
   const {
     projectFolders,
+    folderOrderingFor,
     scopeByKey: folderScopeByKey,
     preferredProjectKey: preferredFolderProjectKey,
     toggleShowAll: toggleProjectFolderShowAll,
@@ -468,7 +476,11 @@ export function HomeScreen(props: HomeScreenProps) {
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
     collapsedKeys: collapsedProjectFolderKeys,
+    arrangedKeys: arrangedProjectFolderKeys,
     selectedThreadKey,
+    savedOrder: projectFolderOrder,
+    onSaveOrder: setProjectFolderOrder,
+    byActivity: projectFoldersByActivity,
   });
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -520,6 +532,13 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+  });
+  const handleMoveThread = folderAwareMove({
+    move: props.onMoveThread,
+    moveInFolder: props.onMoveFolderThread,
+    folders: threadListV2Layout.projectFolders,
+    arrangedKeys: arrangedProjectFolderKeys,
+    setArranged: setProjectFolderArranged,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -669,6 +688,11 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
+        arrangedKeys: arrangedProjectFolderKeys,
+        onResetFolderOrder: (folderKey) => setProjectFolderArranged(folderKey, false),
+        folderOrdering: folderOrderingFor(
+          threadListV2Layout.projectFolders?.map((folder) => folder.key) ?? [],
+        ),
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }
@@ -722,6 +746,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
+        groupDepth={item.item.groupDepth ?? 0}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
@@ -895,6 +920,18 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {!selectionMode && !props.searchQuery && !props.selectedProjectKey
+        ? props.environments
+            .filter((env) => searchEnvironmentIds.includes(env.environmentId))
+            .map((env) => (
+              <AgentShelf
+                key={env.environmentId}
+                environmentId={env.environmentId}
+                label={searchEnvironmentIds.length > 1 ? env.label : ""}
+                onOpenThread={props.onOpenThread}
+              />
+            ))
+        : null}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

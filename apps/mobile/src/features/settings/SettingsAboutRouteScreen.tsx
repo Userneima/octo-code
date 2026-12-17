@@ -3,6 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
 import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -61,6 +62,11 @@ function AppSettingsSection() {
   const build = Application.nativeBuildVersion;
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
+  // fork: an over-the-air bundle keeps the binary's version, so show when the running one was published.
+  const updatePublishedAt =
+    !Updates.isEmbeddedLaunch && Updates.createdAt
+      ? `${String(Updates.createdAt.getMonth() + 1).padStart(2, "0")}-${String(Updates.createdAt.getDate()).padStart(2, "0")} ${String(Updates.createdAt.getHours()).padStart(2, "0")}:${String(Updates.createdAt.getMinutes()).padStart(2, "0")}`
+      : null;
   const updateCheckAvailable = isAppUpdateCheckAvailable();
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
@@ -120,6 +126,9 @@ function AppSettingsSection() {
       </Text>
       <View className="items-end">
         <Text className="text-lg text-foreground-muted">{versionLabel}</Text>
+        {updatePublishedAt ? (
+          <Text className="text-xs text-foreground-muted/70">OTA {updatePublishedAt}</Text>
+        ) : null}
         {statusLabel ? (
           <Text className="text-xs text-foreground-muted/70">{statusLabel}</Text>
         ) : null}

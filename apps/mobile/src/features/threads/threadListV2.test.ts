@@ -1,3 +1,4 @@
+import { folderDropOverKey } from "./threadDragGap";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   areAllVisibleThreadsSelected,
@@ -278,6 +279,87 @@ describe("search lists ranked matches", () => {
       ["mentioned", "card"],
     ]);
     expect([...layout.contentOnlyThreadKeys]).toEqual([matchKey("mentioned")]);
+  });
+});
+
+describe("grouped threads", () => {
+  it("lists a grouped thread right under its parent, indented", () => {
+    const parent = makeThread({
+      id: ThreadId.make("parent"),
+      title: "Parent",
+      activeOrderKey: "c",
+    });
+    const layout = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("first"), title: "First", activeOrderKey: "a" }),
+        makeThread({
+          id: ThreadId.make("child"),
+          title: "Child",
+          activeOrderKey: "b",
+          lineage: { ...parent.lineage, groupParentThreadId: parent.id },
+        }),
+        parent,
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(layout.items.map((item) => [item.thread.id, item.groupDepth])).toEqual([
+      ["first", 0],
+      ["parent", 0],
+      ["child", 1],
+    ]);
+  });
+});
+
+describe("project folders", () => {
+  it("keeps the chosen edge when removing a dragged row shifts the destination", () => {
+    const keys = ["a", "b", "c", "d"];
+    expect(folderDropOverKey(keys, "a", "d", "before")).toBe("c");
+    expect(folderDropOverKey(keys, "d", "a", "after")).toBe("b");
+    expect(folderDropOverKey(keys, "b", "c", "before")).toBeNull();
+    expect(folderDropOverKey(keys, "c", "b", "after")).toBeNull();
+    expect(folderDropOverKey(keys, "a", "missing", "after")).toBeNull();
+  });
+  const projectId = ProjectId.make("project-1");
+  const threads = [
+    makeThread({
+      id: ThreadId.make("older"),
+      title: "Older",
+      projectId,
+      createdAt: "2026-06-01T00:00:00.000Z",
+      activeOrderKey: "a",
+    }),
+    makeThread({
+      id: ThreadId.make("newer"),
+      title: "Newer",
+      projectId,
+      createdAt: "2026-06-01T12:00:00.000Z",
+      activeOrderKey: "b",
+    }),
+  ];
+  const layoutFor = (arrangedKeys: ReadonlySet<string>) =>
+    buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [{ key: "folder", memberProjectRefs: [{ environmentId, projectId }] }],
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+        arrangedKeys,
+      },
+    });
+
+  it("lists by latest message until the folder is arranged, then by saved order", () => {
+    expect(layoutFor(new Set()).items.map((item) => item.thread.id)).toEqual(["newer", "older"]);
+    const arranged = layoutFor(new Set(["folder"]));
+    expect(arranged.items.map((item) => item.thread.id)).toEqual(["older", "newer"]);
+    expect(arranged.projectFolders?.[0]?.threadKeys).toEqual([
+      `${environmentId}:older`,
+      `${environmentId}:newer`,
+    ]);
   });
 });
 

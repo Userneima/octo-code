@@ -358,6 +358,8 @@ export interface ThreadListV2ProjectFolders {
   }>;
   readonly collapsedKeys: ReadonlySet<string>;
   readonly showAllKeys: ReadonlySet<string>;
+  /** Folders listed by saved active order instead of latest message. */
+  readonly arrangedKeys?: ReadonlySet<string>;
 }
 
 export interface ThreadListV2ProjectFolder {
@@ -368,6 +370,8 @@ export interface ThreadListV2ProjectFolder {
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly canShowLess: boolean;
+  /** Every thread in the folder in listed order, including ones hidden behind "Show more". */
+  readonly threadKeys: ReadonlyArray<string>;
 }
 
 export function resolveProjectFolderDot(
@@ -393,6 +397,11 @@ export function buildProjectFolderSections(input: {
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly startIndex: number;
   readonly selectedThreadKey: string | null;
+  /** Reorders one folder's threads, which otherwise keep activeThreads' order. */
+  readonly orderFolder?: (
+    folderKey: string,
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+  ) => ReadonlyArray<EnvironmentThreadShell>;
 }): {
   readonly folders: ThreadListV2ProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
@@ -413,7 +422,9 @@ export function buildProjectFolderSections(input: {
   const visibleThreads: EnvironmentThreadShell[] = [];
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index]!;
-    const threads = buckets[index]!;
+    const threads = input.orderFolder
+      ? input.orderFolder(group.key, buckets[index]!)
+      : buckets[index]!;
     if (threads.length === 0 && !group.keepEmpty) continue;
     const collapsed = collapsedKeys.has(group.key);
     const showAll = !collapsed && showAllKeys.has(group.key);
@@ -435,6 +446,7 @@ export function buildProjectFolderSections(input: {
       hiddenCount: hiddenThreads.length,
       dot: resolveProjectFolderDot(hiddenThreads),
       canShowLess: showAll && hidden.length > 0,
+      threadKeys: threads.map((thread) => `${thread.environmentId}:${thread.id}`),
     });
     visibleThreads.push(...shown);
   }

@@ -1,7 +1,10 @@
 import {
+  AgentError,
+  AgentId,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -90,7 +93,103 @@ describe("RPC authorization scopes", () => {
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
+
+  it("gates agent disk reads and writes behind filesystem scopes", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.agentsReadFiles)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.agentsWriteFile)).toBe(AuthFilesystemWriteScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.agentsDelete)).toBe(AuthOrchestrationOperateScope);
+  });
 });
+
+it.effect(
+  "requires orchestration operate to delete an agent and adds filesystem write for folder removal",
+  () =>
+    Effect.gen(function* () {
+      const tested = [WS_METHODS.agentsDelete] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+            !(tested as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const calls: Array<boolean | undefined> = [];
+      const handler = group.toLayerHandler(WS_METHODS.agentsDelete, (input) =>
+        Effect.sync(() => {
+          calls.push(input.deleteFolder);
+        }).pipe(Effect.andThen(Effect.fail(new AgentError({ reason: "conflict", message: "ok" })))),
+      );
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+        );
+      const agentId = AgentId.make("agent:test");
+
+      const fsOnly = yield* clientWith([AuthFilesystemWriteScope]);
+      expect(yield* fsOnly[WS_METHODS.agentsDelete]({ agentId }).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+
+      const operateOnly = yield* clientWith([AuthOrchestrationOperateScope]);
+      expect(
+        yield* operateOnly[WS_METHODS.agentsDelete]({ agentId }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "AgentError" });
+      expect(
+        yield* operateOnly[WS_METHODS.agentsDelete]({ agentId, deleteFolder: true }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthFilesystemWriteScope,
+      });
+
+      const both = yield* clientWith([AuthOrchestrationOperateScope, AuthFilesystemWriteScope]);
+      expect(
+        yield* both[WS_METHODS.agentsDelete]({ agentId, deleteFolder: true }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "AgentError" });
+      expect(calls).toEqual([undefined, true]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("requires filesystem read and write permissions to save agent documents", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.agentsWriteFile] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const savedFiles: string[] = [];
+    const handler = group.toLayerHandler(WS_METHODS.agentsWriteFile, (input) =>
+      Effect.sync(() => {
+        savedFiles.push(input.fileName);
+      }).pipe(Effect.andThen(Effect.fail(new AgentError({ reason: "conflict", message: "ok" })))),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const payload = {
+      agentId: AgentId.make("agent:test"),
+      fileName: "SOUL.md" as const,
+      content: "Updated soul",
+    };
+
+    const writeOnly = yield* clientWith([AuthFilesystemWriteScope]);
+    expect(yield* writeOnly[WS_METHODS.agentsWriteFile](payload).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthFilesystemReadScope,
+    });
+    expect(savedFiles).toEqual([]);
+
+    const readAndWrite = yield* clientWith([AuthFilesystemReadScope, AuthFilesystemWriteScope]);
+    expect(
+      yield* readAndWrite[WS_METHODS.agentsWriteFile](payload).pipe(Effect.flip),
+    ).toMatchObject({ _tag: "AgentError" });
+    expect(savedFiles).toEqual(["SOUL.md"]);
+  }).pipe(Effect.scoped),
+);
 
 it("requires operate permission for host retry while preserving read-only listing", () => {
   expect(requiredScopeForDeviceList({})).toBe(AuthOrchestrationReadScope);

@@ -188,6 +188,12 @@ export interface Preferences {
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly threadListCollapsedProjectFolders?: readonly string[];
+  /** Project folders listed by saved order instead of latest message, after a manual move. */
+  readonly threadListArrangedProjectFolders?: readonly string[];
+  /** fork: true lists project folders by latest activity instead of the order shared with desktop. */
+  readonly threadListProjectFoldersByActivity?: boolean;
+  /** fork: the phone-only folder order from before it was shared; used until a server holds one. */
+  readonly threadListProjectFolderOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -289,6 +295,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
     threadListCollapsedProjectFolders?: readonly string[];
+    threadListArrangedProjectFolders?: readonly string[];
+    threadListProjectFoldersByActivity?: boolean;
+    threadListProjectFolderOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -492,6 +501,27 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.threadListCollapsedProjectFolders = [
       ...new Set(
         parsed.threadListCollapsedProjectFolders.filter(
+          (key): key is string => typeof key === "string" && key.length > 0,
+        ),
+      ),
+    ];
+  }
+  if (Array.isArray(parsed.threadListArrangedProjectFolders)) {
+    preferences.threadListArrangedProjectFolders = [
+      ...new Set(
+        parsed.threadListArrangedProjectFolders.filter(
+          (key): key is string => typeof key === "string" && key.length > 0,
+        ),
+      ),
+    ];
+  }
+  if (typeof parsed.threadListProjectFoldersByActivity === "boolean") {
+    preferences.threadListProjectFoldersByActivity = parsed.threadListProjectFoldersByActivity;
+  }
+  if (Array.isArray(parsed.threadListProjectFolderOrder)) {
+    preferences.threadListProjectFolderOrder = [
+      ...new Set(
+        parsed.threadListProjectFolderOrder.filter(
           (key): key is string => typeof key === "string" && key.length > 0,
         ),
       ),

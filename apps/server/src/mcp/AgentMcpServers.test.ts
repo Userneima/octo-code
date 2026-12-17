@@ -7,6 +7,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as TestClock from "effect/testing/TestClock";
+import {
+  codexHealth,
+  makeCodexMcpRecovery,
+  makeObservationKeys,
+  observationKey,
+} from "./CodexMcpRecovery.ts";
 import * as AgentMcpServers from "./AgentMcpServers.ts";
 import { parseClaudeJson, parseCodexToml } from "./AgentMcpServers.ts";
 
@@ -148,4 +155,98 @@ it.effect("lists a server several agents share once, with each file", () =>
     Effect.scoped,
     Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
+);
+
+it.effect("coalesces Codex reconnects at idle, respects sign-in and stops after recovery", () =>
+  Effect.gen(function* () {
+    let busy = true;
+    let loads = 0;
+    const recovery = makeCodexMcpRecovery({
+      scope: yield* Effect.scope,
+      busy: Effect.sync(() => busy),
+      probe: (_threadId, name) =>
+        Effect.succeed({
+          runtimeStatus: name === "locked" ? "authenticationRequired" : "failed",
+          authStatus: "unknown",
+        }),
+      reload: Effect.sync(() => {
+        loads++;
+      }),
+    });
+    yield* recovery.observe("t", "locked", "failed");
+    yield* recovery.observe("t", "slow", "starting");
+    yield* recovery.observe("t", "one", "disconnected");
+    yield* recovery.observe("t", "two", "timeout");
+    yield* TestClock.adjust(5000);
+    assert.equal(loads, 0);
+    busy = false;
+    yield* recovery.observe("t", "slow", "ready");
+    yield* TestClock.adjust(5000);
+    assert.equal(loads, 1);
+    assert.equal(codexHealth("locked")?.state, "auth");
+    assert.equal(codexHealth("one")?.state, "retrying");
+    yield* recovery.observe("t", "one", "ready");
+    yield* recovery.observe("t", "two", "ready");
+    yield* TestClock.adjust(60000);
+    assert.equal(loads, 1);
+    assert.isNumber(codexHealth("two")?.lastSuccess);
+  }),
+);
+it.effect("limits repeated startup failures and cancels recovery on close", () =>
+  Effect.gen(function* () {
+    let loads = 0;
+    const recovery = makeCodexMcpRecovery({
+      scope: yield* Effect.scope,
+      busy: Effect.succeed(false),
+      probe: () => Effect.succeed({ runtimeStatus: "failed", authStatus: "unsupported" }),
+      reload: Effect.sync(() => {
+        loads++;
+      }),
+    });
+    yield* recovery.observe("t", "bad", "failed");
+    yield* TestClock.adjust(200000);
+    assert.equal(loads, 3);
+    assert.equal(codexHealth("bad")?.state, "failed");
+    yield* recovery.observe("t", "another", "starting");
+    recovery.close("t");
+    assert.equal(codexHealth("another")?.state, "cancelled");
+    yield* TestClock.adjust(60000);
+    assert.equal(loads, 3);
+  }),
+);
+
+it.effect("leaves slow starts alone and separates project endpoints", () =>
+  Effect.gen(function* () {
+    const keys = makeObservationKeys();
+    const endpoint = { url: "https://example.org/notes" };
+    keys.read({ notes: endpoint });
+    const key = observationKey("notes", endpoint)!;
+    let starting = true;
+    let reloads = 0;
+    const recovery = makeCodexMcpRecovery({
+      scope: yield* Effect.scope,
+      observationKey: keys.get,
+      busy: Effect.succeed(false),
+      probe: () =>
+        Effect.succeed({ runtimeStatus: starting ? "starting" : "failed", authStatus: "unknown" }),
+      reload: Effect.sync(() => {
+        reloads++;
+      }),
+    });
+    yield* recovery.observe("a", "notes", "starting");
+    yield* recovery.observe("b", "notes", "starting");
+    recovery.close("b");
+    assert.equal(codexHealth(key)?.state, "starting");
+    yield* TestClock.adjust(40000);
+    assert.equal(reloads, 0);
+    starting = false;
+    yield* recovery.observe("a", "notes", "failed");
+    yield* TestClock.adjust(10000);
+    assert.equal(reloads, 1);
+    yield* recovery.observe("a", "notes", "ready");
+    assert.equal(codexHealth(key)?.state, "ready");
+    keys.read({ notes: { url: "https://example.org/other" } });
+    assert.isUndefined(keys.get("notes"));
+    assert.isUndefined(codexHealth(key));
+  }),
 );

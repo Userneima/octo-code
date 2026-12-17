@@ -48,6 +48,25 @@ export function buildHomeListFilterMenuItems(
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
+  const environmentSection: AppBarMenuItem = {
+    id: "environment",
+    title: resolve(msg({ context: "filter menu heading" })`Environment`),
+    items: [
+      {
+        id: "all-environments",
+        title: resolve(msg("All environments")),
+        subtitle: resolve(msg("Show threads from every environment")),
+        selected: props.selectedEnvironmentId === null,
+        onPress: () => props.onEnvironmentChange(null),
+      },
+      ...props.environments.map((environment) => ({
+        id: `environment:${environment.environmentId}`,
+        title: environment.label,
+        selected: props.selectedEnvironmentId === environment.environmentId,
+        onPress: () => props.onEnvironmentChange(environment.environmentId),
+      })),
+    ],
+  };
   const items: AppBarMenuItem[] = [
     ...(props.onSelectThreads
       ? [
@@ -59,25 +78,10 @@ export function buildHomeListFilterMenuItems(
           },
         ]
       : []),
-    {
-      id: "environment",
-      title: resolve(msg({ context: "filter menu heading" })`Environment`),
-      items: [
-        {
-          id: "all-environments",
-          title: resolve(msg("All environments")),
-          subtitle: resolve(msg("Show threads from every environment")),
-          selected: props.selectedEnvironmentId === null,
-          onPress: () => props.onEnvironmentChange(null),
-        },
-        ...props.environments.map((environment) => ({
-          id: `environment:${environment.environmentId}`,
-          title: environment.label,
-          selected: props.selectedEnvironmentId === environment.environmentId,
-          onPress: () => props.onEnvironmentChange(environment.environmentId),
-        })),
-      ],
-    },
+    // A single machine has nothing to filter by; a stale selection keeps the section so it can be cleared.
+    ...(props.environments.length > 1 || props.selectedEnvironmentId !== null
+      ? [environmentSection]
+      : []),
   ];
 
   if (props.projects.length > 0) {

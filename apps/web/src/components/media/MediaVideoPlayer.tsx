@@ -1,8 +1,9 @@
+import { VideoFrameCitation, VideoFrameContext } from "./VideoFrameCitation";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useGT } from "gt-react";
-import { useState, type CSSProperties } from "react";
+import { use, useState, type CSSProperties } from "react";
 
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
@@ -27,6 +28,8 @@ interface MediaVideoPlayerProps {
   readonly style?: CSSProperties | undefined;
   readonly copyMarkdown?: string | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
+  readonly frameName?: string | undefined;
+  readonly onFrameAttached?: (() => void) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
 }
 
@@ -47,12 +50,17 @@ export function MediaVideoPlayer({
   copyMarkdown,
   onRetry,
   actionsSource,
+  frameName,
+  onFrameAttached,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
   const [playbackSource, setPlaybackSource] = useState<{
     src: string;
     revision: string | null;
   } | null>(null);
+  const [plainSource, setPlainSource] = useState<string | null>(null);
+  const [readySource, setReadySource] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -77,6 +85,10 @@ export function MediaVideoPlayer({
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    const trackFullscreen = () => {
+      setFullscreen(document.fullscreenElement === video.parentElement);
+      pauseWhenHidden();
+    };
     const pauseWhenHidden = () => {
       // Native fullscreen can hide the inline page while this video is still visible.
       const fullscreen =
@@ -85,11 +97,11 @@ export function MediaVideoPlayer({
       if (document.hidden && !fullscreen) video.pause();
     };
     document.addEventListener("visibilitychange", pauseWhenHidden);
-    document.addEventListener("fullscreenchange", pauseWhenHidden);
+    document.addEventListener("fullscreenchange", trackFullscreen);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
     return () => {
+      document.removeEventListener("fullscreenchange", trackFullscreen);
       document.removeEventListener("visibilitychange", pauseWhenHidden);
-      document.removeEventListener("fullscreenchange", pauseWhenHidden);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
       video.pause();
       // A detached element's pause event never reaches onPause.
@@ -125,10 +137,40 @@ export function MediaVideoPlayer({
     setRetrying(false);
   };
 
+  const citationName =
+    frameName ??
+    (actionsSource?.reference?.kind === "file"
+      ? actionsSource.reference.path
+      : actionsSource?.asset
+        ? label
+        : undefined);
+  const cite = use(VideoFrameContext);
+  const canQuote = Boolean(cite && citationName && !onOpen);
+  const playerFullscreen = canQuote && document.fullscreenEnabled;
+  const toggleFullscreen = (target: HTMLElement) => {
+    const player = target.closest<HTMLElement>("[data-video-player]");
+    if (!player) return;
+    if (document.fullscreenElement === player) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void player.requestFullscreen().catch(() => {
+        void player
+          .querySelector("video")
+          ?.requestFullscreen()
+          .catch(() => {});
+      });
+    }
+  };
+  const cors = citationName && !onOpen && src !== plainSource ? "anonymous" : undefined;
   const player = (
     <span
+      data-video-player=""
       ref={observePreload}
-      className={cn("relative inline-block align-middle", className)}
+      className={cn(
+        "relative inline-block align-middle",
+        className,
+        fullscreen && "flex items-center justify-center bg-black",
+      )}
       style={style}
       data-markdown-copy={copyMarkdown}
     >
@@ -163,11 +205,23 @@ export function MediaVideoPlayer({
         <video
           key={loadAttempt}
           ref={attachVideo}
+          crossOrigin={cors}
           src={src}
+          onLoadedData={() => setReadySource(src)}
           aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}
           autoPlay={onOpen ? false : autoPlay}
           controls={!onOpen}
+          controlsList={playerFullscreen ? "nofullscreen" : undefined}
+          onDoubleClick={
+            playerFullscreen
+              ? (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleFullscreen(event.currentTarget);
+                }
+              : undefined
+          }
           muted={onOpen ? true : undefined}
           playsInline
           preload={preload === "metadata" || preloaded ? "metadata" : "none"}
@@ -175,6 +229,9 @@ export function MediaVideoPlayer({
             "aspect-video max-h-full w-full bg-black object-contain",
             onOpen && "pointer-events-none",
             videoClassName,
+            playerFullscreen &&
+              "[&::-webkit-media-controls-fullscreen-button]:hidden [&::-webkit-media-controls-panel]:pr-12",
+            fullscreen && "size-full max-h-none max-w-none rounded-none border-0",
           )}
           style={style}
           onLoadedMetadata={(event) => {
@@ -189,6 +246,11 @@ export function MediaVideoPlayer({
           onEnded={() => setPlaying(false)}
           onError={() => {
             setPlaying(false);
+            if (cors) {
+              setPlainSource(src);
+              setLoadAttempt((current) => current + 1);
+              return;
+            }
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);
           }}
@@ -201,6 +263,17 @@ export function MediaVideoPlayer({
           style={style}
         />
       )}
+      {citationName && cite && !onOpen && !failed && src ? (
+        <VideoFrameCitation
+          key={src}
+          name={citationName}
+          cite={cite}
+          onAttached={onFrameAttached}
+          paused={readySource === src && !playing}
+          fullscreen={fullscreen}
+          toggleFullscreen={playerFullscreen ? toggleFullscreen : undefined}
+        />
+      ) : null}
       {onOpen ? (
         <button
           type="button"

@@ -1175,6 +1175,9 @@ it.layer(
 
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-none" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-managed" })).toBe(false);
+      expect(
+        yield* manager.hasActiveSubprocess({ threadId: "thread-managed", forArchive: true }),
+      ).toBe(true);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
     }),

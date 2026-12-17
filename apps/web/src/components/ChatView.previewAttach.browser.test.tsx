@@ -1,9 +1,11 @@
+import "../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
@@ -217,5 +219,101 @@ it.each(["screenshot", "recording"] as const)(
     });
     expect(desktop.preview.readArtifact).toHaveBeenLastCalledWith(artifact.id, expect.any(Number));
     await expect.element(page.getByText("Unable to add to chat")).not.toBeInTheDocument();
+  },
+);
+
+it.each([false, true])(
+  "adds video time and frame to a real chat draft switch=%s",
+  async (switchChat) => {
+    setup();
+    const { app, threads, router } = await openThreadWithBrowser([
+      "video-citation" + switchChat,
+      "next-chat",
+    ]);
+    await using _app = app;
+    const ref = scopeThreadRef(ENVIRONMENT_ID, threads[0]!.id);
+    useComposerDraftStore.getState().setPrompt(ref, "existing words");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    if (switchChat) desktop.compression = { started: false, gate: promise };
+    // Two seconds of solid blue VP9 at 2 fps. Chromium decodes the frame for canvas.
+    const bytes = Uint8Array.from(
+      atob(
+        "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAH2EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggHg7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA5g4EBI+ODhB3NZQDgkLCBILqBEpqBAlWwhFW5gQESVMNn1HNz0WPAi2PFiAAAAAAAAAABZ8icRaOHRU5DT0RFUkSHj0xhdmMgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDIuMDAwMDAwMDAwAB9DtnXv54EAo6uBAACAgkmDQgAB8AEWADgkHBhKAAAwYAAAEN//+/07/////1HYf///9XwAo5OBAfQAhgBAkpwAUAAAAyAAAENAo5OBA+gAhgBAkpwATuAAAyAAAENAo5OBBdwAhgBAkpwAUAAAAyAAAENAHFO7a5G7j7OBALeK94EB8YIBbPCBAw==",
+      ),
+      (c) => c.charCodeAt(0),
+    );
+    const url = URL.createObjectURL(new Blob([bytes], { type: "video/webm" }));
+    openExpandedImagePreview(
+      scopedThreadKey(ref),
+      {
+        index: 0,
+        images: [{ name: "review.webm", src: url, type: "video", autoPlay: false, ownsSrc: true }],
+      },
+      true,
+    );
+    await expect.element(page.getByLabelText("review.webm").first()).toBeVisible();
+    const video = document.querySelector("video")!;
+    await new Promise<void>((resolve, reject) => {
+      video.onseeked = () => resolve();
+      video.onerror = () => reject(video.error);
+      video.currentTime = 1.25;
+      video.preload = "auto";
+    });
+
+    const buttons = page.getByRole("button", { name: "Open full screen" });
+    expect(buttons.elements()).toHaveLength(2);
+    await userEvent.click(switchChat ? buttons.last() : buttons.first());
+    await vi.waitFor(() => expect(document.fullscreenElement).toBe(video.parentElement));
+    if (!switchChat) {
+      await userEvent.click(page.getByRole("button", { name: "Draw on image" }));
+      await userEvent.click(page.getByRole("radio", { name: "White" }));
+      const overlay = page.getByRole("img", { name: /Draw on review/ });
+      await expect.element(overlay).toBeVisible();
+      const box = overlay.element().getBoundingClientRect();
+      const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      for (const type of ["mousePressed", "mouseMoved", "mouseReleased"] as const) {
+        await cdp().send("Input.dispatchMouseEvent", {
+          type,
+          x: frame.left + box.left + box.width * (type === "mousePressed" ? 0.2 : 0.8),
+          y: frame.top + box.top + box.height / 2,
+          button: "left",
+          buttons: type === "mouseReleased" ? 0 : 1,
+          clickCount: 1,
+        });
+      }
+      await userEvent.click(
+        page
+          .getByRole("dialog", { name: "Draw on image" })
+          .getByRole("button", { name: "Quote frame" }),
+      );
+    } else {
+      await userEvent.click(page.getByRole("button", { name: "Quote frame" }));
+    }
+    if (switchChat) {
+      await vi.waitFor(() => expect(desktop.compression?.started).toBe(true));
+      await router.navigate({ to: `/${ENVIRONMENT_ID}/${threads[1]!.id}` });
+      await expect.element(page.getByText("Answer 0 for next-chat.")).toBeVisible();
+      resolve();
+    }
+    await vi.waitFor(() => {
+      const draft = draftOf(threads[0]!.id);
+      expect(draft?.images.length).toBe(1);
+      expect(draft?.prompt).toContain("existing words");
+      expect(draft?.prompt).toContain("[review.webm @ 00:00:01.250]");
+    });
+    if (!switchChat) {
+      await vi.waitFor(() => expect(document.fullscreenElement).toBeNull());
+      const bitmap = await createImageBitmap(draftOf(threads[0]!.id)!.images[0]!.file);
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const red = (y: number) => ctx.getImageData(canvas.width / 2, y, 1, 1).data[0];
+      expect(red(canvas.height / 2)).toBeGreaterThan(90);
+      expect(red(canvas.height / 4)).toBeLessThan(30);
+    }
+    expect(draftOf(threads[1]!.id)?.images.length ?? 0).toBe(0);
   },
 );

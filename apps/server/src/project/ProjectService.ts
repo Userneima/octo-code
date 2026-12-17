@@ -40,6 +40,7 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -682,6 +683,23 @@ export const make = Effect.gen(function* () {
               projectId: input.projectId,
               workspaceRoot: input.workspaceRoot,
             });
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const managedAgentsRoot = Option.isSome(serverConfig)
+        ? path.resolve(serverConfig.value.agentsDir)
+        : null;
+      if (managedAgentsRoot !== null) {
+        const isExistingAgentsProject = path.resolve(previousRoot) === managedAgentsRoot;
+        const isTargetAgentsRoot = path.resolve(workspaceRoot) === managedAgentsRoot;
+        if (
+          (isExistingAgentsProject && workspaceRoot !== previousRoot) ||
+          (!isExistingAgentsProject && isTargetAgentsRoot)
+        ) {
+          return yield* new ProjectInvalidError({
+            projectId: input.projectId,
+            detail: "The managed Agents workspace root cannot be changed.",
+          });
+        }
+      }
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
       }
@@ -710,6 +728,17 @@ export const make = Effect.gen(function* () {
         command,
         Effect.fnUntraced(function* (current) {
           if (current === undefined || current.deletedAt !== null) return command;
+          if (
+            managedAgentsRoot !== null &&
+            command.workspaceRoot !== undefined &&
+            (path.resolve(current.workspaceRoot) === managedAgentsRoot ||
+              path.resolve(command.workspaceRoot) === managedAgentsRoot)
+          ) {
+            return yield* new ProjectInvalidError({
+              projectId: input.projectId,
+              detail: "The managed Agents workspace root cannot be changed.",
+            });
+          }
           if (input.expectedMissingWorkspaceRoot !== undefined) {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
@@ -892,6 +921,16 @@ export const make = Effect.gen(function* () {
       const existing = yield* readRow(projectId, { includeDeleted: true });
       if (Option.isNone(existing)) {
         return yield* new ProjectNotFoundError({ projectId });
+      }
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      if (
+        Option.isSome(serverConfig) &&
+        path.resolve(existing.value.workspaceRoot) === path.resolve(serverConfig.value.agentsDir)
+      ) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: "The managed Agents workspace project cannot be deleted directly.",
+        });
       }
 
       const isFirstDelete = existing.value.deletedAt === null;

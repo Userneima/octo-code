@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
@@ -31,6 +32,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { voiceInputAtom } from "./VoiceInputProvider";
 
 const DICTATION_TIMING = {
   duration: 220,
@@ -42,6 +44,13 @@ const TOOLBAR_FLIP_TIMING = {
   easing: Easing.inOut(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 } as const;
+// Holding the mic this long turns it into push-to-talk: releasing finishes the dictation.
+const PUSH_TO_TALK_HOLD_MS = 450;
+interface PushToTalkPress {
+  readonly startedAt: number;
+  releasedAt: number | null;
+  tapped: boolean;
+}
 const TOOLBAR_HALF_HEIGHT = 22;
 const TOOLBAR_PERSPECTIVE = 600;
 
@@ -339,6 +348,9 @@ function VoiceActionButton({
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
   readonly onPress: () => void;
+  readonly onPressIn?: () => void;
+  readonly onPressOut?: () => void;
+  readonly pressRetentionOffset?: number;
   readonly variant?: "plain" | "primary";
 }) {
   const { scale } = useAndroidControlSizing();
@@ -366,6 +378,9 @@ function VoiceActionButton({
       // A busy control stays enabled for screen readers so focus can rest on it; presses still no-op.
       disabled={props.disabled && !loading}
       onPress={props.disabled ? undefined : props.onPress}
+      onPressIn={props.disabled ? undefined : props.onPressIn}
+      onPressOut={props.disabled ? undefined : props.onPressOut}
+      pressRetentionOffset={props.pressRetentionOffset}
       style={{
         opacity: props.disabled && !props.loading ? 0.4 : 1,
         // Matches ComposerActionButton so the circle stays concentric with the large composer corner.
@@ -538,27 +553,79 @@ export function ComposerDictationStartAction({
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
+  /** Only where this button stays mounted while dictating, or the release never arrives. */
+  readonly holdToTalk?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+  const { session } = useAtomValue(voiceInputAtom);
+  const press = useRef<PushToTalkPress | null>(null);
+  // Starting locks the composer, which disables this button; a disabled press would drop the release.
+  const [pressActive, setPressActive] = useState(false);
   if (!props.isAvailable) return null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
+  if (openSettings || props.holdToTalk !== true) {
+    return (
+      <VoiceActionButton
+        ref={ref}
+        size={props.size}
+        accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
+        disabled={props.disabled}
+        icon="mic"
+        onPress={
+          openSettings
+            ? () => {
+                props.onCancel();
+                void Linking.openSettings();
+              }
+            : props.onStart
+        }
+      />
+    );
+  }
+  // Recording starts on touch-down so a held press loses no words. A completed short tap keeps
+  // recording until the checkmark; a hold finishes on release, and a touch that ends without a
+  // tap (slid off, taken by another gesture) cancels. Pressability reports press-out before or
+  // after press, so the outcome is settled once both have arrived or a tick after press-out.
+  const settle = (current: PushToTalkPress) => {
+    if (press.current !== current) return;
+    press.current = null;
+    const held = (current.releasedAt ?? Date.now()) - current.startedAt >= PUSH_TO_TALK_HOLD_MS;
+    if (current.tapped && !held) return;
+    const phase = session.controller.currentState.phase;
+    if (held && phase === "recording") void session.controller.stop();
+    else if (phase === "preparing" || phase === "recording") session.controller.cancel();
+  };
   return (
     <VoiceActionButton
       ref={ref}
       size={props.size}
-      accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
-      disabled={props.disabled}
+      accessibilityLabel={gt`Start dictation`}
+      disabled={props.disabled && !pressActive}
       icon="mic"
-      onPress={
-        openSettings
-          ? () => {
-              props.onCancel();
-              void Linking.openSettings();
-            }
-          : props.onStart
-      }
+      onPressIn={() => {
+        press.current = { startedAt: Date.now(), releasedAt: null, tapped: false };
+        setPressActive(true);
+        props.onStart();
+      }}
+      onPressOut={() => {
+        setPressActive(false);
+        const current = press.current;
+        if (current === null) return;
+        current.releasedAt = Date.now();
+        if (current.tapped) settle(current);
+        else setTimeout(() => settle(current), 0);
+      }}
+      // A thumb drifts while talking; leaving the button would otherwise end the hold early.
+      pressRetentionOffset={120}
+      onPress={() => {
+        const current = press.current;
+        // No touch-down means a screen reader activated it.
+        if (current === null) return props.onStart();
+        current.tapped = true;
+        if (current.releasedAt !== null) settle(current);
+      }}
     />
   );
 }

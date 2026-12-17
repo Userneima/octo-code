@@ -12,6 +12,7 @@ import {
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
@@ -393,6 +394,10 @@ export function useThreadListV2(input: {
     input.activeReorderEnvironmentIds,
     activeReorderDisabled,
   );
+  const folderReorderEnvironmentIds =
+    projectFolders !== null && input.pendingOrder == null
+      ? input.activeReorderEnvironmentIds
+      : undefined;
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
       layout.items,
@@ -416,6 +421,7 @@ export function useThreadListV2(input: {
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled: activeReorderDisabled,
+      ...(folderReorderEnvironmentIds ? { folderReorderEnvironmentIds } : {}),
       queuedThreadKeys: input.queuedThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
@@ -431,6 +437,7 @@ export function useThreadListV2(input: {
     input.snoozeEnvironmentIds,
     visibleReorderMask,
     activeReorderDisabled,
+    folderReorderEnvironmentIds,
     input.queuedThreadKeys,
     moveAvailability,
     input.shelfPreferencesLoaded,
@@ -441,30 +448,133 @@ export function useThreadListV2(input: {
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
 
+/** fork: saved order entries are physical project keys, the same ones desktop drags. */
+function scopeOrderKeys(scope: HomeProjectScope): ReadonlyArray<string> {
+  return scope.projects.map(getProjectOrderKey);
+}
+
+/** Also matches the folder key the phone saved before the order was shared. */
+const scopeRankKeys = (scope: HomeProjectScope) => [scope.key, ...scopeOrderKeys(scope)];
+
+/** fork: applies the saved folder order within the pinned and unpinned groups; unsaved folders lead. */
+function orderProjectFolderScopes(
+  scopes: ReadonlyArray<HomeProjectScope>,
+  order: ReadonlyArray<string> | null,
+): ReadonlyArray<HomeProjectScope> {
+  if (order === null || order.length === 0) return scopes;
+  const rank = new Map(order.map((key, index) => [key, index] as const));
+  const scopeRank = new Map<string, number>();
+  for (const scope of scopes) {
+    const ranks = scopeRankKeys(scope).flatMap((key) => rank.get(key) ?? []);
+    if (ranks.length > 0) scopeRank.set(scope.key, Math.min(...ranks));
+  }
+  const arrange = (group: ReadonlyArray<HomeProjectScope>) => [
+    ...group.filter((scope) => !scopeRank.has(scope.key)),
+    ...group
+      .filter((scope) => scopeRank.has(scope.key))
+      .sort((left, right) => scopeRank.get(left.key)! - scopeRank.get(right.key)!),
+  ];
+  const open = scopes.filter((scope) => !scope.archived);
+  return [
+    ...arrange(open.filter((scope) => scope.pinned)),
+    ...arrange(open.filter((scope) => !scope.pinned)),
+    ...scopes.filter((scope) => scope.archived),
+  ];
+}
+
+export interface ProjectFolderOrdering {
+  readonly availability: (folderKey: string) => {
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+  };
+  readonly move: (folderKey: string, direction: "up" | "down") => void;
+  /** Present once folders keep a saved order; returns them to latest-activity order. */
+  readonly reset: (() => void) | undefined;
+}
+
 export function useThreadListProjectFolders(input: {
   readonly enabled: boolean;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly filterScope: HomeProjectScope | null;
   readonly collapsedKeys: ReadonlySet<string>;
+  readonly arrangedKeys: ReadonlySet<string>;
   readonly selectedThreadKey: string | null;
+  readonly savedOrder?: ReadonlyArray<string> | null;
+  readonly onSaveOrder?: (keys: ReadonlyArray<string>) => void;
+  /** This device lists folders by latest activity; moves still keep the saved order's other keys. */
+  readonly byActivity?: boolean;
 }) {
-  const { enabled, projectScopes, threads, filterScope, collapsedKeys, selectedThreadKey } = input;
+  const savedOrder = input.savedOrder ?? null;
+  const appliedOrder = input.byActivity === true ? null : savedOrder;
+  const onSaveOrder = input.onSaveOrder;
+  const {
+    enabled,
+    projectScopes,
+    threads,
+    filterScope,
+    collapsedKeys,
+    arrangedKeys,
+    selectedThreadKey,
+  } = input;
   const [showAllKeys, setShowAllKeys] = useState<ReadonlySet<string>>(() => new Set());
   const scopeByKey = useMemo(() => {
     if (!enabled) return EMPTY_PROJECT_SCOPES;
     const scopes = filterScope !== null ? [filterScope] : projectScopes;
     return new Map(scopes.map((scope) => [scope.key, scope] as const));
   }, [enabled, projectScopes, filterScope]);
+  const orderedScopes = useMemo(
+    () =>
+      enabled
+        ? orderProjectFolderScopes(
+            buildBoringProjectFolderScopes({ projectScopes, threads, filterScope }),
+            filterScope === null ? appliedOrder : null,
+          )
+        : [],
+    [enabled, projectScopes, threads, filterScope, appliedOrder],
+  );
   const projectFolders = useMemo((): ThreadListV2ProjectFolders | null => {
     if (!enabled) return null;
-    const scopes = buildBoringProjectFolderScopes({ projectScopes, threads, filterScope });
     return {
-      groups: toProjectFolderGroups(scopes, filterScope !== null),
+      groups: toProjectFolderGroups(orderedScopes, filterScope !== null),
       collapsedKeys,
       showAllKeys,
+      arrangedKeys,
     };
-  }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
+  }, [enabled, orderedScopes, filterScope, collapsedKeys, showAllKeys, arrangedKeys]);
+  const openScopes = orderedScopes.filter((scope) => !scope.archived);
+  // Moves step between folders the list shows: unpinned folders without active threads are hidden.
+  const folderOrderingFor = (visibleKeys: ReadonlyArray<string>): ProjectFolderOrdering | null => {
+    if (!enabled || filterScope !== null || !onSaveOrder) return null;
+    const shown = new Set(visibleKeys);
+    const visible = openScopes.filter((scope) => shown.has(scope.key));
+    const neighbor = (folderKey: string, direction: "up" | "down") => {
+      const index = visible.findIndex((scope) => scope.key === folderKey);
+      const next = visible[index + (direction === "up" ? -1 : 1)];
+      // Pinned folders stay above the rest, so a move never crosses that boundary.
+      return index >= 0 && next && next.pinned === visible[index]!.pinned ? next : null;
+    };
+    return {
+      availability: (folderKey) => ({
+        canMoveUp: neighbor(folderKey, "up") !== null,
+        canMoveDown: neighbor(folderKey, "down") !== null,
+      }),
+      move: (folderKey, direction) => {
+        const target = neighbor(folderKey, direction);
+        if (target === null) return;
+        const moved = openScopes.find((scope) => scope.key === folderKey);
+        if (moved === undefined) return;
+        const scopes = openScopes.filter((scope) => scope.key !== folderKey);
+        const at = scopes.indexOf(target) + (direction === "up" ? 0 : 1);
+        scopes.splice(at, 0, moved);
+        const keys = scopes.flatMap(scopeOrderKeys);
+        // Projects this list leaves out (archived, filtered, other devices') keep their entries.
+        const listed = new Set(keys);
+        onSaveOrder([...keys, ...(savedOrder ?? []).filter((key) => !listed.has(key))]);
+      },
+      reset: appliedOrder !== null && appliedOrder.length > 0 ? () => onSaveOrder([]) : undefined,
+    };
+  };
   const selectedThread =
     selectedThreadKey === null
       ? undefined
@@ -480,6 +590,7 @@ export function useThreadListProjectFolders(input: {
     });
   return {
     projectFolders,
+    folderOrderingFor,
     scopeByKey,
     preferredProjectKey: preferredProjectRef
       ? scopedProjectKey(preferredProjectRef.environmentId, preferredProjectRef.projectId)

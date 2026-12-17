@@ -497,6 +497,26 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  AgentCreateInput,
+  AgentCreateResult,
+  AgentDeleteInput,
+  AgentDeleteResult,
+  AgentError,
+  AgentFilesSnapshot,
+  AgentGroupDeleteInput,
+  AgentGroupDeleteResult,
+  AgentGroupPostMessageInput,
+  AgentGroupPostMessageResult,
+  AgentGroupUpsertInput,
+  AgentGroupUpsertResult,
+  AgentReadFilesInput,
+  AgentsSnapshot,
+  AgentsSubscribeInput,
+  AgentUpdateInput,
+  AgentUpdateResult,
+  AgentWriteFileInput,
+} from "./agents.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -718,6 +738,16 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  agentsSubscribe: "agents.subscribe",
+  agentsCreate: "agents.create",
+  agentsUpdate: "agents.update",
+  agentsDelete: "agents.delete",
+  agentsReadFiles: "agents.readFiles",
+  agentsWriteFile: "agents.writeFile",
+  agentsUpsertGroup: "agents.upsertGroup",
+  agentsDeleteGroup: "agents.deleteGroup",
+  agentsPostGroupMessage: "agents.postGroupMessage",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2709,6 +2739,61 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsAgentsSubscribeRpc = Rpc.make(WS_METHODS.agentsSubscribe, {
+  payload: AgentsSubscribeInput,
+  success: AgentsSnapshot,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsAgentsCreateRpc = Rpc.make(WS_METHODS.agentsCreate, {
+  payload: AgentCreateInput,
+  success: AgentCreateResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsUpdateRpc = Rpc.make(WS_METHODS.agentsUpdate, {
+  payload: AgentUpdateInput,
+  success: AgentUpdateResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsDeleteRpc = Rpc.make(WS_METHODS.agentsDelete, {
+  payload: AgentDeleteInput,
+  success: AgentDeleteResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsReadFilesRpc = Rpc.make(WS_METHODS.agentsReadFiles, {
+  payload: AgentReadFilesInput,
+  success: AgentFilesSnapshot,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsWriteFileRpc = Rpc.make(WS_METHODS.agentsWriteFile, {
+  payload: AgentWriteFileInput,
+  success: AgentFilesSnapshot,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsUpsertGroupRpc = Rpc.make(WS_METHODS.agentsUpsertGroup, {
+  payload: AgentGroupUpsertInput,
+  success: AgentGroupUpsertResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsDeleteGroupRpc = Rpc.make(WS_METHODS.agentsDeleteGroup, {
+  payload: AgentGroupDeleteInput,
+  success: AgentGroupDeleteResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsPostGroupMessageRpc = Rpc.make(WS_METHODS.agentsPostGroupMessage, {
+  payload: AgentGroupPostMessageInput,
+  success: AgentGroupPostMessageResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2838,6 +2923,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsAgentsSubscribeRpc,
+  WsAgentsCreateRpc,
+  WsAgentsUpdateRpc,
+  WsAgentsDeleteRpc,
+  WsAgentsReadFilesRpc,
+  WsAgentsWriteFileRpc,
+  WsAgentsUpsertGroupRpc,
+  WsAgentsDeleteGroupRpc,
+  WsAgentsPostGroupMessageRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

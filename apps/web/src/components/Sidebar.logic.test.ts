@@ -1,3 +1,5 @@
+import { planFolderThreadReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { arrangeGroupedThreads } from "@t3tools/shared/threadGrouping";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -19,11 +21,9 @@ import {
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   arrangeFoldersInProjectGroups,
-  arrangeSidebarGroupedThreads,
   shownProjectGroupFolders,
   resolveContextDragThreadKeys,
   groupChildThreadsByParent,
-  planFolderThreadReorder,
   planProjectFolderDrop,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
@@ -1120,7 +1120,7 @@ describe("sidebar thread grouping", () => {
   const arrange = (
     rows: ReadonlyArray<{ readonly id: string; readonly parentId: string | null }>,
   ) =>
-    arrangeSidebarGroupedThreads({
+    arrangeGroupedThreads({
       threads: rows,
       keyOf: (row) => row.id,
       parentKeyOf: (row) => row.parentId,

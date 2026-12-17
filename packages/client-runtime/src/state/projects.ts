@@ -164,6 +164,16 @@ export function isScratchProject(
   );
 }
 
+export function isAgentsProject(
+  project: { readonly workspaceRoot: string; readonly isAgents?: true },
+  agentsWorkspaceRoot: string | null | undefined,
+): boolean {
+  return (
+    project.isAgents === true ||
+    (agentsWorkspaceRoot != null && findProjectByPath([project], agentsWorkspaceRoot) !== undefined)
+  );
+}
+
 export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value);
   const absolutePath = splitAbsolutePath(normalized);

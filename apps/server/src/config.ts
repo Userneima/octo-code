@@ -37,6 +37,7 @@ export type StartupPresentation = typeof StartupPresentation.Type;
 
 export interface ServerDerivedPaths {
   readonly stateDir: string;
+  readonly agentsDir: string;
   readonly dbPath: string;
   readonly keybindingsConfigPath: string;
   readonly settingsPath: string;
@@ -161,6 +162,7 @@ export const deriveServerPaths = Effect.fn(function* (
   const providerStatusCacheDir = join(baseDir, "caches");
   return {
     stateDir,
+    agentsDir: join(stateDir, "agents"),
     dbPath,
     keybindingsConfigPath: join(stateDir, "keybindings.json"),
     settingsPath: join(stateDir, "settings.json"),

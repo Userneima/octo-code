@@ -1,3 +1,9 @@
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { uuidv4 } from "../../lib/uuid";
+import {
+  appendComposerDraftText,
+  appendComposerDraftAttachments,
+} from "../../state/use-composer-drafts";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -209,6 +215,31 @@ function BrowserPreviewScreen({
                 interactive
                 background={themeVariables["--color-sheet-solid"]}
                 onPictureInPicture={onPictureInPicture}
+                onPick={({ element, rect, screenshot }) => {
+                  if (!element || !rect) return;
+                  const key = scopedThreadKey(environmentId, threadId);
+                  const url = screenshot?.dataUrl;
+                  const match = url?.match(/^data:image\/(png|jpeg|webp);base64,/);
+                  if (url && match) {
+                    const sizeBytes =
+                      Math.floor(((url.length - match[0].length) * 3) / 4) -
+                      (url.endsWith("==") ? 2 : url.endsWith("=") ? 1 : 0);
+                    const rejected = appendComposerDraftAttachments(key, [
+                      {
+                        type: "image",
+                        id: uuidv4(),
+                        name: "element." + match[1],
+                        mimeType: "image/" + match[1],
+                        sizeBytes,
+                        previewUri: url,
+                        dataUrl: url,
+                      },
+                    ]);
+                    if (rejected) Dialog.alert(gt`Could not attach screenshot`);
+                  }
+                  appendComposerDraftText(key, "\n" + JSON.stringify({ element, rect }) + "\n");
+                  onClose();
+                }}
                 onStreamingChange={setStreaming}
                 onScrollDirection={onScrollDirection}
                 onControl={(control) => setCanControl(control?.controller === "you")}

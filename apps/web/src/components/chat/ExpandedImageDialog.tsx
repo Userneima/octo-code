@@ -102,7 +102,13 @@ function itemMimeType(item: ExpandedImageItem): string | undefined {
   return mediaMimeType(item.src ?? "") ?? undefined;
 }
 
-function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
+function ExpandedVideo({
+  item,
+  close,
+}: {
+  readonly item: ExpandedImageItem;
+  readonly close: () => void;
+}) {
   const asset = item.actionsSource?.asset;
   const assetUrl = useAssetUrlState(asset?.environmentId ?? null, asset?.resource ?? null);
   const refreshAssetUrl = useAssetUrlRefresh(asset?.environmentId ?? null, asset?.resource ?? null);
@@ -115,6 +121,14 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
     <MediaVideoPlayer
       src={src}
       label={item.name}
+      frameName={
+        item.actionsSource?.reference?.kind === "file"
+          ? item.actionsSource.reference.path
+          : asset || item.src?.startsWith("blob:")
+            ? item.name
+            : undefined
+      }
+      onFrameAttached={close}
       sourceFailed={assetUrl._tag === "Failure"}
       originalUrl={item.originalUrl}
       preload="metadata"
@@ -336,7 +350,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         <MediaActions source={actionsSource} showTooltip={false}>
           <div className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center">
             {item.type === "video" ? (
-              <ExpandedVideo key={index} item={item} />
+              <ExpandedVideo key={index} item={item} close={close} />
             ) : showingAccessibilityDetails ? (
               accessibilityDetails ? (
                 <SnapShotAccessibilityData

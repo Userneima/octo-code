@@ -128,7 +128,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
 
   const recentProjects = () =>
     sortScopedProjectsForSidebar(
-      projects.filter((project) => project.isScratch !== true),
+      projects.filter((project) => project.isScratch !== true && project.isAgents !== true),
       threads,
       "updated_at",
     );

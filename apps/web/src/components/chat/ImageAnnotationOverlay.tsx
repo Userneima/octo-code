@@ -268,10 +268,12 @@ async function flattenAnnotatedImage(
 export function ImageAnnotationOverlay({
   target,
   onStatusChange,
+  quoteFrame,
   onSaved,
   onExit,
 }: {
   readonly target: ImageAnnotationTarget;
+  readonly quoteFrame?: boolean;
   readonly onStatusChange: (status: ImageAnnotationStatus) => void;
   readonly onSaved: (edited: EditedImage) => void;
   /** Leaves edit mode without changing the image. */
@@ -344,14 +346,16 @@ export function ImageAnnotationOverlay({
   const done = async () => {
     if (saving || activeStrokeRef.current) return;
     const next = finishLabel();
-    if (next.length === 0) {
+    if (next.length === 0 && !quoteFrame) {
       onExit();
       return;
     }
     setSaving(true);
     setFailed(false);
     onStatusChange({ dirty: true, saving: true });
-    const file = await flattenAnnotatedImage(target, next, naturalSize).catch(() => null);
+    const file = next.length
+      ? await flattenAnnotatedImage(target, next, naturalSize).catch(() => null)
+      : target.file;
     const edited = file ? await target.save(file).catch(() => null) : null;
     if (edited) {
       onSaved(edited);
@@ -686,7 +690,7 @@ export function ImageAnnotationOverlay({
             <span className="max-sm:sr-only">{gt`Undo`}</span>
           </Button>
           <Button ref={doneButtonRef} size="sm" onClick={() => void done()} disabled={saving}>
-            {gt`Done`}
+            {quoteFrame ? gt`Quote frame` : gt`Done`}
           </Button>
         </div>
         {failed ? (
