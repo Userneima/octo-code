@@ -1,54 +1,43 @@
-# T3 Code
+# octo-code
 
-T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+octo-code is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained by one person for their own daily use and shared as is. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. T3 Code's MIT license covers the source; its name, logos and other branding are not licensed (see [TRADEMARK.md](TRADEMARK.md)).
 
-You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
+Like T3 Code, it is a GUI for coding agents: a Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, and others) and serves web, desktop, and mobile clients. The fork adds features on top, such as agent groups, named thread groups, standalone child threads and a draft stash; [README.md](README.md) lists them.
 
-## What makes T3 Code special?
+## How this repository works
 
-We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
+- Changes arrive as periodic exports from the maintainer's private working copy, rebased on upstream T3 Code. Each export is one commit; the commit message and the README say what changed.
+- Most architecture, internal docs and tests come straight from upstream. Treat `docs/internals/` as T3 Code's design record: it still describes how this code works, but its roadmap and team references belong to T3 Code.
+- GitHub Actions is turned off here. The workflows under `.github/` are upstream's and do not run; check changes locally (see [Verifying](#verifying)).
+- Releases are local web packages built with [`packaging/octo/`](packaging/octo/README.md): an Apple Silicon Mac zip and a Windows x64 zip. They are not notarized or code signed.
 
-### 1. Open at the core
+## Branding
 
-T3 Code is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. A large number of our users run forks (our MIT license covers source code only, not T3 Code's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)). We work in the open, and should strive to stay that way.
+Keep the octo-code name, icons and app identifiers. Do not bring back T3 Code's name, logos, app identifiers (`com.t3tools.*` for shipped apps), Apple team, Expo project or hosted domains as this fork's own. Plain mentions such as "based on T3 Code" or "connects to T3 Code servers" are fine.
 
-### 2. Performance without compromise
+- Icons: the octo mark in `assets/*/app-icon.icon/Assets/text.svg` is the source. Run `vp run icons:export` and `vp run icons:export:android` after changing it; see [assets/README.md](assets/README.md).
+- Mobile: `apps/mobile/app.config.ts` ships no shared Expo project. Builders set `T3CODE_EAS_OWNER`, `T3CODE_EAS_PROJECT_ID`, `T3CODE_IOS_TEAM_ID` and `T3CODE_IOS_BUNDLE_ID` for their own accounts.
+- Internal names such as the `t3` command, the `t3code://` link scheme and `@t3tools/*` packages stay as they are: renaming them would break pairing links and every future upstream sync.
 
-Lots of apps have gotten bogged down with bad tech decisions and "slop". We have not, and we're proud of the performance of T3 Code. We regularly audit for performance regressions, often caused by sending too much data over websockets, css animations causing gpu spikes, lists being hard to render, and more. Make sure all changes are considerate of performance impact.
+## What to protect
 
-### 3. Remote ready
+These come from upstream and still matter here:
 
-The architecture of T3 Code's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with T3 Connect (our tunnel solution, also in this repo), we need to make sure new features are properly supported.
+- **Performance.** Watch for sending too much data over websockets, CSS animations that spike the GPU, and lists that are hard to render.
+- **Remote ready.** Local network, Tailscale and tunnel connections must keep working for new features.
+- **Multi-surface.** Web (local `t3` and hosted), desktop (Electron) and mobile (React Native) should all get a feature where reasonable.
 
-### 4. Multi-surface
-
-T3 Code has 3 key app surfaces: **web**, **desktop**, and **mobile**.
-
-**Web** is kind of two surfaces, as we have the public facing "app.t3.codes" as well as locally hosting the web app through the `t3` command. Both need to be supported by all new features where reasonable.
-
-**Desktop** is the main surface most users install first. It's a full Electron app that bundles the server runner as well. The desktop app can also be used as the host server, allowing remote connections from app.t3.codes or the mobile app.
-
-**Mobile** is a React Native app for both iOS and Android, available on the App Store and Google Play. The mobile app allows for connecting to any T3 Code server to control work remotely.
-
-## A note from Theo
-
-I like ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
-
-Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to honor the dev's intent in both a minimal and realistic fashion.
-
-The rest of this document is meant to help you navigate the codebase and make changes effectively. Think of these instructions less as "hard rules", more as "good defaults". The developer's preferences should be able to override anything here.
-
-Of note: Most T3 Code contributions will come from T3 Code itself, often controlled remotely. This means you should be careful about accessing data, killing dev servers, and other things that may damage the T3 Code instance that the contributor is using.
+Prefer the smallest change that makes the behavior unsurprising. Do not keep complexity just because it exists, and do not add machinery that is not needed yet.
 
 ## Terminology
 
-- **you** = the agent reading this file. **we / us / maintainers** = Theo, Julius, and the people building T3 Code. **user** = person driving coding agents in T3 Code. **agent** = coding agent running inside T3 Code.
+- **you** = the agent reading this file. **maintainer** = the person who runs this fork. **user** = person driving coding agents in octo-code. **agent** = coding agent running inside octo-code.
 - Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
 
 ## The three ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` is the developer's real T3 Code database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
+2. **Writing to the live install.** `~/.t3/userdata` (or `~/.octo-code` for the packaged build) is the developer's real database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface
@@ -88,13 +77,11 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 ## Pull requests
 
-- Never make a PR unless the developer explicitly asks you to do so.
-- `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
+- Never make a PR unless the maintainer explicitly asks you to do so. `origin` is not always GitHub; check `git remote get-url origin` first.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
-- Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
-- UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
-- One request is one PR. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md#one-problem).
-- When babysitting: call `watch_pull_request` and end your turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
+- Body: the problem in a sentence or two, then how you fixed it, then the proof under Verification. End with the model and harness that did the work.
+- UI changes need before/after images; motion or timing needs a short video.
+- Fixes that also apply to upstream T3 Code belong upstream; follow its [CONTRIBUTING.md](CONTRIBUTING.md) there.
 
 ## Documentation
 
@@ -110,7 +97,6 @@ Most code changes do not need an internal documentation change. Agents can read 
 ## Plans and work artifacts
 
 - Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree).
-- Track active maintainer work in its GitHub issue or project item; external proposals belong in Ideas discussions. A merged PR is the implementation record.
 
 ## Where code lives
 

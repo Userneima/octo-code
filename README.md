@@ -2,7 +2,14 @@
 
 **An unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and its logos are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](TRADEMARK.md).
 
-This is my personal build. I change things I run into in daily use, and build a few ideas from the official issues and discussions that I wanted to use right away. It is based on the official `v0.1.15` release. [Download octo-code for Apple Silicon Macs](https://github.com/Userneima/octo-code/releases/latest). Extract the ZIP and open `Start.command` to run the web app locally. The build is ad hoc signed and has not been notarized by Apple. macOS may block launch.
+This is my personal build. I change things I run into in daily use, and build a few ideas from the official issues and discussions that I wanted to use right away. It is based on the official `v0.1.15` release.
+
+## Download
+
+[Download from the latest release](https://github.com/Userneima/octo-code/releases/latest). Both packages run the web app locally on `127.0.0.1:47832` and keep data in `~/.octo-code`. Check the ZIP against `SHA256SUMS` on the release page before opening it.
+
+- **Apple Silicon Mac**: extract `octo-code-mac-arm64.zip` and open `Start.command`. The build is ad hoc signed and not notarized by Apple. If macOS blocks it, Control-click `Start.command` and choose Open; if there is no Open button, go to System Settings > Privacy & Security and click Open Anyway for the blocked item. Do not turn off macOS security protections.
+- **Windows x64**: right-click `octo-code-windows-x64.zip`, choose Properties and tick Unblock, then extract it and open `Start.cmd`. The build is not code signed. If SmartScreen says "Windows protected your PC", click More info, then Run anyway. It is cross-built on macOS and has not been tested on a real Windows machine; please open an issue if it fails.
 
 [中文说明](#中文说明)
 
@@ -12,7 +19,7 @@ This is my personal build. I change things I run into in daily use, and build a 
 
 - Create agents from templates, edit their profiles and memory, and send group messages to everyone or to specific members. Open the attention list for approvals and questions.
 - Compare two conversations side by side, pin project folders, and pick elements in the streamed browser to add context to a draft.
-- The native mobile source includes agent groups, project ordering, browser picking, MCP status, thread groups, per-thread stash and standalone child threads. The downloadable ZIP runs the local web app on Apple Silicon Macs. It does not include an iOS app.
+- The native mobile source includes agent groups, project ordering, browser picking, MCP status, thread groups, per-thread stash and standalone child threads. The downloads run the local web app on Macs and Windows. There is no iOS or Android app download; mobile builds need your own Apple and Expo accounts.
 
 ### Sidebar
 
@@ -56,6 +63,7 @@ This is my personal build. I change things I run into in daily use, and build a 
 
 ### Privacy and self-hosting
 
+- Mobile and desktop builds carry the octo-code name, icons and app identifiers, and do not use T3's Expo project, Apple team or hosted link domains. Set your own with `T3CODE_EAS_OWNER`, `T3CODE_EAS_PROJECT_ID`, `T3CODE_IOS_TEAM_ID` and `T3CODE_IOS_BUNDLE_ID`.
 - Builds of this fork send no usage data by default (product analytics, relay tracing and update checks are off, and Settings says so).
 - In-app server updates from the official channel are refused. A newer locally built package is installed at startup once all threads are idle, after a database snapshot, and rolls back automatically if it fails to start.
 - Web UI settings (language, theme, sidebar) can be shared through the host, so a different browser sees the same setup.
@@ -63,7 +71,7 @@ This is my personal build. I change things I run into in daily use, and build a 
 
 ## Building
 
-Build from source the same way as upstream: see [docs/operations/00_development.md](docs/operations/00_development.md). Everything else in this repository (docs, architecture, contribution rules) is inherited from upstream.
+Develop the same way as upstream: see [docs/operations/00_development.md](docs/operations/00_development.md). To make the same downloadable packages yourself, follow [packaging/octo/README.md](packaging/octo/README.md). The architecture docs are inherited from upstream; [AGENTS.md](AGENTS.md) explains what differs in this fork.
 
 ## License
 
@@ -75,7 +83,14 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 **这是基于 [T3 Code](https://github.com/pingdotgg/t3code) 源码改的非官方版本**，和 T3 Tools, Inc. 没有任何关系，也不是他们维护或认可的。「T3 Code」名称和图标是 T3 Tools, Inc. 的商标，见 [TRADEMARK.md](TRADEMARK.md)。
 
-这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。[下载 Apple 芯片 Mac 版](https://github.com/Userneima/octo-code/releases/latest)。完整解压 ZIP 后，双击 `Start.command`，就能在浏览器里使用。程序未经 Apple 公证，macOS 可能拦截启动。
+这是我自用的版本：改的是我日常使用中碰到的问题，另外从官方 issue 和讨论区挑了几个想马上用上的建议先做出来。基于官方 `v0.1.15` 正式版。
+
+### 下载
+
+[到最新发布页下载](https://github.com/Userneima/octo-code/releases/latest)。两个包都是在本机 `127.0.0.1:47832` 运行网页版，数据放在 `~/.octo-code`。打开前先用发布页的 `SHA256SUMS` 核对下载文件。
+
+- **Apple 芯片 Mac**：解压 `octo-code-mac-arm64.zip`，双击 `Start.command`。程序采用临时签名，未经 Apple 公证。被 macOS 拦截时，按住 Control 点 `Start.command` 选「打开」；没有「打开」按钮时，进入「系统设置 → 隐私与安全性」，对被拦下的项目点「仍要打开」。不要关闭系统的整体安全防护。
+- **Windows x64**：先右键 `octo-code-windows-x64.zip` →「属性」，勾选「解除锁定」，再解压并双击 `Start.cmd`。程序没有代码签名，出现「Windows 已保护你的电脑」时点「更多信息」→「仍要运行」。这个包在 macOS 上交叉构建，没有在 Windows 实机上测试过，用不了请提 issue。
 
 ### 改了什么
 
@@ -83,7 +98,7 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 - 从模板创建智能体，编辑身份和记忆，在群聊里点名、群发或引用回复，集中处理审批和提问。
 - 两条对话可并排查看，项目可以置顶，浏览器预览里能选取网页元素加入草稿。
-- 手机端源码包含智能体群聊、项目排序、网页元素选取、MCP 状态、对话小组、按对话暂存和独立子对话。下载包仅提供 Apple 芯片 Mac 上运行的本机网页版，不含 iOS 安装包。
+- 手机端源码包含智能体群聊、项目排序、网页元素选取、MCP 状态、对话小组、按对话暂存和独立子对话。下载包是在 Mac 和 Windows 上运行的本机网页版，不提供 iOS 或安卓安装包；手机端要用自己的 Apple 和 Expo 账号构建。
 
 **侧边栏**
 
@@ -127,6 +142,7 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 **隐私和自己部署**
 
+- 手机端和桌面端用 octo-code 的名字、图标和应用标识，不再指向 T3 的 Expo 项目、Apple 开发者团队和网页链接域名。自己构建时用 `T3CODE_EAS_OWNER`、`T3CODE_EAS_PROJECT_ID`、`T3CODE_IOS_TEAM_ID`、`T3CODE_IOS_BUNDLE_ID` 填自己的账号。
 - 这个版本默认不往外发任何使用数据（产品使用事件、中继追踪、更新检查都关掉，设置页里会显示已关闭）。
 - 不接受官方渠道的在线更新。本机编好的新版本，会等所有对话都空闲了，先给数据库拍快照再装；新版本起不来会自动退回旧版。
 - 网页版的界面设置（语言、主题、侧边栏）可以存到主机上，换个浏览器打开也是同一套。
@@ -134,7 +150,7 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 ### 怎么编译
 
-和官方一样从源码编，见 [docs/operations/00_development.md](docs/operations/00_development.md)。仓库里的其他内容（文档、架构、贡献规则）都沿用官方。
+开发方式和官方一样，见 [docs/operations/00_development.md](docs/operations/00_development.md)。想自己做出同样的下载包，照 [packaging/octo/README.md](packaging/octo/README.md)。架构文档沿用官方，这个版本和官方不同的地方写在 [AGENTS.md](AGENTS.md)。
 
 ### 许可
 

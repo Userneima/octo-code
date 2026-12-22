@@ -121,9 +121,8 @@ export function resolveWebIconOverrides(
   ];
 }
 
-export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
+// The server build copies these into the client it bundles; octo-code ships that bundle, so use production icons.
+export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("production", "dist/client");
 
-export const DEVELOPMENT_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides(
-  "development",
-  "apps/web/public",
-);
+// octo-code ships apps/web/public in its local web package, so it carries the production icons.
+export const WEB_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides("production", "apps/web/public");

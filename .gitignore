@@ -15,6 +15,7 @@ build/
 .logs/
 release/
 release-mock/
+release-octo/
 .t3
 .idea/
 apps/web/.playwright
