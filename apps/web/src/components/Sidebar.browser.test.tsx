@@ -53,15 +53,21 @@ import {
 } from "../state/entities";
 import { readEnvironment, useEnvironmentIdentities } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
+import {
+  useEnvironmentScope,
+  readEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+import { PROJECT_FOLDER_DRAG_TYPE } from "./sidebar/SidebarProjectFolderHeader";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
@@ -533,7 +539,33 @@ describe("sidebar child threads", () => {
     };
     const parentRef = { environmentId: activeProject.environmentId, threadId: parent.id };
     const show = vi.fn().mockResolvedValue(null);
-    vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+    const confirm = vi.fn().mockResolvedValue(false);
+    const submit = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(submit);
+    stack.defer(() => {
+      vi.mocked(useEnvironmentScope).mockRestore();
+      vi.mocked(useOrchestrationCommand).mockRestore();
+    });
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            environment: { capabilities: { threadMakeIndependent: true } },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => {
+      vi.mocked(readEnvironmentScope).mockRestore();
+      vi.mocked(useServerConfigs).mockReset();
+    });
+    vi.mocked(readLocalApi).mockReturnValue({
+      dialogs: { confirm },
+      contextMenu: { show },
+    } as unknown as LocalApi);
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
       parent,
@@ -569,6 +601,30 @@ describe("sidebar child threads", () => {
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
     const ids = (show.mock.lastCall![0] as ReadonlyArray<{ id: string }>).map((item) => item.id);
     expect(ids).toContain("archive");
+    expect(ids).toContain("make-independent");
+    expect(row.element().getAttribute("draggable")).toBe("true");
+    const dataTransfer = new DataTransfer();
+    row.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+    const zone = screen.getByTestId("sidebar-independent-drop");
+    await expect.element(zone).toBeVisible();
+    zone
+      .element()
+      .dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await expect.element(row).toBeVisible();
+    expect(submit).not.toHaveBeenCalled();
+    confirm.mockResolvedValue(true);
+    row.element().dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+    await expect.element(zone).toBeVisible();
+    zone
+      .element()
+      .dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    await vi.waitFor(() =>
+      expect(submit).toHaveBeenCalledWith({
+        environmentId: activeProject.environmentId,
+        input: { threadId: "delegated" },
+      }),
+    );
     expect(ids).toContain("rename");
     expect(ids).not.toContain("pin");
     expect(ids).not.toContain("move-to-project");
@@ -1339,5 +1395,460 @@ describe("sidebar project folder pinning", () => {
     expect(
       screen.container.querySelector('[data-testid="sidebar-pinned-projects-divider"]'),
     ).toBeNull();
+  });
+
+  it("reorders pinned folders from the -top-1 drop line and pin button, and clears on invalid target or leave", async () => {
+    await page.viewport(1024, 768);
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousOrder = useUiStateStore.getState().projectOrder;
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.getState().setProjectOrder(previousOrder));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectSortOrder: "manual",
+    });
+
+    const envId = EnvironmentId.make("local");
+    const pinnedAlpha: Project = {
+      ...project("pinned-alpha"),
+      title: "Pinned Alpha",
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const pinnedBeta: Project = {
+      ...project("pinned-beta"),
+      title: "Pinned Beta",
+      pinnedAt: "2026-01-02T00:00:00.000Z",
+    };
+    const unpinnedGamma: Project = {
+      ...project("unpinned-gamma"),
+      title: "Unpinned Gamma",
+      pinnedAt: null,
+    };
+    const threads = [
+      threadShell(pinnedAlpha.id, 1),
+      threadShell(pinnedBeta.id, 2),
+      threadShell(unpinnedGamma.id, 3),
+    ];
+    const serverConfig = {
+      environment: { capabilities: { projectOrganization: true } },
+    } as unknown as EnvironmentServerConfig;
+
+    useUiStateStore
+      .getState()
+      .setProjectOrder([
+        `${envId}:${pinnedAlpha.workspaceRoot}`,
+        `${envId}:${pinnedBeta.workspaceRoot}`,
+        `${envId}:${unpinnedGamma.workspaceRoot}`,
+      ]);
+    vi.mocked(useProjects).mockReturnValue([pinnedAlpha, pinnedBeta, unpinnedGamma]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[envId, serverConfig]]));
+    vi.mocked(readEnvironment).mockReturnValue({
+      connection: { phase: "connected" },
+      serverConfig,
+    } as unknown as ReturnType<typeof readEnvironment>);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([envId]));
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: envId, projectId: pinnedAlpha.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(readEnvironment).mockRestore();
+      vi.mocked(useEnvironmentsWithScope).mockRestore();
+      vi.mocked(readEnvironmentScope).mockRestore();
+      vi.mocked(useHandleNewThread).mockRestore();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const folderKeys = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLLIElement>('[data-testid="sidebar-project-folder"]'),
+      ).map((el) => el.dataset.projectFolderKey);
+    const folderElement = (title: string) =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLLIElement>('[data-testid="sidebar-project-folder"]'),
+      ).find((el) => el.textContent?.includes(title))!;
+    const dropContainer = screen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-content"] > [role="presentation"]',
+    )!;
+    const indicator = () =>
+      screen.container.querySelector('[data-testid="sidebar-project-folder-drop-indicator"]');
+    const dispatchDrag = (
+      target: EventTarget,
+      type: "dragstart" | "dragover" | "dragleave" | "drop" | "dragend",
+      dataTransfer: DataTransfer,
+      init?: { clientX?: number; clientY?: number; relatedTarget?: EventTarget | null },
+    ) => {
+      const event = new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer,
+        clientX: init?.clientX ?? 0,
+        clientY: init?.clientY ?? 0,
+        relatedTarget: init?.relatedTarget ?? null,
+      });
+      target.dispatchEvent(event);
+      return event;
+    };
+
+    const alphaKey = `${envId}:${pinnedAlpha.workspaceRoot}`;
+    const betaKey = `${envId}:${pinnedBeta.workspaceRoot}`;
+    const gammaKey = `${envId}:${unpinnedGamma.workspaceRoot}`;
+    expect(folderKeys()).toEqual([alphaKey, betaKey, gammaKey]);
+
+    // 1. Drag Beta to 4px above Alpha's top edge (where the -top-1 blue line renders) and drop.
+    const dtTop = new DataTransfer();
+    const betaToggle = screen.getByRole("button", { name: /^Pinned Beta/ }).element();
+    const alphaRect = folderElement("Pinned Alpha").getBoundingClientRect();
+    await act(async () => {
+      dispatchDrag(betaToggle, "dragstart", dtTop);
+    });
+    expect(dtTop.types.includes(PROJECT_FOLDER_DRAG_TYPE)).toBe(true);
+    let topDragOver!: DragEvent;
+    await act(async () => {
+      topDragOver = dispatchDrag(dropContainer, "dragover", dtTop, {
+        clientX: alphaRect.left + 24,
+        clientY: alphaRect.top - 4,
+      });
+    });
+    expect(topDragOver.defaultPrevented).toBe(true);
+    expect(indicator()).not.toBeNull();
+    await act(async () => {
+      dispatchDrag(dropContainer, "drop", dtTop, {
+        clientX: alphaRect.left + 24,
+        clientY: alphaRect.top - 4,
+      });
+    });
+    await vi.waitFor(() => {
+      expect(folderKeys()).toEqual([betaKey, alphaKey, gammaKey]);
+    });
+    expect(indicator()).toBeNull();
+
+    // 2. Drag Alpha onto Beta's right-side Unpin button (sibling overlay over header) and drop.
+    const dtPin = new DataTransfer();
+    const alphaToggle = screen.getByRole("button", { name: /^Pinned Alpha/ }).element();
+    const betaUnpinButton = screen.getByRole("button", { name: "Unpin Pinned Beta" }).element();
+    const pinRect = betaUnpinButton.getBoundingClientRect();
+    await act(async () => {
+      dispatchDrag(alphaToggle, "dragstart", dtPin);
+    });
+    let pinDragOver!: DragEvent;
+    await act(async () => {
+      pinDragOver = dispatchDrag(betaUnpinButton, "dragover", dtPin, {
+        clientX: pinRect.left + pinRect.width / 2,
+        clientY: pinRect.top + pinRect.height / 2,
+      });
+    });
+    expect(pinDragOver.defaultPrevented).toBe(true);
+    expect(indicator()).not.toBeNull();
+    await act(async () => {
+      dispatchDrag(betaUnpinButton, "drop", dtPin, {
+        clientX: pinRect.left + pinRect.width / 2,
+        clientY: pinRect.top + pinRect.height / 2,
+      });
+    });
+    await vi.waitFor(() => {
+      expect(folderKeys()).toEqual([alphaKey, betaKey, gammaKey]);
+    });
+
+    // 3. Moving onto an unpinned folder or leaving the container clears the line and refuses drop.
+    const dtInvalid = new DataTransfer();
+    const betaToggleAgain = screen.getByRole("button", { name: /^Pinned Beta/ }).element();
+    const alphaRectAgain = folderElement("Pinned Alpha").getBoundingClientRect();
+    const gammaRect = folderElement("Unpinned Gamma").getBoundingClientRect();
+    await act(async () => {
+      dispatchDrag(betaToggleAgain, "dragstart", dtInvalid);
+      dispatchDrag(dropContainer, "dragover", dtInvalid, {
+        clientX: alphaRectAgain.left + 24,
+        clientY: alphaRectAgain.top + 10,
+      });
+    });
+    expect(indicator()).not.toBeNull();
+
+    let gammaDragOver!: DragEvent;
+    await act(async () => {
+      gammaDragOver = dispatchDrag(dropContainer, "dragover", dtInvalid, {
+        clientX: gammaRect.left + 24,
+        clientY: gammaRect.top + 10,
+      });
+    });
+    expect(gammaDragOver.defaultPrevented).toBe(false);
+    expect(indicator()).toBeNull();
+
+    // Restore indicator over Alpha, then leave container to document.body.
+    await act(async () => {
+      dispatchDrag(dropContainer, "dragover", dtInvalid, {
+        clientX: alphaRectAgain.left + 24,
+        clientY: alphaRectAgain.top + 10,
+      });
+    });
+    expect(indicator()).not.toBeNull();
+    await act(async () => {
+      dispatchDrag(dropContainer, "dragleave", dtInvalid, {
+        relatedTarget: document.body,
+      });
+    });
+    expect(indicator()).toBeNull();
+    await act(async () => {
+      dispatchDrag(betaToggleAgain, "dragend", dtInvalid);
+    });
+  });
+});
+
+describe("sidebar named thread groups", () => {
+  it("creates, collapses, expands, renames, and ungroups a thread group within a project folder", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousGroups = useUiStateStore.getState().threadGroups;
+    const previousCollapsed = useUiStateStore.getState().collapsedThreadGroupIds;
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.getState().setThreadGroups(previousGroups);
+      for (const id of previousCollapsed) {
+        useUiStateStore.getState().setThreadGroupCollapsed(id, true);
+      }
+      useThreadSelectionStore.getState().clearSelection();
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(readLocalApi).mockRestore();
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    useUiStateStore.getState().setThreadGroups([]);
+    useThreadSelectionStore.getState().clearSelection();
+
+    const activeProject = project("alpha");
+    const threads = [
+      threadShell(activeProject.id, 0),
+      threadShell(activeProject.id, 1),
+      threadShell(activeProject.id, 2),
+    ];
+    const routeThreadRef: ScopedThreadRef = {
+      environmentId: activeProject.environmentId,
+      threadId: threads[0]!.id,
+    };
+    const showMenu = vi.fn<LocalApi["contextMenu"]["show"]>().mockResolvedValue("rename");
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: showMenu },
+    } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.click(screen.getByText("Thread 1", { exact: true }), { modifiers: [modifier] });
+    await expect
+      .element(
+        page.elementLocator(
+          screen.container.querySelector('[data-testid="sidebar-thread-selection-bar"]')!,
+        ),
+      )
+      .toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Set group…" }));
+    await userEvent.type(
+      page.getByRole("textbox", { name: "Thread group name" }),
+      "Sprint A{Enter}",
+    );
+
+    await vi.waitFor(() => {
+      const header = screen.container.querySelector('[data-testid="sidebar-thread-group"]');
+      expect(header?.textContent).toContain("Sprint A");
+    });
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-thread-selection-bar"]'),
+    ).toBeNull();
+
+    // Collapsing keeps the open route thread (Thread 0) visible and hides Thread 1.
+    const groupHeaderButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-thread-group"] button',
+    )!;
+    await userEvent.click(page.elementLocator(groupHeaderButton));
+    await vi.waitFor(() => {
+      expect(groupHeaderButton.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.container.textContent).toContain("Thread 0");
+      expect(screen.container.textContent).not.toContain("Thread 1");
+      expect(groupHeaderButton.textContent).toContain("2");
+    });
+
+    // Expanding shows Thread 1 again.
+    await userEvent.click(page.elementLocator(groupHeaderButton));
+    await vi.waitFor(() => {
+      expect(groupHeaderButton.getAttribute("aria-expanded")).toBe("true");
+      expect(screen.container.textContent).toContain("Thread 1");
+    });
+
+    // Rename through header context menu.
+    showMenu.mockResolvedValueOnce("rename");
+    await act(async () => {
+      groupHeaderButton.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+    const renameInput = page.getByRole("textbox", { name: "Thread group name" });
+    await userEvent.clear(renameInput);
+    await userEvent.type(renameInput, "Renamed Group{Enter}");
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector('[data-testid="sidebar-thread-group"]')?.textContent,
+      ).toContain("Renamed Group");
+    });
+
+    // Ungroup keeps every thread in the project folder.
+    showMenu.mockResolvedValueOnce("delete");
+    await act(async () => {
+      groupHeaderButton.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-testid="sidebar-thread-group"]')).toBeNull();
+    });
+    expect(screen.container.textContent).toContain("Thread 0");
+    expect(screen.container.textContent).toContain("Thread 1");
+    expect(screen.container.textContent).toContain("Thread 2");
+  });
+
+  it("creates a top-level cross-project thread group from the multi-select context menu and removes members", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousGroups = useUiStateStore.getState().threadGroups;
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.getState().setThreadGroups(previousGroups);
+      useThreadSelectionStore.getState().clearSelection();
+      vi.mocked(useProjects).mockRestore();
+      vi.mocked(useQuietThreadShells).mockRestore();
+      vi.mocked(useThreadRouteTarget).mockRestore();
+      vi.mocked(useServerConfigs).mockRestore();
+      vi.mocked(readLocalApi).mockRestore();
+    });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    useUiStateStore.getState().setThreadGroups([]);
+    useThreadSelectionStore.getState().clearSelection();
+
+    const projectA = project("alpha");
+    const projectB = project("beta");
+    const threadA = threadShell(projectA.id, 0);
+    const threadB = threadShell(projectB.id, 1);
+    const threadC = threadShell(projectB.id, 2);
+    const showMenu = vi.fn<LocalApi["contextMenu"]["show"]>().mockResolvedValue("thread-group:new");
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: showMenu },
+    } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([projectA, projectB]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadA, threadB, threadC]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+      { router: "/" },
+    );
+
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.click(screen.getByText("Thread 0", { exact: true }), { modifiers: [modifier] });
+    await userEvent.click(screen.getByText("Thread 1", { exact: true }), { modifiers: [modifier] });
+
+    const row1 = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(threadB.environmentId, threadB.id))}"]`,
+    )!;
+    await act(async () => {
+      row1.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+    await userEvent.type(
+      page.getByRole("textbox", { name: "Thread group name" }),
+      "Cross Group{Enter}",
+    );
+
+    await vi.waitFor(() => {
+      const topGroup = screen.container.querySelector('[data-testid="sidebar-thread-group-top"]');
+      const firstFolder = screen.container.querySelector('[data-testid="sidebar-project-folder"]');
+      expect(topGroup?.textContent).toContain("Cross Group");
+      expect(
+        Boolean(
+          topGroup &&
+          firstFolder &&
+          topGroup.compareDocumentPosition(firstFolder) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
+    });
+
+    // Select both again and remove them from the group via context menu.
+    const row0 = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(threadA.environmentId, threadA.id))}"]`,
+    )!;
+    const row1Again = screen.container.querySelector<HTMLElement>(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(threadB.environmentId, threadB.id))}"]`,
+    )!;
+    await userEvent.click(page.elementLocator(row0), { modifiers: [modifier] });
+    await userEvent.click(page.elementLocator(row1Again), { modifiers: [modifier] });
+    showMenu.mockResolvedValueOnce("thread-group:remove");
+    await act(async () => {
+      row1Again.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-testid="sidebar-thread-group-top"]')).toBeNull();
+    });
   });
 });

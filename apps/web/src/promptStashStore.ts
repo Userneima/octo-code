@@ -18,6 +18,10 @@ export const MAX_STASH_ENTRIES = 100;
 export const MAX_STASH_ENTRY_ATTACHMENT_CHARS = 2_700_000;
 
 const StashEntrySchema = Schema.Struct({
+  // Entries saved before thread-specific stashes have no owner and stay global.
+  threadKey: Schema.optional(Schema.String),
+  // Only this draft's prompts follow it if the server rejects its proposed thread id.
+  draftId: Schema.optional(Schema.String),
   id: Schema.String,
   createdAt: Schema.String,
   prompt: Schema.String,
@@ -145,10 +149,15 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
         entry.pendingImageCount ||
         unpersistedFinalizedEntryIds.has(entry.id))
     ) {
-      return local;
+      return { ...local, threadKey: entry.threadKey, draftId: entry.draftId };
     }
     return clearOrphanedPendingImages(entry);
   });
+}
+
+// Prompts hidden in other conversations must not fill the current list.
+function listFull(entries: readonly PromptStashEntry[], threadKey: string | undefined) {
+  return entries.filter((entry) => entry.threadKey === threadKey).length >= MAX_STASH_ENTRIES;
 }
 
 interface PromptStashStoreState {
@@ -162,7 +171,12 @@ interface PromptStashStoreState {
     durable: boolean;
   };
   /** durable=false means removal was not persisted and reload would restore the entry. */
-  takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
+  takeEntry: (
+    entryId: string,
+    expected?: PromptStashEntry,
+  ) => { entry: PromptStashEntry | null; durable: boolean };
+  moveEntry: (entry: PromptStashEntry, threadKey: string, draftId?: string) => boolean;
+  retargetDraft: (draftId: string, previousKey: string, nextKey: string) => boolean;
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
   finalizeEntryImages: (
     entryId: string,
@@ -179,7 +193,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   stashEntry: (entry) => {
     const currentEntries = latestEntries(get().entries);
     // Never discard a stashed prompt to make room; the user decides what to remove.
-    if (currentEntries.length >= MAX_STASH_ENTRIES) {
+    if (listFull(currentEntries, entry.threadKey)) {
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
@@ -191,10 +205,39 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
-  takeEntry: (entryId) => {
+  retargetDraft: (draftId, previousKey, nextKey) => {
+    const entries = latestEntries(get().entries);
+    const followsDraft = (entry: PromptStashEntry) =>
+      entry.threadKey === previousKey && entry.draftId === draftId;
+    if (!entries.some(followsDraft)) return true;
+    const next = entries.map((entry) =>
+      followsDraft(entry) ? { ...entry, threadKey: nextKey } : entry,
+    );
+    if (!persistEntries(next).written) return false;
+    set({ entries: next });
+    return true;
+  },
+  moveEntry: (entry, threadKey, draftId) => {
+    const entries = latestEntries(get().entries);
+    if (entry.threadKey !== undefined && entry.threadKey !== threadKey) return false;
+    const current = entries.find((candidate) => candidate.id === entry.id);
+    if (!current || current.threadKey !== entry.threadKey) return false;
+    const moved = {
+      ...current,
+      threadKey: current.threadKey === undefined ? threadKey : undefined,
+      draftId: current.threadKey === undefined ? draftId : undefined,
+    };
+    if (listFull(entries, moved.threadKey)) return false;
+    const next = entries.map((item) => (item.id === current.id ? moved : item));
+    if (!persistEntries(next).written) return false;
+    set({ entries: next });
+    return true;
+  },
+  takeEntry: (entryId, expected) => {
     const entries = latestEntries(get().entries);
     const entry = entries.find((candidate) => candidate.id === entryId) ?? null;
-    if (!entry) return { entry: null, durable: true };
+    if (!entry || (expected && entry.threadKey !== expected.threadKey))
+      return { entry: null, durable: true };
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
     unpersistedFinalizedEntryIds.delete(entryId);

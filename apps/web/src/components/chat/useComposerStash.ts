@@ -182,25 +182,38 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const stashThreadKey = composerTargetKey(routeThreadRef);
+  const stashDraftId = typeof composerDraftTarget === "string" ? composerDraftTarget : undefined;
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
+    readonly stashThreadKey: string;
   } | null>(null);
   const closeStashMenu = () => setOpenMenuAnchor(null);
   const toggleOpen = () =>
-    setOpenMenuAnchor((current) => (current === null ? { prompt, composerMenuOpen } : null));
+    setOpenMenuAnchor((current) =>
+      current === null ? { prompt, composerMenuOpen, stashThreadKey } : null,
+    );
   if (openMenuAnchor !== null) {
-    if (openMenuAnchor.prompt !== prompt) {
+    if (openMenuAnchor.prompt !== prompt || openMenuAnchor.stashThreadKey !== stashThreadKey) {
       setOpenMenuAnchor(null);
     } else if (openMenuAnchor.composerMenuOpen !== composerMenuOpen) {
-      setOpenMenuAnchor(composerMenuOpen ? null : { prompt, composerMenuOpen });
+      setOpenMenuAnchor(composerMenuOpen ? null : { prompt, composerMenuOpen, stashThreadKey });
     }
   }
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashQueue = usePromptStashStore((state) => state.entries);
+  const allEntries = usePromptStashStore((state) => state.entries);
+  const visible = (entry: PromptStashEntry) =>
+    entry.threadKey === undefined || entry.threadKey === stashThreadKey;
+  const stashQueue = allEntries.filter(visible);
+  const moveStashEntry = useStableCallback((entry: PromptStashEntry) => {
+    if (!usePromptStashStore.getState().moveEntry(entry, stashThreadKey, stashDraftId)) {
+      toastManager.add({ type: "error", title: m(msg("Could not move stashed prompt")) });
+    }
+  });
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
@@ -231,6 +244,7 @@ export function useComposerStash(input: {
   });
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+    if (!visible(menuEntry)) return;
     const filesToVerify = menuEntry.files ?? [];
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
@@ -280,7 +294,7 @@ export function useComposerStash(input: {
       return;
     }
 
-    const { entry, durable } = takeStashEntry(menuEntry.id);
+    const { entry, durable } = takeStashEntry(menuEntry.id, menuEntry);
     if (!entry) return;
     if (!durable) {
       toastManager.add({
@@ -571,7 +585,8 @@ export function useComposerStash(input: {
   const restoreStashEntryStable = useStableCallback(restoreStashEntry);
 
   const deleteStashEntry = (entry: PromptStashEntry) => {
-    const { entry: removed, durable } = takeStashEntry(entry.id);
+    if (!visible(entry)) return;
+    const { entry: removed, durable } = takeStashEntry(entry.id, entry);
     if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
       closeStashMenu();
     }
@@ -641,9 +656,9 @@ export function useComposerStash(input: {
       return;
     }
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
-      const entries = usePromptStashStore.getState().entries;
+      const entries = usePromptStashStore.getState().entries.filter(visible);
       const entry = entries.length === 1 ? entries[0] : undefined;
-      if (entry && !entry.pendingImageCount) {
+      if (entry && entry.threadKey === stashThreadKey && !entry.pendingImageCount) {
         await restoreStashEntry(entry);
       } else {
         toggleOpen();
@@ -695,7 +710,12 @@ export function useComposerStash(input: {
       .map((image) => `image:${image.id}`)
       .concat(files.map((file) => `file:${file.id}`))
       .join(",");
-    const snapshotKey = [String(composerDraftTarget), prompt, attachmentKey].join("\n");
+    const snapshotKey = [
+      stashThreadKey,
+      composerTargetKey(composerDraftTarget),
+      prompt,
+      attachmentKey,
+    ].join("\n");
     if (stashInFlightRef.current.has(snapshotKey)) return;
     stashInFlightRef.current.add(snapshotKey);
 
@@ -709,6 +729,8 @@ export function useComposerStash(input: {
       // encoding are not wiped.
       const { full, written, durable } = stashEntryToQueue({
         id: entryId,
+        threadKey: stashThreadKey,
+        draftId: stashDraftId,
         createdAt: new Date().toISOString(),
         prompt,
         attachments: [],
@@ -865,7 +887,7 @@ export function useComposerStash(input: {
   const toggleStashMenu = () => {
     if (isComposerCollapsedMobile) {
       expandMobileComposer();
-      setOpenMenuAnchor({ prompt, composerMenuOpen });
+      setOpenMenuAnchor({ prompt, composerMenuOpen, stashThreadKey });
       return;
     }
     toggleOpen();
@@ -928,6 +950,7 @@ export function useComposerStash(input: {
 
   return {
     stashQueue,
+    moveStashEntry,
     isStashMenuOpen: openMenuAnchor !== null,
     closeStashMenu,
     stashPulseKey,

@@ -2,6 +2,7 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import { usePromptStashStore } from "../../promptStashStore";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
@@ -1759,13 +1760,23 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure !== null) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
-        restoreFailedDraftThread(
-          draftId,
-          draftThread,
+        const retryId =
           wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
             ? newThreadId()
-            : threadIdForSend,
-        );
+            : threadIdForSend;
+        if (
+          retryId !== threadIdForSend &&
+          !usePromptStashStore
+            .getState()
+            .retargetDraft(
+              draftId,
+              scopedThreadKey(scopeThreadRef(environmentId, threadIdForSend)),
+              scopedThreadKey(scopeThreadRef(environmentId, retryId)),
+            )
+        ) {
+          toastManager.add({ type: "error", title: m(msg("Could not move stashed prompt")) });
+        }
+        restoreFailedDraftThread(draftId, draftThread, retryId);
         clearBackgroundDraftSubmissionByRef(scopeThreadRef(environmentId, threadIdForSend));
       }
       // Only an acknowledged send replaces its optimistic row, so a failed one leaves here.

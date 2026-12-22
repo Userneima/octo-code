@@ -16,6 +16,10 @@ import {
   moveProjectToGroup,
   renameProjectGroup,
   setProjectGroupCollapsed,
+  applyThreadGroupEdit,
+  setThreadGroupCollapsed,
+  setThreadGroups,
+  toggleThreadGroupCollapsed,
   type UiState,
 } from "./uiStateStore";
 
@@ -30,6 +34,8 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     arrangedFolderKeys: [],
     threadChildrenExpandedById: {},
     projectGroups: [],
+    threadGroups: [],
+    collapsedThreadGroupIds: [],
     ...overrides,
   };
 }
@@ -148,6 +154,43 @@ describe("project groups", () => {
   });
 });
 
+describe("thread groups", () => {
+  it("creates, expands on add/create, toggles collapse, and prunes stale collapsed ids", () => {
+    const created = applyThreadGroupEdit(makeUiState(), {
+      type: "create",
+      id: "g1",
+      name: " Feature ",
+      threadKeys: ["env:t1", "env:t2"],
+    });
+    expect(created.threadGroups).toEqual([
+      { id: "g1", name: "Feature", threadKeys: ["env:t1", "env:t2"] },
+    ]);
+    const collapsed = toggleThreadGroupCollapsed(created, "g1");
+    expect(collapsed.collapsedThreadGroupIds).toEqual(["g1"]);
+    const expandedOnAdd = applyThreadGroupEdit(collapsed, {
+      type: "add",
+      id: "g1",
+      threadKeys: ["env:t3"],
+    });
+    expect(expandedOnAdd.collapsedThreadGroupIds).toEqual([]);
+    const recollapsed = setThreadGroupCollapsed(expandedOnAdd, "g1", true);
+    const deleted = setThreadGroups(recollapsed, []);
+    expect(deleted.collapsedThreadGroupIds).toEqual([]);
+  });
+
+  it("drops malformed thread groups on hydrate", () => {
+    const parsed = parsePersistedState({
+      threadGroups: [
+        { id: "g1", name: "A", threadKeys: ["env:t1", "env:t1"] },
+        { id: "g2", name: "B", threadKeys: ["env:t1"] },
+      ],
+      collapsedThreadGroupIds: ["g1", "", "g1"],
+    });
+    expect(parsed.threadGroups).toEqual([{ id: "g1", name: "A", threadKeys: ["env:t1"] }]);
+    expect(parsed.collapsedThreadGroupIds).toEqual(["g1"]);
+  });
+});
+
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
@@ -177,6 +220,8 @@ describe("parsePersistedState", () => {
       arrangedFolderKeys: [],
       threadChildrenExpandedById: {},
       projectGroups: [],
+      threadGroups: [],
+      collapsedThreadGroupIds: [],
     });
   });
 });
@@ -246,6 +291,8 @@ describe("uiStateStore persistence", () => {
       arrangedFolderKeys: [],
       threadChildrenExpandedById: {},
       projectGroups: [],
+      threadGroups: [],
+      collapsedThreadGroupIds: [],
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,

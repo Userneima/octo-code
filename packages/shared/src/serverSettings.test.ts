@@ -598,6 +598,26 @@ describe("fork: shared client settings", () => {
   });
 });
 
+describe("fork: shared sidebar thread groups", () => {
+  it("stays absent by default, sanitizes and round-trips groups, and preserves explicit empty arrays", () => {
+    expect(DEFAULT_SERVER_SETTINGS.sidebarThreadGroups).toBeUndefined();
+    const withGroups = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      sidebarThreadGroups: [
+        { id: " g1 ", name: " Alpha ", threadKeys: ["env:t1", "env:t1", "env:t2"] },
+        { id: "g2", name: "Beta", threadKeys: ["env:t2", "env:t3"] },
+      ],
+    });
+    expect(withGroups.sidebarThreadGroups).toEqual([
+      { id: "g1", name: "Alpha", threadKeys: ["env:t1", "env:t2"] },
+      { id: "g2", name: "Beta", threadKeys: ["env:t3"] },
+    ]);
+    const wire = encodeServerSettingsForWire(withGroups);
+    expect(decodeTypedServerSettings(wire)).toEqual(withGroups);
+    const cleared = applyServerSettingsPatch(withGroups, { sidebarThreadGroups: [] });
+    expect(cleared.sidebarThreadGroups).toEqual([]);
+  });
+});
+
 describe("worktreesDirectory", () => {
   it("remembers previous custom locations so their worktrees stay managed", () => {
     const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { worktreesDirectory: "/a" });

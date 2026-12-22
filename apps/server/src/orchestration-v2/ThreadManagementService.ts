@@ -1986,6 +1986,8 @@ const make = Effect.gen(function* () {
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           );
+          // Completed tasks remain in the transcript when their child leaves the parent.
+          if (child.thread.lineage.parentThreadId !== input.threadId) return;
           shouldStop = childNeedsStop(child);
           hasAppOwnedChildren = child.subagents.some(
             (childTask) => childTask.origin === "app_owned",

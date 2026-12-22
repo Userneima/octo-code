@@ -1,3 +1,4 @@
+import { useMakeThreadIndependent } from "../../hooks/useMakeThreadIndependent";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -9,7 +10,7 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
-import { Trash2Icon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -71,6 +72,7 @@ export default function SideThreadPane(props: {
     };
   }, [parentRef, threadId]);
   const shell = useQuietThreadShell(threadRef);
+  const independent = useMakeThreadIndependent();
   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
     useEnvironmentShellStatus(parentRef.environmentId),
   );
@@ -185,6 +187,25 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          {shell && canOperate && independent.supported(shell) ? (
+            <SharedTooltipTrigger
+              label={gt`Make independent`}
+              side="bottom"
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Make independent`}
+                  disabled={deleting}
+                  onClick={async () => {
+                    if (await independent.convert(shell)) props.onClose();
+                  }}
+                >
+                  <ArrowUpRightIcon />
+                </Button>
+              }
+            />
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"

@@ -467,14 +467,35 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCiteText || props.onReadFromSelection
+            props.passageActions || props.onReadFromSelection
               ? [
-                  ...(props.onCiteText
+                  ...(props.passageActions?.cite
                     ? [
                         {
                           text: gt({ context: "verb, quote selected text" })`Cite`,
                           icon: "quote.bubble",
-                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                          onPress: ({ text }: { text: string }) =>
+                            props.passageActions?.cite?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(props.passageActions?.pin
+                    ? [
+                        {
+                          text: gt`Pin passage`,
+                          icon: "pin",
+                          onPress: ({ text }: { text: string }) =>
+                            props.passageActions?.pin?.(text),
+                        },
+                      ]
+                    : []),
+                  ...(props.passageActions?.sideChat
+                    ? [
+                        {
+                          text: gt`Ask in side chat`,
+                          icon: "bubble.left.and.bubble.right",
+                          onPress: ({ text }: { text: string }) =>
+                            props.passageActions?.sideChat?.(text),
                         },
                       ]
                     : []),

@@ -63,6 +63,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { PromptStashSheet, savePromptToStash } from "./PromptStashSheet";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerUsageBars } from "./ComposerUsageBars";
 import {
@@ -315,6 +316,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
+  const [stashOwner, setStashOwner] = useState<string | null>(null);
+  if (stashOwner !== null && stashOwner !== composerDraftKey) setStashOwner(null);
   const queuedEditAttachments =
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasContent =
@@ -881,6 +884,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={props.serverConfig !== null}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                stash={
+                  queuedEdit ||
+                  contextImports[composerDraftKey] ||
+                  pendingNativeImageCount ||
+                  pendingPastedTextAttachmentCount
+                    ? undefined
+                    : {
+                        save: hasContent
+                          ? () => savePromptToStash(composerDraftKey, props.environmentId)
+                          : undefined,
+                        open: () => setStashOwner(composerDraftKey),
+                      }
+                }
               />
               <Animated.View
                 className="min-w-0 flex-1"
@@ -1201,6 +1217,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {stashOwner === composerDraftKey && !queuedEdit && !isSubmissionLocked ? (
+        <PromptStashSheet
+          key={stashOwner}
+          draftKey={stashOwner}
+          environmentId={props.environmentId}
+          onClose={() => setStashOwner(null)}
+        />
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

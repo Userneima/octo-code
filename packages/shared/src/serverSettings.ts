@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { sanitizeNamedThreadGroups } from "./threadGrouping.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -427,6 +428,7 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     // Fork: stored complete so the settings file stays encodable; a sparse patch fills in defaults.
     clientSettings: clientSettingsPatch,
+    sidebarThreadGroups: sidebarThreadGroupsPatch,
     ...patchForMerge
   } = patch;
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
@@ -683,6 +685,9 @@ export function applyServerSettingsPatch(
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
     ...(nextClientSettings === undefined ? {} : { clientSettings: nextClientSettings }),
+    ...(sidebarThreadGroupsPatch === undefined
+      ? {}
+      : { sidebarThreadGroups: sanitizeNamedThreadGroups(sidebarThreadGroupsPatch) }),
   };
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,

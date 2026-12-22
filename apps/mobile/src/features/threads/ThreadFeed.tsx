@@ -1,3 +1,6 @@
+import { PinnedMarkdownText } from "./PinnedMarkdownText";
+import { createHistoryReading } from "./historyReading";
+import type { PassageAction } from "../../native/SelectableMarkdownText.types";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -16,7 +19,10 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
-import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
+import {
+  collectMobileAssistantTextSelectors,
+  mobilePinnedPassage,
+} from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
@@ -89,7 +95,7 @@ import {
   type ChatImageAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
-  type MessageId,
+  MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScheduledTaskId,
@@ -145,6 +151,8 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
+  createContext,
+  use,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -440,7 +448,10 @@ export interface ThreadFeedHistoryControls {
   readonly hasDeferredTurnWork: boolean;
 }
 
+type SelectionActions = Partial<Record<PassageAction, (citation: AssistantCitation) => void>>;
+
 export interface ThreadFeedProps {
+  readonly autoCollapseTimeline?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -468,6 +479,7 @@ export interface ThreadFeedProps {
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
+  readonly jumpToPassage?: AssistantCitation | null;
   readonly onJumpedToMessage?: () => void;
   /** Opens the feed at this row instead of its end, when the first render holds the row. */
   readonly resumePosition?: ThreadWorkGroupScrollPosition;
@@ -485,7 +497,7 @@ export interface ThreadFeedProps {
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly selectionActions?: SelectionActions;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -1428,11 +1440,15 @@ function ArtifactTemplateCard(props: {
   );
 }
 
+const PassageRevealContext = createContext<{
+  pin: AssistantCitation;
+  onLocated: (top: number) => void;
+} | null>(null);
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly selectionActions?: SelectionActions;
   readonly markdownStyles: MarkdownStyleSet;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly reply?: MarkdownLinkReply | undefined;
@@ -1453,16 +1469,25 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
+  const reveal = use(PassageRevealContext);
+  const passage =
+    reveal &&
+    reveal.pin.messageId === props.citationSource?.messageId &&
+    reveal.pin.threadId === props.citationSource.threadId &&
+    reveal.pin.environmentId === props.environmentId
+      ? mobilePinnedPassage(liveMarkdown, reveal.pin)
+      : null;
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
+    action: PassageAction;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
   } | null>(null);
   if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
   const quoteChoices = quoteSelection?.selectors ?? [];
-  const cite = ({ selector }: (typeof quoteChoices)[number]) => {
-    if (!props.citationSource || !props.onCiteAssistantText) return;
+  const cite = (action: PassageAction, { selector }: (typeof quoteChoices)[number]) => {
+    if (!props.citationSource || !props.selectionActions) return;
     setQuoteSelection(null);
-    props.onCiteAssistantText({
+    props.selectionActions[action]?.({
       version: 1,
       environmentId: props.environmentId,
       ...props.citationSource,
@@ -1487,9 +1512,11 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        reveal={passage && reveal ? { ...passage, onLocated: reveal.onLocated } : null}
+        selectionActions={props.selectionActions}
         onCiteText={
-          props.onCiteAssistantText && props.citationSource
-            ? (text, path) => {
+          props.selectionActions && props.citationSource
+            ? (action, text, path) => {
                 if (!text.trim()) return;
                 if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
                   Dialog.alert(
@@ -1506,8 +1533,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                if (selectors.length === 1) cite(selectors[0]!);
-                else setQuoteSelection({ markdown: liveMarkdown, selectors });
+                if (selectors.length === 1) cite(action, selectors[0]!);
+                else setQuoteSelection({ action, markdown: liveMarkdown, selectors });
               }
             : undefined
         }
@@ -1527,7 +1554,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
             : undefined
         }
       />
-      {quoteChoices.length > 0 && props.onCiteAssistantText ? (
+      {quoteChoices.length > 0 && props.selectionActions ? (
         <Sheet title={gt`Choose quote source`} onClose={() => setQuoteSelection(null)}>
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
@@ -1541,7 +1568,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   key={choice.selector.start}
                   label={gt`Occurrence ${{ index: choice.index + 1 }} of ${{ count: choice.count }}`}
                   description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
+                  onPress={() => quoteSelection && cite(quoteSelection.action, choice)}
                 />
               ))}
             </ListSection>
@@ -1556,7 +1583,11 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
-  readonly onCiteText?: (text: string, path: string) => void;
+  readonly reveal:
+    | (NonNullable<ReturnType<typeof mobilePinnedPassage>> & { onLocated: (top: number) => void })
+    | null;
+  readonly selectionActions?: SelectionActions | undefined;
+  readonly onCiteText?: (action: PassageAction, text: string, path: string) => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
   readonly markdownStyles: MarkdownStyleSet;
@@ -1589,6 +1620,9 @@ function AssistantMarkdownBlocks(props: {
       return (
         <MarkdownDetailsFold
           key={`details:${block.sourceOffset}`}
+          reveal={
+            props.reveal?.path.startsWith(`${props.citationPath ?? ""}${blockIndex}/`) ?? false
+          }
           summary={block.summary}
           initiallyOpen={block.open}
         >
@@ -1613,6 +1647,12 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
+      const select = (action: PassageAction) => (text: string) =>
+        props.onCiteText?.(
+          action,
+          text,
+          `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`,
+        );
       const markdownProps = {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
@@ -1620,13 +1660,27 @@ function AssistantMarkdownBlocks(props: {
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
+        passageActions:
+          props.onCiteText && props.selectionActions
+            ? {
+                ...(props.selectionActions.cite ? { cite: select("cite") } : {}),
+                ...(props.selectionActions.pin ? { pin: select("pin") } : {}),
+                ...(props.selectionActions.sideChat ? { sideChat: select("sideChat") } : {}),
+              }
+            : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
       };
+      if (props.reveal?.path === `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`) {
+        return (
+          <PinnedMarkdownText
+            key={`pin:${offset}`}
+            {...markdownProps}
+            passage={props.reveal}
+            onLocated={props.reveal.onLocated}
+          />
+        );
+      }
       return props.readAloud ? (
         <ReadAloudMarkdownText
           key={`markdown:${offset}`}
@@ -1643,9 +1697,15 @@ function AssistantMarkdownBlocks(props: {
 function MarkdownDetailsFold(props: {
   readonly summary: string;
   readonly initiallyOpen: boolean;
+  readonly reveal: boolean;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
+  const [previousReveal, setPreviousReveal] = useState(false);
+  if (props.reveal !== previousReveal) {
+    setPreviousReveal(props.reveal);
+    if (props.reveal) setExpanded(true);
+  }
   const iconSubtleColor = useUniwindTheme()["--color-icon-subtle"];
   return (
     <View className="my-2 border-y border-border">
@@ -2099,7 +2159,8 @@ function renderFeedEntry(
     ThreadFeedProps,
     | "environmentId"
     | "onUseArtifactTemplate"
-    | "onCiteAssistantText"
+    | "selectionActions"
+    | "autoCollapseTimeline"
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
@@ -2241,8 +2302,11 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
+        key={entry.id}
         environmentId={props.environmentId}
         threadId={props.threadId}
+        messageId={MessageId.make(entry.itemId)}
+        selectionActions={props.selectionActions}
         render={entry.render}
         frameWidth={props.contentWidth}
         iconColor={iconSubtleColor}
@@ -2476,7 +2540,7 @@ function renderFeedEntry(
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
           timestampLabel={props.formatMessageTime(message.createdAt)}
-          expanded={props.expandedWorkRows[rowId] ?? false}
+          expanded={props.expandedWorkRows[rowId] ?? !props.autoCollapseTimeline}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
           bubbleColor={userBubbleColor}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
@@ -2500,7 +2564,8 @@ function renderFeedEntry(
         (message.senderThreadId
           ? scopeThreadRef(props.environmentId, message.senderThreadId)
           : null);
-      const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
+      const foldExpanded =
+        foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? !props.autoCollapseTimeline);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge = props.userMessageGrouping.continuesSteer
         ? null
@@ -2716,7 +2781,10 @@ function renderFeedEntry(
                     >
                       <CollapsibleUserMessageBody
                         collapsible={foldRowId === null}
-                        expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
+                        expanded={
+                          props.expandedWorkRows[`message:${message.id}`] ??
+                          !props.autoCollapseTimeline
+                        }
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
                         }
@@ -2842,7 +2910,7 @@ function renderFeedEntry(
               markdown={renderedText}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
-              onCiteAssistantText={props.onCiteAssistantText}
+              selectionActions={props.selectionActions}
               markdownStyles={styles}
               linkHandlers={props.markdownLinkHandlers}
               reply={message.projectedItem}
@@ -3170,6 +3238,7 @@ function ThreadFeedPlaceholder(props: {
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
+  collapsedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
   revealedMessageId: MessageId | null,
 ) {
@@ -3190,6 +3259,7 @@ function useThreadFeedPresentation(
       props.runlessWorkActive ?? false,
       feedCache,
       {
+        ...(props.autoCollapseTimeline ? {} : { collapsedRunIds: collapsedTurnIds }),
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
@@ -3378,12 +3448,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
+    readonly collapsedTurnIds: ReadonlySet<RunId>;
     readonly revealedMessageId: MessageId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
     expandedWorkRows: {},
     expandedTurnIds: new Set(),
+    collapsedTurnIds: new Set(),
     revealedMessageId: null,
   });
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
@@ -4002,7 +4074,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       {...(sourceId
         ? {
             citationSource: { threadId: props.threadId, messageId: sourceId },
-            onCiteAssistantText: props.onCiteAssistantText,
+            selectionActions: props.selectionActions,
           }
         : {})}
       markdownStyles={markdownStyles.assistant}
@@ -4030,7 +4102,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
-    onCiteAssistantText: props.onCiteAssistantText,
+    selectionActions: props.selectionActions,
+    autoCollapseTimeline: props.autoCollapseTimeline,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -4079,12 +4152,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const readingRef = useRef(createHistoryReading());
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const dragOffsetRef = useRef(0);
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
@@ -4120,7 +4195,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+      useThreadFeedPresentation(
+        props,
+        expandedTurnIds,
+        interactionState.collapsedTurnIds,
+        expandedWorkGroups,
+        revealedMessageId,
+      ),
       { zen: props.toolCallVisibility === "zen" },
       m,
     ),
@@ -4201,6 +4282,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpIndex = jumpReady
     ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
     : null;
+  const [shownPin, setShownPin] = useState<AssistantCitation | null>(null);
+  const locatingPin = useRef<AssistantCitation | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the temporary highlight and restore read-aloud controls after landing.
+  useEffect(() => {
+    if (!shownPin) return;
+    const timer = setTimeout(() => setShownPin(null), 4500);
+    return () => {
+      clearTimeout(timer);
+      if (locatingPin.current === shownPin) locatingPin.current = null;
+    };
+  }, [shownPin]);
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     if (!list) return;
@@ -4208,7 +4300,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (!cancelled && listRef.current === list) {
+        const pin = index === -1 ? null : (props.jumpToPassage ?? null);
+        locatingPin.current = pin;
+        setShownPin(pin);
+        props.onJumpedToMessage?.();
+      }
     });
     return () => {
       cancelled = true;
@@ -4222,6 +4319,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [jumpToMessageId, jumpIndex]);
 
   const viewportRef = useRef<ViewInstance>(null);
+  const locatePassage = (top: number) => {
+    if (!shownPin || locatingPin.current !== shownPin) return;
+    viewportRef.current?.measureInWindow((_x, y, _width, height) => {
+      const list = listRef.current;
+      if (!list || locatingPin.current !== shownPin || height <= 0) return;
+      locatingPin.current = null;
+      void list.scrollToOffset({
+        offset: Math.max(0, list.getState().scroll + top - y - height * 0.25),
+        animated: false,
+      });
+    });
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -4258,11 +4367,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
   const contentTopInsetOffset = usesNativeAutomaticInsets ? anchorTopInset : 0;
-  const historyAutoLoadSuppressed =
-    settling ||
-    loadedListKey !== feedThreadKey ||
-    props.jumpToMessageId != null ||
-    anchoredEndSpace !== undefined;
+  const restoringPosition =
+    !focused || settling || loadedListKey !== feedThreadKey || props.jumpToMessageId != null;
+  const historyAutoLoadSuppressed = restoringPosition || anchoredEndSpace !== undefined;
   const dispatchHistoryAutoLoad = (
     type: "scroll" | "intent-up" | "sync" | "layout-settled",
     nativeEvent?: NativeScrollEvent,
@@ -4316,14 +4423,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       viewport,
       boundary,
     });
+    const previousOffset = dragOffsetRef.current;
+    if (nativeEvent) dragOffsetRef.current = scrollOffset;
     historyAutoLoadRef.current = next.state;
-    if (next.effect?.type === "load" && props.historyControls) {
-      if (next.effect.target.kind === "top") {
-        props.historyControls.onLoadEarlier();
-      } else {
-        void props.historyControls.onLoadGap(next.effect.target.seamItemId);
-      }
-    }
+    const top = readingRef.current({
+      next,
+      viewport: {
+        ...viewport,
+        suppressed:
+          restoringPosition || reflowAnchorRef.current !== null || reflowScrollPendingRef.current,
+      },
+      boundary,
+      draggedUp:
+        type === "intent-up" ||
+        (type === "scroll" && isDraggingRef.current && scrollOffset < previousOffset - 1),
+    });
+    if (next.effect?.target.kind === "gap") {
+      void props.historyControls?.onLoadGap(next.effect.target.seamItemId);
+    } else if (top) props.historyControls?.onLoadEarlier();
   };
   const dispatchHistoryAutoLoadEvent = useEffectEvent((type: "sync" | "layout-settled") =>
     dispatchHistoryAutoLoad(type),
@@ -4414,6 +4531,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           cancelAnimationFrame(reflowSettleFrameRef.current);
           reflowSettleFrameRef.current = null;
         }
+        readingRef.current = createHistoryReading();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
         }).state;
@@ -4465,7 +4583,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const previous = previousLatestRun;
     if (latest && previous) {
       if (latest.runId !== previous.runId) {
-        if (expandedTurnIds.has(previous.runId)) {
+        if (props.autoCollapseTimeline && expandedTurnIds.has(previous.runId)) {
           setInteractionState((current) => {
             const next = new Set(current.expandedTurnIds);
             next.delete(previous.runId);
@@ -4654,9 +4772,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const toggleWorkRow = (rowId: string, groupId?: string) => {
+  const toggleWorkRow = (rowId: string, groupId?: string, initiallyOpen = false) => {
     setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
+      const expanded = !(current.expandedWorkRows[rowId] ?? initiallyOpen);
       return {
         ...current,
         expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
@@ -4669,7 +4787,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleWorkRow = (rowId: string, anchorKey: string) => {
     preserveDisclosurePosition(anchorKey);
-    toggleWorkRow(rowId);
+    toggleWorkRow(rowId, undefined, !props.autoCollapseTimeline);
   };
 
   const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
@@ -4679,7 +4797,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleUserMessage = (rowId: string, anchorKey: string) => {
     const list = listRef.current;
-    if (expandedWorkRows[rowId] && list) {
+    if ((expandedWorkRows[rowId] ?? !props.autoCollapseTimeline) && list) {
       const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
       const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
       // Once the message top is scrolled away, collapse toward it like the web: what follows stays put.
@@ -4695,12 +4813,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preserveDisclosurePosition(`run-fold:${runId}`);
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
-      if (next.has(runId)) {
+      const closed = new Set(current.collapsedTurnIds);
+      if (next.has(runId) || (!props.autoCollapseTimeline && !closed.has(runId))) {
         next.delete(runId);
+        closed.add(runId);
       } else {
+        closed.delete(runId);
         next.add(runId);
       }
-      return { ...current, expandedTurnIds: next };
+      return { ...current, expandedTurnIds: next, collapsedTurnIds: closed };
     });
   };
 
@@ -4873,7 +4994,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
-            onCiteAssistantText: props.onCiteAssistantText,
+            selectionActions: props.selectionActions,
+            autoCollapseTimeline: props.autoCollapseTimeline,
             threadId: props.threadId,
             copiedRowId,
             expandedWorkRows,
@@ -4943,7 +5065,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
   }
 
-  return (
+  const feedContent = (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
@@ -5039,6 +5161,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              locatingPin.current = null;
+              dragOffsetRef.current = event.nativeEvent.contentOffset.y + contentTopInsetOffset;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y
@@ -5154,6 +5278,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ) : null}
       </View>
     </PresentationSource>
+  );
+  return (
+    <PassageRevealContext value={shownPin ? { pin: shownPin, onLocated: locatePassage } : null}>
+      {feedContent}
+    </PassageRevealContext>
   );
 });
 

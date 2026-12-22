@@ -636,6 +636,14 @@ it.effect(
       );
       const activeGrandchildId = yield* delegate(intermediateChildId, "running grandchild");
       const followupChildId = yield* delegate(parentThreadId, "completed child with follow-up");
+      const independentId = yield* delegate(parentThreadId, "child leaving parent");
+      const convert = (commandId: string) =>
+        orchestrator.dispatch({
+          type: "thread.make-independent",
+          commandId: CommandId.make(commandId),
+          threadId: independentId,
+        });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(convert("detach-running"))));
 
       const now = yield* DateTime.now;
       const completeThreadRun = (threadId: ThreadId, eventPrefix: string) =>
@@ -651,6 +659,8 @@ it.effect(
           });
         });
 
+      yield* completeThreadRun(independentId, "stop-skip-idle:independent");
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(convert("detach-before-delivery"))));
       yield* completeThreadRun(idleChildId, "stop-skip-idle:leaf");
       yield* completeThreadRun(intermediateChildId, "stop-skip-idle:intermediate");
       yield* completeThreadRun(followupChildId, "stop-skip-idle:followup");
@@ -710,6 +720,12 @@ it.effect(
       });
 
       // Start a new follow-up turn directly on the third child after its original task completed.
+      yield* convert("detach-completed");
+      assert.isFalse(
+        (yield* orchestrator.listAppOwnedChildThreadIds(parentThreadId)).includes(independentId),
+      );
+      yield* send(independentId, "independent work", "start_immediately");
+      const beforeStop = yield* threadState(independentId);
       yield* send(followupChildId, "follow-up work", "start_immediately");
 
       yield* threads.stopDelegatedTasks({
@@ -729,6 +745,7 @@ it.effect(
       );
       assert.deepEqual((yield* threadState(activeGrandchildId)).runs, ["interrupted"]);
       assert.deepEqual((yield* threadState(followupChildId)).runs, ["completed", "interrupted"]);
+      assert.deepEqual(yield* threadState(independentId), beforeStop);
     }).pipe(Effect.provide(layerTest)),
 );
 

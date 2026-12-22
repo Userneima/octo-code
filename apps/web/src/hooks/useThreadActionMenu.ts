@@ -1,3 +1,4 @@
+import { useMakeThreadIndependent } from "./useMakeThreadIndependent";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -107,6 +108,7 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
     moveThreadToProject,
   } = useThreadActions();
+  const independent = useMakeThreadIndependent();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -153,6 +155,7 @@ export function useThreadActionMenu(input: {
       branch: thread.branch ?? null,
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
+      canMakeIndependent: independent.supported(thread),
       isGroupedChild: thread.lineage.groupParentThreadId != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
@@ -279,6 +282,9 @@ export function useThreadActionMenu(input: {
           return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
+          return;
+        case "make-independent":
+          await independent.convert(thread);
           return;
         case "remove-from-group":
           await reportFailure(m(msg("Could not remove thread from its group")), () =>

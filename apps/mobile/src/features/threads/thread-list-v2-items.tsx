@@ -1,3 +1,18 @@
+import {
+  editProjectGroups,
+  groupForProject,
+  type ProjectGroup,
+  type ProjectGroupEdit,
+} from "../../lib/projectGroups";
+import {
+  namedThreadGroupForKey,
+  threadGroupEnvironmentId,
+  type NamedThreadGroup,
+  type NamedThreadGroupEdit,
+} from "@t3tools/shared/threadGrouping";
+import { saveMobilePreferences } from "../../state/preferences";
+import { uuidv4 } from "../../lib/uuid";
+import type { ProjectGroupRow, ThreadGroupRow } from "./threadListV2";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -6,6 +21,7 @@ import {
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_DIVIDERS,
   THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME,
+  FOLDER_DOT_CLASS_NAME,
   selectedThreadRowColors,
   getThreadListV2NewBranchMenuTitle,
   getThreadListV2RowAppearance,
@@ -100,6 +116,8 @@ import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { useProjectPinToggle } from "./useProjectPinToggle";
+import { ThreadChildren, showThreadChildren } from "./ThreadChildren";
+import { ProjectFolderDrag } from "./ProjectFolderDrag";
 import type { ProjectFolderOrdering } from "./useThreadListV2";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
@@ -121,11 +139,6 @@ import {
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
-import {
-  ThreadHostPressureIcon,
-  showThreadHostPressureNote,
-  useThreadHostPressureNote,
-} from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
@@ -528,14 +541,191 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
 });
 
-const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
-  attention: "bg-warning-foreground",
-  failed: "bg-danger-foreground",
-  unread: "bg-adaptive-emerald-600-400",
-  working: "bg-adaptive-sky-600-400",
-};
+function useEditProjectGroups() {
+  const save = useAtomCommand(saveMobilePreferences);
+  return (edit: ProjectGroupEdit) => {
+    void save({
+      transform: (current) => ({
+        sidebarProjectGroups: editProjectGroups(current.sidebarProjectGroups ?? [], edit),
+      }),
+    });
+  };
+}
+
+export function ProjectGroupHeader({ item, sidebar }: { item: ProjectGroupRow; sidebar: boolean }) {
+  const gt = useGT();
+  const edit = useEditProjectGroups();
+  const { group, count } = item;
+  const { id, name, collapsed } = group;
+  const tint = sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  return (
+    <View
+      className={cn(
+        "mt-3 flex-row items-center border-b border-border/50",
+        sidebar ? "mx-3" : "mx-5",
+      )}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !collapsed }}
+        className="min-h-11 flex-1 flex-row items-center gap-2 active:opacity-60"
+        onPress={() => edit({ type: "toggle", id })}
+      >
+        <SymbolView
+          name="chevron.down"
+          size={12}
+          tintColorClassName={tint}
+          type="monochrome"
+          style={{ transform: [{ rotate: collapsed ? "-90deg" : "0deg" }] }}
+        />
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "shrink font-t3-medium text-sm",
+            sidebar ? "text-drawer-foreground" : "text-foreground",
+          )}
+        >
+          {name}
+        </Text>
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted",
+          )}
+        >
+          {count}
+        </Text>
+      </Pressable>
+      <Menu
+        accessibilityRole="button"
+        accessibilityLabel={gt`Manage project group`}
+        actions={[
+          { id: "rename", title: gt`Rename group`, image: "pencil" },
+          { id: "remove", title: gt`Ungroup projects`, image: "folder.badge.minus" },
+        ]}
+        onPressAction={({ nativeEvent: { event } }) => {
+          if (event === "rename")
+            Dialog.prompt({
+              title: gt`Rename group`,
+              initialValue: name,
+              confirmText: gt`Save`,
+              onConfirm: (value) => edit({ type: "rename", id, name: value }),
+            });
+          if (event === "remove")
+            Dialog.confirm({
+              title: gt`Ungroup ${{ name }}?`,
+              message: gt`All projects and conversations will be kept.`,
+              confirmText: gt`Ungroup projects`,
+              onConfirm: () => edit({ type: "remove", id }),
+            });
+        }}
+      >
+        <View className="size-11 items-center justify-center">
+          <SymbolView name="ellipsis" size={16} tintColorClassName={tint} type="monochrome" />
+        </View>
+      </Menu>
+    </View>
+  );
+}
+
+export function ThreadGroupHeader({
+  item,
+  sidebar,
+  canEdit = true,
+  onToggle,
+  onEdit,
+}: {
+  item: ThreadGroupRow;
+  sidebar: boolean;
+  canEdit?: boolean;
+  onToggle: (groupId: string) => void;
+  onEdit: (edit: NamedThreadGroupEdit) => void;
+}) {
+  const gt = useGT();
+  const { group, count, collapsed, dot, nestedInFolder } = item;
+  const { id, name } = group;
+  const tint = sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  return (
+    <View
+      className={cn(
+        "flex-row items-center border-b border-border/40",
+        nestedInFolder ? "mt-1" : "mt-2",
+        sidebar ? (nestedInFolder ? "ml-6 mr-3" : "mx-3") : nestedInFolder ? "ml-8 mr-5" : "mx-5",
+      )}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: !collapsed }}
+        className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-60"
+        onPress={() => onToggle(id)}
+      >
+        <SymbolView
+          name="chevron.down"
+          size={12}
+          tintColorClassName={tint}
+          type="monochrome"
+          style={{ transform: [{ rotate: collapsed ? "-90deg" : "0deg" }] }}
+        />
+        <SymbolView name="folder" size={13} tintColorClassName={tint} type="monochrome" />
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "shrink font-t3-medium text-sm",
+            sidebar ? "text-drawer-foreground" : "text-foreground",
+          )}
+        >
+          {name}
+        </Text>
+        {dot !== null ? (
+          <View className={cn("size-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[dot])} />
+        ) : null}
+        {collapsed && count > 0 ? (
+          <Text
+            className={cn(
+              "text-xs tabular-nums",
+              sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted",
+            )}
+          >
+            {count}
+          </Text>
+        ) : null}
+      </Pressable>
+      {canEdit ? (
+        <Menu
+          accessibilityRole="button"
+          accessibilityLabel={gt`Manage thread group`}
+          actions={[
+            { id: "rename", title: gt`Rename thread group`, image: "pencil" },
+            { id: "delete", title: gt`Ungroup threads`, image: "arrow.uturn.backward" },
+          ]}
+          onPressAction={({ nativeEvent: { event } }) => {
+            if (event === "rename")
+              Dialog.prompt({
+                title: gt`Rename thread group`,
+                initialValue: name,
+                confirmText: gt`Save`,
+                onConfirm: (value) => onEdit({ type: "rename", id, name: value }),
+              });
+            if (event === "delete")
+              Dialog.confirm({
+                title: gt`Ungroup ${{ name }}?`,
+                message: gt`All conversations will be kept.`,
+                confirmText: gt`Ungroup threads`,
+                onConfirm: () => onEdit({ type: "delete", id }),
+              });
+          }}
+        >
+          <View className="size-10 items-center justify-center">
+            <SymbolView name="ellipsis" size={16} tintColorClassName={tint} type="monochrome" />
+          </View>
+        </Menu>
+      ) : null}
+    </View>
+  );
+}
 
 const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderHeader(props: {
+  readonly namedGroups?: readonly ProjectGroup[] | undefined;
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
   readonly hiddenCount: number;
@@ -566,6 +756,9 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
             ? gt`${{ project: scope.title }}, working`
             : scope.title;
   const projectPin = useProjectPinToggle(scope.projects);
+  const edit = useEditProjectGroups();
+  const groups = props.namedGroups ?? [];
+  const membership = groupForProject(groups, scope.key);
   const canPin = projectPin.canToggle(scope.projects) && !scope.archived;
   const menuActions: MenuAction[] = [
     ...(canPin
@@ -575,6 +768,26 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
             : { id: "pin", title: gt`Pin ${{ title: scope.title }}`, image: "pin" },
         ]
       : []),
+    {
+      id: "group",
+      title: gt`Project group`,
+      image: "folder",
+      subactions: [
+        { id: "group-create", title: gt`New project group…`, image: "folder.badge.plus" },
+        ...groups
+          .filter((group) => group !== membership)
+          .map((group) => ({ id: "group-move:" + group.id, title: group.name, image: "folder" })),
+        ...(membership
+          ? [
+              {
+                id: "group-leave",
+                title: gt`Remove from ${{ name: membership.name }}`,
+                image: "folder.badge.minus",
+              },
+            ]
+          : []),
+      ],
+    },
     ...(onResetOrder
       ? [{ id: "sort-latest", title: gt`Sort by latest message`, image: "arrow.up.arrow.down" }]
       : []),
@@ -605,7 +818,23 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
       : []),
   ];
   const handleMenuAction = ({ nativeEvent }: { nativeEvent: { event: string } }) => {
-    if (nativeEvent.event === "pin" || nativeEvent.event === "unpin") {
+    if (nativeEvent.event === "group-create") {
+      Dialog.prompt({
+        title: gt`New project group`,
+        initialValue: "",
+        placeholder: gt`Name`,
+        confirmText: gt`Create`,
+        onConfirm: (name) => edit({ type: "create", id: uuidv4(), name, projectKey: scope.key }),
+      });
+    } else if (nativeEvent.event === "group-leave") {
+      edit({ type: "move", id: null, projectKey: scope.key });
+    } else if (nativeEvent.event.startsWith("group-move:")) {
+      edit({
+        type: "move",
+        id: nativeEvent.event.slice("group-move:".length),
+        projectKey: scope.key,
+      });
+    } else if (nativeEvent.event === "pin" || nativeEvent.event === "unpin") {
       if (projectPin.pendingKey === null) {
         void projectPin.toggle(scope.key, scope.projects, nativeEvent.event === "pin");
       }
@@ -662,18 +891,30 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   );
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
+      {folderOrdering && !props.disabled && !scope.archived ? (
+        <ProjectFolderDrag key={scope.key} folderKey={scope.key} ordering={folderOrdering}>
+          {header}
+        </ProjectFolderDrag>
+      ) : (
+        header
+      )}
       {menuActions.length > 0 && !props.disabled ? (
         <Menu
           actions={menuActions}
           onPressAction={handleMenuAction}
-          shouldOpenOnLongPress
-          style={{ flex: 1, minWidth: 0 }}
+          accessibilityRole="button"
+          accessibilityLabel={gt`More actions`}
         >
-          {header}
+          <View className="h-10 w-9 items-center justify-center">
+            <SymbolView
+              name="ellipsis"
+              size={16}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+            />
+          </View>
         </Menu>
-      ) : (
-        header
-      )}
+      ) : null}
       {canPin && !props.disabled ? (
         <Pressable
           accessibilityRole="button"
@@ -769,6 +1010,7 @@ const ThreadListV2ProjectFolderMoreRow = memo(function ThreadListV2ProjectFolder
 });
 
 export function renderThreadListV2ProjectFolderRow(input: {
+  readonly namedGroups?: readonly ProjectGroup[] | undefined;
   readonly item: ThreadListV2ProjectFolderListItem | ThreadListV2ProjectFolderMoreListItem;
   readonly scopeByKey: ReadonlyMap<string, HomeProjectScope>;
   readonly resolveNewThreadProject: (scope: HomeProjectScope) => EnvironmentProject | undefined;
@@ -795,6 +1037,7 @@ export function renderThreadListV2ProjectFolderRow(input: {
   const targetProject = input.resolveNewThreadProject(scope);
   return (
     <ThreadListV2ProjectFolderHeader
+      namedGroups={input.namedGroups}
       scope={scope}
       collapsed={input.item.collapsed}
       hiddenCount={input.item.hiddenCount}
@@ -1245,6 +1488,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly preview?: boolean;
   /** Fork: indent levels for a thread grouped under another one. */
   readonly groupDepth?: number;
+  readonly openChildKey?: string | null;
+  readonly namedThreadGroups?: readonly NamedThreadGroup[] | undefined;
+  readonly canAddToNamedThreadGroup?: boolean | undefined;
+  readonly onEditNamedThreadGroups?: ((edit: NamedThreadGroupEdit) => void) | undefined;
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const metrics = useThreadRowMetrics();
@@ -1341,9 +1588,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
-  const { snoozeWakeLabelText } = props;
-  const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
-  const hostPressure = props.preview ? null : liveHostPressure;
+  const {
+    snoozeWakeLabelText,
+    snoozePresets: snoozePresetSettings,
+    namedThreadGroups,
+    canAddToNamedThreadGroup,
+    onEditNamedThreadGroups,
+    settlementSupported,
+  } = props;
   const firstIssue = thread.issues?.[0];
   const issueCount = thread.issues?.length ?? 0;
   const issueBadgeLabel =
@@ -1358,7 +1610,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           )}`
         : null;
-  const baseAccessibilityLabel = threadListV2RowAccessibilityLabel(
+  const rowAccessibilityLabel = threadListV2RowAccessibilityLabel(
     {
       title: thread.title,
       variant,
@@ -1372,11 +1624,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const rowAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
-
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const setThreadGroupParent = useAtomCommand(threadEnvironment.setLineageParent, {
@@ -1405,9 +1652,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(showsWoke && !pendingSync && !props.preview
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
-      ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [gt, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -1497,7 +1743,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {
             secondary: swipeActions.secondary,
             now: props.snoozePresetMinute ?? snoozeGateNow,
-            presets: props.snoozePresets,
+            presets: snoozePresetSettings,
           },
           m,
         );
@@ -1639,6 +1885,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
+      { id: "children", title: gt`Show subagents`, image: "person.2" },
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
       { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
       ...(canShareWithGuest
@@ -1668,6 +1915,53 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               : []),
           ]
         : []),
+      ...(() => {
+        const groups = namedThreadGroups;
+        if (!onEditNamedThreadGroups || !groups) return [];
+        const threadKey = `${thread.environmentId}:${thread.id}`;
+        const currentGroup = namedThreadGroupForKey(groups, threadKey);
+        const canAdd = canAddToNamedThreadGroup === true;
+        if (!canAdd && !currentGroup) return [];
+        const subactions: MenuAction[] = [
+          ...(canAdd
+            ? [
+                {
+                  id: "thread-group:new",
+                  title: gt`New group…`,
+                  image: "folder.badge.plus",
+                } satisfies MenuAction,
+                ...groups
+                  .filter(
+                    (group) =>
+                      group.id !== currentGroup?.id &&
+                      threadGroupEnvironmentId(group) === thread.environmentId,
+                  )
+                  .map((group): MenuAction => ({
+                    id: `thread-group:add:${group.id}`,
+                    title: group.name,
+                    image: "folder",
+                  })),
+              ]
+            : []),
+          ...(currentGroup
+            ? [
+                {
+                  id: "thread-group:remove",
+                  title: gt`Remove from ${{ group: currentGroup.name }}`,
+                  image: "arrow.uturn.backward",
+                } satisfies MenuAction,
+              ]
+            : []),
+        ];
+        return [
+          {
+            id: "thread-group",
+            title: gt`Thread group`,
+            image: "folder",
+            subactions,
+          } satisfies MenuAction,
+        ];
+      })(),
       ...(canContinueElsewhere
         ? [
             {
@@ -1697,7 +1991,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         m,
       );
     }
-    if (!props.settlementSupported) {
+    if (!settlementSupported) {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
@@ -1763,11 +2057,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canMoveWorkspace,
     canGroup,
     grouped,
+    namedThreadGroups,
+    canAddToNamedThreadGroup,
+    onEditNamedThreadGroups,
+    thread.environmentId,
+    thread.id,
     onStartMultiSelect,
     thread.runtime,
     canUnsettle,
     pinMenuItems,
-    props.settlementSupported,
+    settlementSupported,
     reorderMenuItems,
     snoozePresetActions,
     snoozedRow,
@@ -1783,6 +2082,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onStartMultiSelect?.(thread);
         return;
       }
+      if (nativeEvent.event === "children") showThreadChildren(thread);
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -1856,7 +2156,44 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           threadId: thread.id,
         });
       }
-      if (nativeEvent.event === "delete") handleDelete();
+      if (nativeEvent.event === "delete") {
+        handleDelete();
+        return;
+      }
+      if (nativeEvent.event === "thread-group:new") {
+        if (onEditNamedThreadGroups) {
+          const threadKey = `${thread.environmentId}:${thread.id}`;
+          Dialog.prompt({
+            title: gt`New thread group`,
+            initialValue: "",
+            placeholder: gt`Feature work, Bug triage…`,
+            confirmText: gt`Save`,
+            onConfirm: (value) =>
+              onEditNamedThreadGroups({
+                type: "create",
+                id: uuidv4(),
+                name: value,
+                threadKeys: [threadKey],
+              }),
+          });
+        }
+        return;
+      }
+      if (nativeEvent.event.startsWith("thread-group:add:")) {
+        onEditNamedThreadGroups?.({
+          type: "add",
+          id: nativeEvent.event.slice("thread-group:add:".length),
+          threadKeys: [`${thread.environmentId}:${thread.id}`],
+        });
+        return;
+      }
+      if (nativeEvent.event === "thread-group:remove") {
+        onEditNamedThreadGroups?.({
+          type: "remove-threads",
+          threadKeys: [`${thread.environmentId}:${thread.id}`],
+        });
+        return;
+      }
       if (nativeEvent.event === "snooze:custom") {
         setCustomSnoozeOpen(true);
         return;
@@ -1865,7 +2202,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         event: nativeEvent.event,
         displayedPresets: snoozePresets,
         now: new Date(),
-        presets: props.snoozePresets,
+        presets: snoozePresetSettings,
       });
       if (snoozeSelection._tag === "selected") {
         handleSnooze(snoozeSelection.preset.snoozedUntil);
@@ -1900,7 +2237,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       setThreadGroupParent,
       setCustomSnoozeOpen,
       snoozePresets,
-      props.snoozePresets,
+      snoozePresetSettings,
+      onEditNamedThreadGroups,
     ],
   );
   const primaryAction = useMemo(() => {
@@ -2028,7 +2366,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow);
   const statusNode = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
@@ -2083,14 +2421,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     : rowAppearance.mutedIconTintClassName
                 }
                 type="monochrome"
-              />
-            ) : null}
-            {hostPressure ? (
-              <ThreadHostPressureIcon
-                note={hostPressure}
-                tintColorClassName={
-                  selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-                }
               />
             ) : null}
           </>
@@ -2167,18 +2497,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(inFolder && showsWoke && !pendingSync && !props.preview
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
-      ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
-    [
-      gt,
-      hostPressure,
-      inFolder,
-      issueBadgeLabel,
-      pendingSync,
-      props.preview,
-      showsSlimIssues,
-      showsWoke,
-    ],
+    [gt, inFolder, issueBadgeLabel, pendingSync, props.preview, showsSlimIssues, showsWoke],
   );
 
   const selectionHint = multiSelected ? gt`Deselects this thread.` : gt`Selects this thread.`;
@@ -2213,9 +2533,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
               }
         }
         onPress={() => {
@@ -2254,9 +2571,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             : (event) => {
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
               }
         }
         className={rowBackgroundClassName}
@@ -2349,14 +2663,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               type="monochrome"
             />
           ) : null}
-          {hostPressure ? (
-            <ThreadHostPressureIcon
-              note={hostPressure}
-              tintColorClassName={
-                selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
-              }
-            />
-          ) : null}
           {showsSlimIssues
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
@@ -2413,50 +2719,75 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
 
   const groupIndent = props.groupDepth ? { marginLeft: props.groupDepth * 20 } : null;
-  if (props.preview || selectionMode || !canSwipe)
+  if (props.preview || selectionMode)
     return (
       <View style={[rowAppearance.swipeContainerStyle, groupIndent]}>{rowContent(() => {})}</View>
     );
+
+  const rowMenu = (close: () => void) => (
+    <Menu
+      accessibilityLabel={rowAccessibilityLabel}
+      actions={
+        canOperateThread
+          ? menuActions
+          : menuActions.filter(
+              (action) =>
+                action.id === "children" ||
+                action.id === "thread-group" ||
+                (canSwipe && TRIAGE_MENU_ACTION_IDS.has(action.id ?? "")),
+            )
+      }
+      onPressAction={handleMenuAction}
+      shouldOpenOnLongPress
+    >
+      {rowContent(close)}
+    </Menu>
+  );
 
   return (
     <View collapsable={false} style={groupIndent}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
-      <ThreadSwipeable
-        dormant={dormant}
-        threadKey={`${thread.environmentId}:${thread.id}`}
-        backgroundColor={rowAppearance.swipeBackgroundColor}
-        compactActions={variant !== "card"}
-        containerStyle={rowAppearance.swipeContainerStyle}
-        enableTrackpadSwipe
-        fullSwipeAction="primary"
-        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
-        listAnimatesLayout
-        onDelete={handleDelete}
-        onSwipeableClose={props.onSwipeableClose}
+      <ThreadChildren
+        parent={thread}
+        openChildKey={props.openChildKey}
+        inFolder={inFolder}
+        appearance={rowAppearance}
+        onSelect={onSelectThread}
+        onRename={onRenameThread}
+        onArchive={onArchiveThread}
         onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={primaryAction}
-        secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        onSwipeableClose={props.onSwipeableClose}
         simultaneousWith={props.simultaneousSwipeGesture}
-        threadTitle={thread.title}
+        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
       >
-        {(close) => (
-          <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-                : menuActions
-            }
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
+        {!canSwipe ? (
+          <View style={rowAppearance.swipeContainerStyle}>{rowMenu(() => {})}</View>
+        ) : (
+          <ThreadSwipeable
+            dormant={dormant}
+            threadKey={`${thread.environmentId}:${thread.id}`}
+            backgroundColor={rowAppearance.swipeBackgroundColor}
+            compactActions={variant !== "card"}
+            containerStyle={rowAppearance.swipeContainerStyle}
+            enableTrackpadSwipe
+            fullSwipeAction="primary"
+            fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
+            listAnimatesLayout
+            onDelete={handleDelete}
+            onSwipeableClose={props.onSwipeableClose}
+            onSwipeableWillOpen={props.onSwipeableWillOpen}
+            primaryAction={primaryAction}
+            secondaryAction={secondaryAction}
+            resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+            simultaneousWith={props.simultaneousSwipeGesture}
+            threadTitle={thread.title}
           >
-            {rowContent(close)}
-          </Menu>
+            {rowMenu}
+          </ThreadSwipeable>
         )}
-      </ThreadSwipeable>
+      </ThreadChildren>
     </View>
   );
 });

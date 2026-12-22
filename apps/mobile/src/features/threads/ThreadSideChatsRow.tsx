@@ -1,3 +1,4 @@
+import { useMakeThreadIndependent } from "./useMakeThreadIndependent";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -22,6 +23,7 @@ export function ThreadSideChatsRow(props: {
   const openLinkedThread = useOpenLinkedThread();
   const { confirmDeleteThread } = useThreadListActions();
   const gt = useGT();
+  const independent = useMakeThreadIndependent(props.environmentId);
   if (sideChats.length === 0) return null;
   return (
     <View
@@ -53,6 +55,7 @@ export function ThreadSideChatsRow(props: {
                 shouldOpenOnLongPress
                 title={sideChat.title}
                 actions={[
+                  ...independent.actions(sideChat),
                   {
                     id: "delete",
                     title: gt`Delete side chat`,
@@ -61,6 +64,7 @@ export function ThreadSideChatsRow(props: {
                   },
                 ]}
                 onPressAction={({ nativeEvent }) => {
+                  if (nativeEvent.event === "make-independent") independent.convert(sideChat);
                   if (nativeEvent.event === "delete") confirmDeleteThread(sideChat);
                 }}
               >

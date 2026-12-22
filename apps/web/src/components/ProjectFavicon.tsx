@@ -207,6 +207,7 @@ function ProjectFaviconImage({
         <img
           src={displayedSrc}
           alt=""
+          draggable={false}
           className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", className)}
           onError={() => handleLoadError(displayedSrc)}
         />

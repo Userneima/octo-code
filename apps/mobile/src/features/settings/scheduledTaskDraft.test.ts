@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 import {
   changeDraftProject,
+  checkCommandPatch,
+  hasScheduledTaskDraftChanges,
   editDraft,
   scheduledTaskDefaultModel,
   DEFAULT_SCHEDULE,
@@ -49,6 +51,25 @@ describe("scheduleDraftForTask", () => {
 });
 
 describe("scheduleFromDraft", () => {
+  it("keeps make-up workdays distinct from weekdays and switches back without a hidden calendar", () => {
+    const schedule = { type: "fixed_time", timeOfDay: "09:00", calendar: "cn_workdays" } as const;
+    const draft = scheduleDraftForTask({ schedule });
+    expect(scheduleFromDraft({ ...draft, weekdays: [] })).toEqual(schedule);
+    expect(scheduleFromDraft({ ...draft, cnWorkdays: false, weekdays: [1, 2] })).toEqual({
+      type: "fixed_time",
+      timeOfDay: "09:00",
+      weekdays: [1, 2],
+    });
+  });
+
+  it("accepts a five-field cron rule with a real occurrence", () => {
+    const cron = (cronExpression: string) =>
+      scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "cron", cronExpression });
+    expect(cron(" 0 9 * * 1-5 ")).toEqual({ type: "cron", expression: "0 9 * * 1-5" });
+    expect(cron("0 0 9 * * 1-5")).toBeNull();
+    expect(cron("0 9 31 2 *")).toBeNull();
+  });
+
   it("rejects an empty day selection rather than silently scheduling every day", () => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, weekdays: [] })).toBeNull();
   });
@@ -150,6 +171,29 @@ describe("scheduled task worktree base", () => {
     lastRunError: null,
     runCount: 0,
   } satisfies ScheduledTask;
+
+  it("only patches changed timer checks with terminal permission", () => {
+    const saved = editDraft({ ...rootTask, checkCommand: "test -f ready" });
+    const cleared = { ...saved, checkCommand: "" };
+    expect(checkCommandPatch(saved, true)).toEqual({});
+    expect(checkCommandPatch(cleared, true)).toEqual({ checkCommand: null });
+    expect(checkCommandPatch(cleared, false)).toEqual({});
+    expect(
+      checkCommandPatch({ ...cleared, schedule: { ...saved.schedule, mode: "webhook" } }, true),
+    ).toEqual({});
+    expect(checkCommandPatch({ ...saved, checkCommand: " pwd " }, true)).toEqual({
+      checkCommand: "pwd",
+    });
+    expect(hasScheduledTaskDraftChanges(saved, cleared)).toBe(true);
+    for (const change of [{ cnWorkdays: true }, { cronExpression: "0 9 * * *" }]) {
+      expect(
+        hasScheduledTaskDraftChanges(saved, {
+          ...saved,
+          schedule: { ...saved.schedule, ...change },
+        }),
+      ).toBe(true);
+    }
+  });
 
   it("clears the old project's base branch and checkout when the project changes", () => {
     const other = ProjectId.make("other");

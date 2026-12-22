@@ -26,7 +26,18 @@ const { Children, mocks } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
-  TextInput: () => null,
+  TextInput: ({
+    accessibilityLabel,
+    onChangeText,
+  }: {
+    accessibilityLabel: string;
+    onChangeText: (value: string) => void;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      onInput={(event) => onChangeText(event.currentTarget.value)}
+    />
+  ),
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => (
     <button onClick={onPress}>{children}</button>
   ),
@@ -82,20 +93,6 @@ vi.mock("../../components/ui/Button", () => ({
   Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button onClick={onPress}>{label}</button>
   ),
-}));
-vi.mock("../../components/ui/SegmentedControl", () => ({
-  SegmentedControl: ({
-    options,
-    onSelect,
-  }: {
-    options: readonly { value: string; label: string }[];
-    onSelect: (value: string) => void;
-  }) =>
-    options.map(({ value, label }) => (
-      <button key={value} onClick={() => onSelect(value)}>
-        {label}
-      </button>
-    )),
 }));
 vi.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
@@ -221,7 +218,7 @@ function button(label: string) {
 describe("scheduled task batched edits", () => {
   it("submits the selected interval when saved before React commits", async () => {
     await act(async () => {
-      button("Interval").click();
+      button("Select Interval").click();
       button("Save changes").click();
     });
     expect(mocks.alert).not.toHaveBeenCalled();
@@ -234,6 +231,40 @@ describe("scheduled task batched edits", () => {
       }),
     });
   });
+  it("saves the China calendar alone, then drops it when the reader picks weekdays", async () => {
+    act(() => button("Select China workdays (including make-up days)").click());
+    const current = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
+    expect(current?.draft.schedule.cnWorkdays).toBe(true);
+    await act(async () => {
+      button("Select Weekdays").click();
+      button("Save changes").click();
+    });
+    expect(mocks.upsert.mock.calls[0]?.[0].input.schedule).toEqual({
+      type: "fixed_time",
+      timeOfDay: "05:00",
+      weekdays: [1, 2, 3, 4, 5],
+    });
+  });
+
+  it("edits a cron and a check command in the same save", async () => {
+    act(() => button("Select Custom rule (cron)").click());
+    await act(async () => {
+      for (const [label, value] of [
+        ["Cron expression", "0 9 * * 1-5"],
+        ["Shell command (optional)", "test -f ready"],
+      ] as const) {
+        const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      button("Save changes").click();
+    });
+    expect(mocks.upsert.mock.calls[0]?.[0].input).toMatchObject({
+      schedule: { type: "cron", expression: "0 9 * * 1-5" },
+      checkCommand: "test -f ready",
+    });
+  });
+
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {
     const editor = appAtomRegistry.get(scheduledTaskEditorSessionAtom)?.current;
     if (!editor) throw new Error("Missing editor");

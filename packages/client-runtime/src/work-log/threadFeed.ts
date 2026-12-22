@@ -183,6 +183,7 @@ type RawThreadFeedEntry = (
     }
   | {
       readonly type: "html-render";
+      readonly itemId: TurnItemId;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
@@ -1345,10 +1346,12 @@ export function threadFeedEntryMatchesSource(
     readonly type: string;
     readonly id: string;
     readonly activities?: ReadonlyArray<ThreadFeedActivity>;
+    readonly itemId?: string;
   },
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
+  if (entry.type === "html-render") return entry.itemId === sourceId;
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;
@@ -1840,6 +1843,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
+    previous.display.collapsedRunIds !== display.collapsedRunIds ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -2032,6 +2036,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 }
 
 export interface ThreadFeedDisplay {
+  /** When supplied, finished work starts open except for manually collapsed runs. */
+  readonly collapsedRunIds?: ReadonlySet<RunId>;
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
@@ -2207,9 +2213,12 @@ export function deriveThreadFeedPresentation(
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
       );
+  const isExpanded = (id: RunId) =>
+    expandedRunIds.has(id) ||
+    (display.collapsedRunIds !== undefined && !display.collapsedRunIds.has(id));
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
-    if (!expandedRunIds.has(fold.runId)) {
+    if (!isExpanded(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) collapsedEntryIds.add(entryId);
     }
   }
@@ -2263,7 +2272,7 @@ export function deriveThreadFeedPresentation(
       entry.runId === activeRunId;
     const fold = foldsByAnchorId.get(entry.id);
     if (fold) {
-      const expanded = expandedRunIds.has(fold.runId);
+      const expanded = isExpanded(fold.runId);
       const historyEndOrdinal = expanded
         ? feedEntryHistoryEndOrdinal(entry)
         : fold.historyEndOrdinal;
@@ -3037,6 +3046,7 @@ export function buildThreadFeed(
     if (render) {
       const entry: RawThreadFeedEntry = {
         type: "html-render",
+        itemId: item.id,
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,

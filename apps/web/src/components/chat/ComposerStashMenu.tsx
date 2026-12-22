@@ -10,6 +10,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
+import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
 
 const SNIPPET_MAX_CHARS = 90;
@@ -100,11 +101,17 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   composerFormRef: RefObject<HTMLFormElement | null>;
   onRestore: (entry: PromptStashEntry) => void;
   onDelete: (entry: PromptStashEntry) => void;
+  onMove: (entry: PromptStashEntry) => void;
   onClose: () => void;
 }) {
-  const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
+  const { stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
   const gt = useGT();
   const m = useMessages();
+  const local = props.entries.filter((entry) => entry.threadKey !== undefined);
+  const global = props.entries.filter((entry) => entry.threadKey === undefined);
+  const [showGlobal, setShowGlobal] = useState(local.length === 0 && global.length > 0);
+  const entries = showGlobal ? global : local;
+  const moveLabel = showGlobal ? gt`Move to this thread` : gt`Move to global stash`;
   const [highlightedId, setHighlightedId] = useState<string | null>(entries[0]?.id ?? null);
 
   const highlightedEntry = entries.find((entry) => entry.id === highlightedId) ?? entries[0];
@@ -264,6 +271,29 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
           <ComposerBanner.ToggleIcon expanded />
         </ComposerBanner.Actions>
       </ComposerBanner.Row>
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
+        {[false, true].map((isGlobal) => {
+          const label = isGlobal ? gt`Global stash` : gt`This thread`;
+          return (
+            <Button
+              key={label}
+              type="button"
+              size="xs"
+              variant={showGlobal === isGlobal ? "secondary" : "ghost"}
+              aria-label={label}
+              aria-pressed={showGlobal === isGlobal}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setShowGlobal(isGlobal);
+                setHighlightedId(null);
+              }}
+            >
+              {label}
+              <ComposerBanner.Count>{isGlobal ? global.length : local.length}</ComposerBanner.Count>
+            </Button>
+          );
+        })}
+      </div>
       <ComposerBanner.Scroll className="flex flex-col">
         <ComposerBanner.Children render={<ul role="list" />} aria-label={gt`Stashed prompts`}>
           {entries.length === 0 ? (
@@ -363,6 +393,17 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                     >
                       <RelativeTime timestamp={entry.createdAt} />
                     </time>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="z-10 shrink-0"
+                      aria-label={moveLabel}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={() => props.onMove(entry)}
+                    >
+                      {moveLabel}
+                    </Button>
                     <ComposerBanner.Dismiss
                       className="z-10"
                       aria-label={gt`Delete stashed prompt`}

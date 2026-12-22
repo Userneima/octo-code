@@ -1,3 +1,4 @@
+import { returnHtmlSelection, type HtmlSelectionMenu } from "../threads/HtmlRenderWebView";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -34,6 +35,7 @@ export type AttachmentFileRouteParams = {
   readonly sizeBytes: string;
   readonly draftKey?: string;
   readonly htmlRender?: "1";
+  readonly htmlSelection?: { key: string; actions: HtmlSelectionMenu["actions"] };
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
@@ -45,6 +47,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
+  const selection = params.htmlSelection;
   const environmentId = params.environmentId?.trim()
     ? EnvironmentId.make(params.environmentId)
     : null;
@@ -264,6 +267,16 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         name={params.name}
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
+        selectionMenu={
+          selection
+            ? {
+                actions: selection.actions,
+                select: (choice) => {
+                  if (returnHtmlSelection(selection.key, choice)) handleBack();
+                },
+              }
+            : undefined
+        }
         nativeViewer={nativeViewer}
         nativeError={nativeError}
         onOpenNative={() => {

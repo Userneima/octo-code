@@ -247,3 +247,40 @@ it.effect("grouping leaves roots and the family query alone, including an existi
     assert.equal(parentLineage.groupParentThreadId, parent);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("keeps a converted side chat outside the former parent's archive and family", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const side = ThreadId.make("side");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("create-side"),
+      createdBy: "user",
+      creationSource: "web",
+      sourceThreadId: parent,
+      targetThreadId: side,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.make-independent",
+      commandId: CommandId.make("side-independent"),
+      threadId: side,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive-old-parent"),
+      threadId: parent,
+    });
+    const converted = yield* shellOf(side);
+    assert.equal(converted?.lineage.rootThreadId, side);
+    assert.isNull(converted?.lineage.parentThreadId);
+    assert.notEqual(converted?.lineage.sideChat, true);
+    assert.isNull(converted?.archivedAt);
+    const family = yield* Effect.flatten(orchestrator.readShellSnapshot({ familyOf: side }));
+    assert.sameMembers(
+      family.threads.map((thread) => thread.id),
+      [side],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

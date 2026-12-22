@@ -1545,6 +1545,39 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const SidebarThreadGroup = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  threadKeys: Schema.Array(TrimmedNonEmptyString),
+});
+export type SidebarThreadGroup = typeof SidebarThreadGroup.Type;
+
+function decodeSidebarThreadGroups(values: ReadonlyArray<unknown>): SidebarThreadGroup[] {
+  const claimedIds = new Set<string>();
+  const claimedKeys = new Set<string>();
+  const groups: SidebarThreadGroup[] = [];
+  for (const entry of values) {
+    if (!entry || typeof entry !== "object") continue;
+    const { id, name, threadKeys } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || typeof name !== "string" || !Array.isArray(threadKeys)) continue;
+    const trimmedId = id.trim();
+    const trimmedName = name.trim();
+    if (trimmedId.length === 0 || trimmedName.length === 0 || claimedIds.has(trimmedId)) continue;
+    const keys: string[] = [];
+    for (const key of threadKeys) {
+      if (typeof key !== "string") continue;
+      const trimmedKey = key.trim();
+      if (trimmedKey.length === 0 || claimedKeys.has(trimmedKey)) continue;
+      claimedKeys.add(trimmedKey);
+      keys.push(trimmedKey);
+    }
+    if (keys.length === 0) continue;
+    claimedIds.add(trimmedId);
+    groups.push({ id: trimmedId, name: trimmedName, threadKeys: keys });
+  }
+  return groups;
+}
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1679,6 +1712,18 @@ export const ServerSettings = Schema.Struct({
       }),
     ),
     Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** fork: user-named sidebar thread groups, shared by desktop and mobile. Bad entries drop alone. */
+  sidebarThreadGroups: Schema.optionalKey(
+    Schema.Array(Schema.Unknown).pipe(
+      Schema.decodeTo(
+        Schema.Array(SidebarThreadGroup),
+        SchemaTransformation.transform<ReadonlyArray<SidebarThreadGroup>, ReadonlyArray<unknown>>({
+          decode: decodeSidebarThreadGroups,
+          encode: (values) => values,
+        }),
+      ),
+    ),
   ),
   /** Beta: guest links for this machine's threads. Off refuses new links and pauses existing ones. */
   guestSharingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2385,6 +2430,7 @@ export const ServerSettingsPatch = Schema.Struct({
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   sidebarProjectOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+  sidebarThreadGroups: Schema.optionalKey(Schema.Array(SidebarThreadGroup)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),

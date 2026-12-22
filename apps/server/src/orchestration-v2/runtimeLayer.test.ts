@@ -1,3 +1,4 @@
+import * as Exit from "effect/Exit";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -3597,6 +3598,92 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.deepEqual(yield* cleanup("archive-parent-again"), { type: "terminal.cleanup" });
       assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
     }),
+  );
+
+  it.effect(
+    "making a child independent preserves its subtree after deleting its former parent",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const parentId = ThreadId.make("runtime-independent-parent");
+        const childId = ThreadId.make("runtime-independent-child");
+        const grandchildId = ThreadId.make("runtime-independent-grandchild");
+        const otherId = ThreadId.make("runtime-independent-other");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("runtime-independent-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId: parentId,
+          projectId: ProjectId.make("runtime-independent-project"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const parent = (yield* orchestrator.getThreadProjection(parentId)).thread;
+        const forkId = ThreadId.make("runtime-independent-fork");
+        const subagentOf = (id: ThreadId, parentThreadId: ThreadId, archived: boolean) => ({
+          id: EventId.make(`runtime-independent-${id}-created`),
+          type: "thread.created" as const,
+          threadId: id,
+          occurredAt: now,
+          payload: {
+            ...parent,
+            id,
+            creationSource: id === otherId ? ("provider" as const) : ("mcp" as const),
+            archivedAt: archived ? now : null,
+            lineage: {
+              parentThreadId,
+              rootThreadId: parentId,
+              relationshipToParent: id === forkId ? ("fork" as const) : ("subagent" as const),
+            },
+          },
+        });
+        yield* eventSink.write({
+          events: [
+            subagentOf(childId, parentId, false),
+            subagentOf(forkId, childId, false),
+            subagentOf(grandchildId, childId, true),
+            subagentOf(otherId, parentId, false),
+          ],
+        });
+        const detach = (id: ThreadId) =>
+          orchestrator.dispatch({
+            type: "thread.make-independent",
+            commandId: CommandId.make("detach-" + id),
+            threadId: id,
+          });
+        assert.isTrue(Exit.isFailure(yield* detach(otherId).pipe(Effect.exit)));
+        assert.isTrue(Exit.isFailure(yield* detach(grandchildId).pipe(Effect.exit)));
+        assert.isTrue(Exit.isFailure(yield* detach(parentId).pipe(Effect.exit)));
+        yield* detach(childId);
+        yield* detach(childId);
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("independent-delete-parent"),
+          threadId: parentId,
+        });
+        const child = (yield* orchestrator.getThreadProjection(childId)).thread;
+        assert.isNull(child.deletedAt);
+        assert.equal(child.lineage.rootThreadId, childId);
+        assert.isNull(child.lineage.parentThreadId);
+        assert.isNull(child.lineage.relationshipToParent);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(forkId)).thread.lineage.rootThreadId,
+          childId,
+        );
+        const descendant = (yield* orchestrator.getThreadProjection(grandchildId)).thread;
+        assert.equal(descendant.lineage.rootThreadId, childId);
+        assert.equal(descendant.lineage.parentThreadId, childId);
+        assert.isNull(descendant.deletedAt);
+        assert.isNotNull(descendant.archivedAt);
+        assert.isNotNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
+      }),
   );
 
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>

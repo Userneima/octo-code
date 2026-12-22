@@ -1,6 +1,20 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+  type EnvironmentId,
+  type ThreadId,
+  type MessageId,
+} from "@t3tools/contracts";
+import {
+  createAssistantTextSelector,
+  type AssistantTextSelector,
+} from "@t3tools/shared/assistantCitations";
+import type { PassageAction } from "../../native/SelectableMarkdownText.types";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import * as Dialog from "../../components/ui/Dialog";
+import { uuidv4 } from "../../lib/uuid";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
@@ -12,7 +26,7 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -94,13 +108,42 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
+type HtmlSelection = { action: PassageAction; selector: AssistantTextSelector };
+export type HtmlSelectionMenu = {
+  actions: readonly PassageAction[];
+  select: (selection: HtmlSelection) => void;
+};
+
+// Return a native menu choice only to the mounted row that opened this attachment.
+// The document's postMessage channel has no access to these actions.
+const fullscreenSelections = new Map<string, HtmlSelection | null>();
+export function returnHtmlSelection(key: string, selection: HtmlSelection) {
+  if (fullscreenSelections.get(key) !== null) return false;
+  fullscreenSelections.set(key, selection);
+  return true;
+}
+
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  readonly selectionMenu?: HtmlSelectionMenu | undefined;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
+  const gt = useGT();
+  const labels = {
+    cite: gt({ context: "verb, quote selected text" })`Cite`,
+    pin: gt`Pin passage`,
+    sideChat: gt`Ask in side chat`,
+  };
+  const menu = props.selectionMenu;
+  const menuItems = menu?.actions.length
+    ? [
+        { key: "copyText", label: gt`Copy` },
+        ...menu.actions.map((key) => ({ key, label: labels[key] })),
+      ]
+    : undefined;
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
@@ -146,6 +189,25 @@ export function HtmlRenderWebView(props: {
         ref={webView}
         source={source}
         accessibilityLabel={props.title}
+        {...(menuItems ? { menuItems } : {})}
+        onCustomMenuSelection={({ nativeEvent: { key, selectedText } }) => {
+          if (!menu || !selectedText?.trim()) return;
+          if (key === "copyText") {
+            copyTextWithHaptic(selectedText);
+            return;
+          }
+          const action = menu.actions.find((value) => value === key);
+          if (!action) return;
+          if (selectedText.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+            Dialog.alert(
+              gt`Quote is too long`,
+              gt`Select up to ${{ max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString() }} characters to cite.`,
+            );
+            return;
+          }
+          const selector = createAssistantTextSelector(selectedText, 0, selectedText.length);
+          if (selector) menu.select({ action, selector });
+        }}
         style={{ flex: 1, backgroundColor: "transparent" }}
         allowsInlineMediaPlayback
         contentInsetAdjustmentBehavior={props.nested ? "never" : "automatic"}
@@ -205,12 +267,42 @@ export function ThreadHtmlRender(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
+  readonly messageId: MessageId;
+  readonly selectionActions?:
+    | Partial<Record<PassageAction, (citation: AssistantCitation) => void>>
+    | undefined;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
+  const actions = (["cite", "sideChat", "pin"] as const).filter(
+    (action) => props.selectionActions?.[action],
+  );
+  const select = ({ action, selector }: HtmlSelection) => {
+    props.selectionActions?.[action]?.({
+      version: 1,
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      messageId: props.messageId,
+      ...selector,
+    });
+  };
+  const [selectionKey] = useState(uuidv4);
+  const onReturn = useEffectEvent(select);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- deliver once after the full-screen attachment returns focus, with current composer permissions.
+  useEffect(() => {
+    const unsubscribe = navigation.addListener("focus", () => {
+      const result = fullscreenSelections.get(selectionKey);
+      fullscreenSelections.delete(selectionKey);
+      if (result) onReturn(result);
+    });
+    return () => {
+      unsubscribe();
+      fullscreenSelections.delete(selectionKey);
+    };
+  }, [navigation, selectionKey]);
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
   const resource = {
@@ -250,7 +342,8 @@ export function ThreadHtmlRender(props: {
             accessibilityLabel={gt`Open ${{ title }}`}
             hitSlop={8}
             className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
-            onPress={() =>
+            onPress={() => {
+              fullscreenSelections.set(selectionKey, null);
               navigation.navigate("ThreadAttachment", {
                 environmentId: String(props.environmentId),
                 threadId: String(props.threadId),
@@ -259,8 +352,9 @@ export function ThreadHtmlRender(props: {
                 mimeType: "text/html",
                 sizeBytes: "0",
                 htmlRender: "1",
-              })
-            }
+                htmlSelection: { key: selectionKey, actions },
+              });
+            }}
           >
             <SymbolView
               name="arrow.up.left.and.arrow.down.right"
@@ -278,6 +372,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            selectionMenu={{ actions, select }}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

@@ -1,3 +1,4 @@
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -31,6 +32,17 @@ export function ToolCallsAppearanceSection() {
 
   return (
     <View className="gap-3">
+      <SettingsSection title={gt`Reading`}>
+        <SettingsSwitchRow
+          label={gt`Auto-collapse while reading`}
+          subtitle={gt`Collapse finished work, long messages and plans. Tool groups always start collapsed.`}
+          value={
+            AsyncResult.isSuccess(preferences) && preferences.value.autoCollapseTimeline === true
+          }
+          disabled={selected === null}
+          onValueChange={(autoCollapseTimeline) => void savePreferences({ autoCollapseTimeline })}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Tool calls in chat`}>
         {TOOL_CALL_VISIBILITY_OPTIONS.map((option, index) => (
           <ListChoiceRow

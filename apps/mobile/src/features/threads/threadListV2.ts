@@ -1,3 +1,4 @@
+import { groupForProject, type ProjectGroup } from "../../lib/projectGroups";
 import { msg, plural, part as gtPart } from "gt-react-native";
 import {
   canSnooze,
@@ -19,17 +20,19 @@ import {
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  buildProjectFolderSections,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
   partitionThreadList,
+  PROJECT_FOLDER_PREVIEW_COUNT,
   projectFolderListItemsAreEqual,
+  resolveProjectFolderDot,
   resolveThreadListSection,
   searchThreadList,
   spliceProjectFolderListItems,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  type ProjectFolderDot,
   type ThreadListV2ProjectFolder,
   type ThreadListV2ProjectFolderListItem,
   type ThreadListV2ProjectFolderMoreListItem,
@@ -49,7 +52,13 @@ import {
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { isGroupedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
-import { arrangeGroupedThreads } from "@t3tools/shared/threadGrouping";
+import {
+  arrangeGroupedThreads,
+  arrangeNamedThreadGroups,
+  partitionCrossFolderThreadGroups,
+  sliceNamedThreadGroupBlocks,
+  type NamedThreadGroup,
+} from "@t3tools/shared/threadGrouping";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -362,9 +371,34 @@ export interface ThreadListV2Item {
   readonly groupDepth?: number;
 }
 
+export type ThreadGroupRow = {
+  readonly type: "v2-thread-group";
+  readonly key: string;
+  readonly group: NamedThreadGroup;
+  readonly count: number;
+  readonly collapsed: boolean;
+  readonly dot: ProjectFolderDot | null;
+  readonly nestedInFolder: boolean;
+};
+
+export interface ThreadGroupRangeEntry {
+  readonly kind: "group";
+  readonly row: ThreadGroupRow;
+  readonly startIndex: number;
+  readonly rowCount: number;
+}
+
+export type ThreadGroupSectionEntry =
+  | { readonly kind: "thread"; readonly itemIndex: number }
+  | ThreadGroupRangeEntry;
+
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
   readonly projectFolders?: ReadonlyArray<ThreadListV2ProjectFolder> | null;
+  readonly crossFolderThreadGroups?: ReadonlyArray<ThreadGroupRangeEntry>;
+  readonly folderThreadGroupBlocks?: ReadonlyMap<string, ReadonlyArray<ThreadGroupSectionEntry>>;
+  readonly flatActiveThreadGroupBlocks?: ReadonlyArray<ThreadGroupSectionEntry>;
+  readonly activeThreadKeys?: ReadonlySet<string>;
   readonly hiddenSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
@@ -428,7 +462,16 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+export type ProjectGroupRow = {
+  readonly type: "v2-project-group";
+  readonly key: string;
+  readonly group: ProjectGroup;
+  readonly count: number;
+};
+
 export type ThreadListV2ListItem =
+  | ProjectGroupRow
+  | ThreadGroupRow
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
   | ThreadListV2ProjectFolderListItem
@@ -443,6 +486,8 @@ export function isThreadListV2ListItem(value: {
   return (
     value.type === "v2-thread" ||
     value.type === "v2-pending" ||
+    value.type === "v2-project-group" ||
+    value.type === "v2-thread-group" ||
     value.type === "v2-project-folder" ||
     value.type === "v2-project-folder-more" ||
     value.type === "v2-working-shelf" ||
@@ -483,6 +528,21 @@ export function threadListV2ListItemsAreEqual(
         previous.pendingTask === item.pendingTask &&
         previous.showPendingDivider === item.showPendingDivider &&
         previous.showTrailingDivider === item.showTrailingDivider
+      );
+    case "v2-project-group":
+      return (
+        previous.type === item.type &&
+        previous.group === item.group &&
+        previous.count === item.count
+      );
+    case "v2-thread-group":
+      return (
+        previous.type === item.type &&
+        previous.group === item.group &&
+        previous.count === item.count &&
+        previous.collapsed === item.collapsed &&
+        previous.dot === item.dot &&
+        previous.nestedInFolder === item.nestedInFolder
       );
     case "v2-project-folder":
     case "v2-project-folder-more":
@@ -534,7 +594,50 @@ function resolveThreadListV2ItemTimeLabel(
   );
 }
 
+// Keep the original thread slices, including "show more" and nested conversations,
+// together with their folder. Never move pinned rows or the snoozed/settled shelves.
+function groupFolderRows(
+  rows: ThreadListV2ListItem[],
+  groups: readonly ProjectGroup[],
+  selectedFolder: string | undefined,
+) {
+  if (!groups.length) return rows;
+  const result: ThreadListV2ListItem[] = [];
+  const buckets = new Map(
+    groups.map((group) => [group, { count: 0, rows: [] as ThreadListV2ListItem[] }]),
+  );
+  const ungrouped: ThreadListV2ListItem[] = [];
+  let destination: ThreadListV2ListItem[] | undefined = result;
+  for (const row of rows) {
+    if (row.type === "v2-project-folder") {
+      const group = groupForProject(groups, row.folderKey);
+      const bucket = group && buckets.get(group);
+      if (bucket) bucket.count++;
+      destination =
+        group?.collapsed && selectedFolder !== row.folderKey
+          ? undefined
+          : (bucket?.rows ?? ungrouped);
+    }
+    destination?.push(row);
+  }
+  for (const [group, bucket] of buckets) {
+    if (bucket.count === 0) continue;
+    result.push(
+      { type: "v2-project-group", key: `v2-project-group:${group.id}`, group, count: bucket.count },
+      ...bucket.rows,
+    );
+  }
+  return result.concat(ungrouped);
+}
+
 export function buildThreadListV2ListItems(input: {
+  readonly namedGroups?: readonly ProjectGroup[] | undefined;
+  readonly crossFolderThreadGroups?: ReadonlyArray<ThreadGroupRangeEntry> | undefined;
+  readonly folderThreadGroupBlocks?:
+    | ReadonlyMap<string, ReadonlyArray<ThreadGroupSectionEntry>>
+    | undefined;
+  readonly flatActiveThreadGroupBlocks?: ReadonlyArray<ThreadGroupSectionEntry> | undefined;
+  readonly selectedThreadKey?: string | null;
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly projectFolders?: ThreadListV2Layout["projectFolders"];
@@ -629,11 +732,88 @@ export function buildThreadListV2ListItems(input: {
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
+  const emitRangeEntries = (entries: ReadonlyArray<ThreadGroupSectionEntry>) => {
+    const rows: ThreadListV2ListItem[] = [];
+    for (const entry of entries) {
+      if (entry.kind === "thread") {
+        const threadItem = threadItems[entry.itemIndex];
+        if (threadItem) rows.push(threadItem);
+        continue;
+      }
+      rows.push(entry.row);
+      rows.push(...threadItems.slice(entry.startIndex, entry.startIndex + entry.rowCount));
+    }
+    return rows;
+  };
+  const crossFolderRows = input.crossFolderThreadGroups ?? [];
+  const folderBlocks = input.folderThreadGroupBlocks;
+  const pinnedEnd =
+    crossFolderRows[0]?.startIndex ??
+    input.projectFolders?.[0]?.startIndex ??
+    (input.flatActiveThreadGroupBlocks && input.flatActiveThreadGroupBlocks.length > 0
+      ? ((input.flatActiveThreadGroupBlocks[0]?.kind === "thread"
+          ? input.flatActiveThreadGroupBlocks[0].itemIndex
+          : input.flatActiveThreadGroupBlocks[0]?.startIndex) ?? activeEnd)
+      : activeEnd);
+  const preFolderItems: ThreadListV2ListItem[] = [
+    ...threadItems.slice(0, pinnedEnd),
+    ...crossFolderRows.flatMap((entry) => [
+      entry.row,
+      ...threadItems.slice(entry.startIndex, entry.startIndex + entry.rowCount),
+    ]),
+  ];
+  const spliceFoldersWithThreadGroups = (folders: ReadonlyArray<ThreadListV2ProjectFolder>) => {
+    if (!folderBlocks || folderBlocks.size === 0) {
+      return spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
+        folders[0]?.startIndex ?? activeEnd,
+      );
+    }
+    const out: ThreadListV2ListItem[] = [];
+    for (const folder of folders) {
+      out.push({
+        type: "v2-project-folder",
+        key: `v2-project-folder:${folder.key}`,
+        folderKey: folder.key,
+        collapsed: folder.collapsed,
+        hiddenCount: folder.hiddenCount,
+        dot: folder.dot,
+        disabled: shelfDisabled,
+      });
+      const blocks = folderBlocks.get(folder.key);
+      if (blocks) {
+        out.push(...emitRangeEntries(blocks));
+      } else {
+        out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
+      }
+      if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
+        out.push({
+          type: "v2-project-folder-more",
+          key: `v2-project-folder-more:${folder.key}`,
+          folderKey: folder.key,
+          hiddenCount: folder.collapsed ? 0 : folder.hiddenCount,
+        });
+      }
+    }
+    return out;
+  };
   const result: ThreadListV2ListItem[] = [
     ...pendingItems,
     ...(input.projectFolders != null
-      ? spliceProjectFolderListItems(threadItems, activeEnd, input.projectFolders, shelfDisabled)
-      : threadItems.slice(0, activeEnd)),
+      ? [
+          ...preFolderItems,
+          ...groupFolderRows(
+            spliceFoldersWithThreadGroups(input.projectFolders),
+            input.namedGroups ?? [],
+            input.selectedThreadKey
+              ? input.projectFolders.find((folder) =>
+                  folder.threadKeys.includes(input.selectedThreadKey!),
+                )?.key
+              : undefined,
+          ),
+        ]
+      : input.flatActiveThreadGroupBlocks && input.flatActiveThreadGroupBlocks.length > 0
+        ? [...preFolderItems, ...emitRangeEntries(input.flatActiveThreadGroupBlocks)]
+        : threadItems.slice(0, activeEnd)),
   ];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
@@ -717,6 +897,8 @@ export function buildThreadListV2Items(input: {
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  readonly threadGroups?: readonly NamedThreadGroup[] | undefined;
+  readonly collapsedThreadGroupIds?: ReadonlySet<string> | undefined;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
   readonly snoozedShelfExpanded?: boolean;
@@ -794,6 +976,7 @@ export function buildThreadListV2Items(input: {
     const snoozedThreads = new Set(partition.snoozedThreads);
     const pinnedThreads = new Set(partition.pinnedThreads);
     const results = [...titleMatches, ...contentMatches];
+    const activeThreadKeys = new Set(partition.activeThreads.map(threadShellKey));
     return {
       items: results.map((thread, index) => ({
         thread,
@@ -813,6 +996,7 @@ export function buildThreadListV2Items(input: {
       settledShelfHeaderIndex: null,
       nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
       contentOnlyThreadKeys,
+      activeThreadKeys,
     };
   }
 
@@ -834,6 +1018,9 @@ export function buildThreadListV2Items(input: {
           groupDepthByKey,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
+  const threadGroups = input.threadGroups ?? [];
+  const collapsedThreadGroupIds = input.collapsedThreadGroupIds ?? new Set<string>();
+  const activeThreadKeys = new Set(orderedActive.map(threadShellKey));
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
     snoozedThreads: partition.snoozedThreads,
@@ -860,32 +1047,194 @@ export function buildThreadListV2Items(input: {
       groupDepth: groupDepthOf(thread),
     });
   }
-  const builtFolders =
-    projectFolders === null
-      ? null
-      : buildProjectFolderSections({
-          projectFolders,
-          activeThreads: orderedActive,
-          startIndex: items.length,
-          selectedThreadKey,
-          orderFolder: (folderKey, threads) =>
-            nestGroupedThreads(
-              projectFolders.arrangedKeys?.has(folderKey)
-                ? sortActiveThreadsByOrderKey(threads)
-                : threads,
-              groupDepthByKey,
-            ),
-        });
-  for (const thread of builtFolders ? builtFolders.visibleThreads : orderedActive) {
-    items.push({
-      thread,
-      variant: builtFolders ? "folder" : "card",
-      snoozed: false,
-      pinned: false,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-      groupDepth: groupDepthOf(thread),
+  const crossFolderThreadGroups: ThreadGroupRangeEntry[] = [];
+  const folderThreadGroupBlocks = new Map<string, ThreadGroupSectionEntry[]>();
+  let flatActiveThreadGroupBlocks: ThreadGroupSectionEntry[] = [];
+  let builtProjectFolders: ThreadListV2ProjectFolder[] | null = null;
+  const makeThreadGroupRow = (
+    group: NamedThreadGroup,
+    members: ReadonlyArray<EnvironmentThreadShell>,
+    collapsed: boolean,
+    nestedInFolder: boolean,
+  ): ThreadGroupRow => ({
+    type: "v2-thread-group",
+    key: `v2-thread-group:${group.id}`,
+    group,
+    count: members.length,
+    collapsed,
+    dot: collapsed ? resolveProjectFolderDot(members) : null,
+    nestedInFolder,
+  });
+
+  if (projectFolders !== null) {
+    const folderKeyByProjectRef = new Map<string, string>();
+    for (const group of projectFolders.groups) {
+      for (const ref of group.memberProjectRefs) {
+        folderKeyByProjectRef.set(`${ref.environmentId}:${ref.projectId}`, group.key);
+      }
+    }
+    const crossPartition = partitionCrossFolderThreadGroups({
+      threads: orderedActive,
+      keyOf: threadShellKey,
+      folderKeyOf: (thread) =>
+        folderKeyByProjectRef.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+      groups: threadGroups,
+      collapsedGroupIds: collapsedThreadGroupIds,
+      routeThreadKey: selectedThreadKey,
     });
+    for (const block of crossPartition.crossFolderBlocks) {
+      const startIndex = items.length;
+      for (const thread of block.visibleThreads) {
+        items.push({
+          thread,
+          variant: "card",
+          snoozed: false,
+          pinned: false,
+          wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+          isLast: false,
+          groupDepth: groupDepthOf(thread) + 1,
+        });
+      }
+      crossFolderThreadGroups.push({
+        kind: "group",
+        row: makeThreadGroupRow(block.group, block.threads, block.collapsed, false),
+        startIndex,
+        rowCount: block.visibleThreads.length,
+      });
+    }
+    const groupIndexByProject = new Map<string, number>();
+    projectFolders.groups.forEach((group, index) => {
+      for (const ref of group.memberProjectRefs) {
+        groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
+      }
+    });
+    const buckets = projectFolders.groups.map((): EnvironmentThreadShell[] => []);
+    for (const thread of crossPartition.remainingThreads) {
+      const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
+      if (idx !== undefined) buckets[idx]!.push(thread);
+    }
+    builtProjectFolders = [];
+    for (let index = 0; index < projectFolders.groups.length; index += 1) {
+      const group = projectFolders.groups[index]!;
+      const ordered = nestGroupedThreads(
+        projectFolders.arrangedKeys?.has(group.key)
+          ? sortActiveThreadsByOrderKey(buckets[index]!)
+          : buckets[index]!,
+        groupDepthByKey,
+      );
+      if (ordered.length === 0 && !group.keepEmpty) continue;
+      const collapsed = projectFolders.collapsedKeys.has(group.key);
+      const showAll = !collapsed && projectFolders.showAllKeys.has(group.key);
+      const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
+      const groupedBlocks = arrangeNamedThreadGroups({
+        threads: ordered,
+        keyOf: threadShellKey,
+        groups: threadGroups,
+        collapsedGroupIds: collapsedThreadGroupIds,
+        routeThreadKey: selectedThreadKey,
+      });
+      const sliced = sliceNamedThreadGroupBlocks({
+        blocks: groupedBlocks,
+        keyOf: threadShellKey,
+        folderCollapsed: collapsed,
+        showAll,
+        previewCount,
+        routeThreadKey: selectedThreadKey,
+      });
+      const folderStartIndex = items.length;
+      const hasFolderGroup = sliced.shownBlocks.some((block) => block.kind === "group");
+      const sectionEntries: ThreadGroupSectionEntry[] = [];
+      for (const block of sliced.shownBlocks) {
+        if (block.kind === "thread") {
+          const itemIndex = items.length;
+          items.push({
+            thread: block.thread,
+            variant: "folder",
+            snoozed: false,
+            pinned: false,
+            wokeAt: resolveThreadListV2WokeAt(block.thread, { now }),
+            isLast: false,
+            groupDepth: groupDepthOf(block.thread),
+          });
+          if (hasFolderGroup) sectionEntries.push({ kind: "thread", itemIndex });
+          continue;
+        }
+        const startIndex = items.length;
+        for (const thread of block.visibleThreads) {
+          items.push({
+            thread,
+            variant: "folder",
+            snoozed: false,
+            pinned: false,
+            wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+            isLast: false,
+            groupDepth: groupDepthOf(thread) + 1,
+          });
+        }
+        sectionEntries.push({
+          kind: "group",
+          row: makeThreadGroupRow(block.group, block.threads, block.collapsed, true),
+          startIndex,
+          rowCount: block.visibleThreads.length,
+        });
+      }
+      if (hasFolderGroup) folderThreadGroupBlocks.set(group.key, sectionEntries);
+      builtProjectFolders.push({
+        key: group.key,
+        collapsed,
+        startIndex: folderStartIndex,
+        rowCount: sliced.visibleThreads.length,
+        hiddenCount: sliced.hiddenThreads.length,
+        dot: resolveProjectFolderDot(sliced.hiddenThreads),
+        canShowLess: sliced.canShowLess,
+        threadKeys: sliced.allThreads.map(threadShellKey),
+      });
+    }
+  } else {
+    const flatBlocks = arrangeNamedThreadGroups({
+      threads: orderedActive,
+      keyOf: threadShellKey,
+      groups: threadGroups,
+      collapsedGroupIds: collapsedThreadGroupIds,
+      routeThreadKey: selectedThreadKey,
+    });
+    const hasFlatGroup = flatBlocks.some((block) => block.kind === "group");
+    const entries: ThreadGroupSectionEntry[] = [];
+    for (const block of flatBlocks) {
+      if (block.kind === "thread") {
+        const itemIndex = items.length;
+        items.push({
+          thread: block.thread,
+          variant: "card",
+          snoozed: false,
+          pinned: false,
+          wokeAt: resolveThreadListV2WokeAt(block.thread, { now }),
+          isLast: false,
+          groupDepth: groupDepthOf(block.thread),
+        });
+        if (hasFlatGroup) entries.push({ kind: "thread", itemIndex });
+        continue;
+      }
+      const startIndex = items.length;
+      for (const thread of block.visibleThreads) {
+        items.push({
+          thread,
+          variant: "card",
+          snoozed: false,
+          pinned: false,
+          wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+          isLast: false,
+          groupDepth: groupDepthOf(thread) + 1,
+        });
+      }
+      entries.push({
+        kind: "group",
+        row: makeThreadGroupRow(block.group, block.threads, block.collapsed, false),
+        startIndex,
+        rowCount: block.visibleThreads.length,
+      });
+    }
+    if (hasFlatGroup) flatActiveThreadGroupBlocks = entries;
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   for (const thread of nestGroupedThreads(shelves.visibleWorkingThreads, groupDepthByKey)) {
@@ -929,7 +1278,11 @@ export function buildThreadListV2Items(input: {
   }
   return {
     items,
-    projectFolders: builtFolders?.folders ?? null,
+    projectFolders: builtProjectFolders,
+    crossFolderThreadGroups,
+    folderThreadGroupBlocks,
+    flatActiveThreadGroupBlocks,
+    activeThreadKeys,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,

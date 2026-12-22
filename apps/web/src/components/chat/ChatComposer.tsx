@@ -2825,6 +2825,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const {
     stashQueue,
+    moveStashEntry,
     isStashMenuOpen,
     closeStashMenu,
     stashPulseKey,
@@ -4445,6 +4446,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerStashMenu
                     composerFormRef={composerFormRef}
                     entries={stashQueue}
+                    onMove={moveStashEntry}
                     stashShortcutLabel={shortcutLabelForCommand(keybindings, "composer.stash", {
                       context: {
                         terminalFocus: false,

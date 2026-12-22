@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { ThreadPinsSheet } from "./ThreadPinsSheet";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
@@ -86,7 +89,21 @@ export function ThreadHeader(props: {
     });
   }
   const thread = props.thread ?? null;
+  const [pinsFor, setPinsFor] = useState<EnvironmentThreadShell | null>(null);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const pins = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.threadPins?.filter(
+        (pin) => pin.environmentId === thread?.environmentId && pin.threadId === thread.id,
+      ) ?? [])
+    : [];
   if (thread !== null && !props.draft) {
+    if (pins.length)
+      actions.unshift({
+        accessibilityLabel: gt`Pinned passages (${{ count: pins.length }})`,
+        icon: "pin",
+        separateBackground: false,
+        onPress: () => setPinsFor(thread),
+      });
     const settled = thread.settledOverride === "settled";
     actions.push({
       accessibilityLabel: settled
@@ -107,23 +124,31 @@ export function ThreadHeader(props: {
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle}
-      onBackToList={goBack}
-      onCompose={props.draft ? undefined : startNewTask}
-      backInSplitView={
-        props.onReturnToThread
-          ? {
-              accessibilityLabel: gt`Return to chat`,
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      actions={actions}
-      menus={menus}
-      hideBottomBorder
-    />
+    <>
+      <AppBar
+        title={props.title}
+        subtitle={props.subtitle}
+        onBackToList={goBack}
+        onCompose={props.draft ? undefined : startNewTask}
+        backInSplitView={
+          props.onReturnToThread
+            ? {
+                accessibilityLabel: gt`Return to chat`,
+                icon: "chevron.left",
+                onPress: props.onReturnToThread,
+              }
+            : undefined
+        }
+        actions={actions}
+        menus={menus}
+        hideBottomBorder
+      />
+      {pins.length > 0 &&
+      pinsFor &&
+      pinsFor.id === thread?.id &&
+      pinsFor.environmentId === thread.environmentId ? (
+        <ThreadPinsSheet pins={pins} onClose={() => setPinsFor(null)} />
+      ) : null}
+    </>
   );
 }

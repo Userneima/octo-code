@@ -151,6 +151,8 @@ export const SidebarChildThreadsLine = memo(function SidebarChildThreadsLine(pro
 export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: {
   thread: EnvironmentThreadShell;
   parentKey: string;
+  canDetach: boolean;
+  onChildDrag: (thread: EnvironmentThreadShell | null) => void;
   isActive: boolean;
   timestampFormat: TimestampFormat;
   onActivate: (threadRef: ScopedThreadRef) => void;
@@ -239,6 +241,13 @@ export const SidebarChildThreadRow = memo(function SidebarChildThreadRow(props: 
         type="button"
         data-testid="sidebar-child-thread"
         data-sidebar-row={threadKey}
+        draggable={props.canDetach && canOperateThread && !swipePrimaryDisabled}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-t3-independent-thread", threadKey);
+          props.onChildDrag(thread);
+        }}
+        onDragEnd={() => props.onChildDrag(null)}
         data-sidebar-parent={props.parentKey}
         aria-current={props.isActive ? "page" : undefined}
         onClick={(event) => swipe.handleRowClick(event, () => props.onActivate(threadRef))}

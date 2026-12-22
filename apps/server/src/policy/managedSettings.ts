@@ -29,6 +29,8 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
   // Fork: browsers' own UI settings; a policy has no business pinning a sidebar or a language.
   "clientSettings",
+  // Fork: user-made sidebar thread groups; policies do not manage personal list grouping.
+  "sidebarThreadGroups",
 ]);
 
 /**

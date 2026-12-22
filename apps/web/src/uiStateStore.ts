@@ -1,5 +1,11 @@
 import { Debouncer } from "@tanstack/react-pacer";
 import { PullRequestMergeMethod } from "@t3tools/contracts";
+import {
+  editNamedThreadGroups,
+  type NamedThreadGroup,
+  type NamedThreadGroupEdit,
+  sanitizeNamedThreadGroups,
+} from "@t3tools/shared/threadGrouping";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
@@ -32,6 +38,8 @@ export interface PersistedUiState {
   arrangedFolderKeys?: string[];
   threadChildrenExpandedById?: Record<string, boolean>;
   projectGroups?: unknown;
+  threadGroups?: unknown;
+  collapsedThreadGroupIds?: readonly string[];
 }
 
 export interface UiProjectState {
@@ -53,6 +61,11 @@ export interface SidebarProjectGroup {
 
 export interface UiProjectGroupState {
   projectGroups: readonly SidebarProjectGroup[];
+}
+
+export interface UiThreadGroupState {
+  threadGroups: readonly NamedThreadGroup[];
+  collapsedThreadGroupIds: readonly string[];
 }
 
 export interface UiThreadChildrenState {
@@ -79,7 +92,8 @@ export interface UiState
     UiEndpointState,
     UiPullRequestState,
     UiThreadChildrenState,
-    UiProjectGroupState {}
+    UiProjectGroupState,
+    UiThreadGroupState {}
 
 const initialState: UiState = {
   projectExpandedById: {},
@@ -88,6 +102,8 @@ const initialState: UiState = {
   arrangedFolderKeys: [],
   threadChildrenExpandedById: {},
   projectGroups: [],
+  threadGroups: [],
+  collapsedThreadGroupIds: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -195,6 +211,8 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     arrangedFolderKeys: sanitizeStringArray(parsed.arrangedFolderKeys),
     threadChildrenExpandedById: sanitizeBooleanRecord(parsed.threadChildrenExpandedById),
     projectGroups: sanitizeProjectGroups(parsed.projectGroups),
+    threadGroups: sanitizeNamedThreadGroups(parsed.threadGroups),
+    collapsedThreadGroupIds: sanitizeStringArray(parsed.collapsedThreadGroupIds),
   };
 }
 
@@ -242,6 +260,8 @@ export function persistState(state: UiState): void {
         arrangedFolderKeys: state.arrangedFolderKeys,
         threadChildrenExpandedById: state.threadChildrenExpandedById,
         projectGroups: state.projectGroups,
+        threadGroups: state.threadGroups,
+        collapsedThreadGroupIds: state.collapsedThreadGroupIds,
       } satisfies PersistedUiState),
     );
     if (!legacyKeysCleanedUp) {
@@ -507,6 +527,58 @@ export function setProjectGroupCollapsed(
   };
 }
 
+function pruneCollapsedThreadGroupIds(
+  groups: readonly NamedThreadGroup[],
+  collapsedIds: readonly string[],
+): string[] {
+  const validIds = new Set(groups.map((group) => group.id));
+  return collapsedIds.filter((id) => validIds.has(id));
+}
+
+export function setThreadGroups(state: UiState, groups: readonly NamedThreadGroup[]): UiState {
+  const threadGroups = sanitizeNamedThreadGroups(groups);
+  return {
+    ...state,
+    threadGroups,
+    collapsedThreadGroupIds: pruneCollapsedThreadGroupIds(
+      threadGroups,
+      state.collapsedThreadGroupIds,
+    ),
+  };
+}
+
+export function applyThreadGroupEdit(state: UiState, edit: NamedThreadGroupEdit): UiState {
+  const threadGroups = editNamedThreadGroups(state.threadGroups, edit);
+  const autoExpandId = edit.type === "create" || edit.type === "add" ? edit.id : null;
+  const collapsedThreadGroupIds = pruneCollapsedThreadGroupIds(
+    threadGroups,
+    autoExpandId === null
+      ? state.collapsedThreadGroupIds
+      : state.collapsedThreadGroupIds.filter((id) => id !== autoExpandId),
+  );
+  return { ...state, threadGroups, collapsedThreadGroupIds };
+}
+
+export function setThreadGroupCollapsed(
+  state: UiState,
+  groupId: string,
+  collapsed: boolean,
+): UiState {
+  if (!state.threadGroups.some((group) => group.id === groupId)) return state;
+  const isCollapsed = state.collapsedThreadGroupIds.includes(groupId);
+  if (isCollapsed === collapsed) return state;
+  return {
+    ...state,
+    collapsedThreadGroupIds: collapsed
+      ? [...state.collapsedThreadGroupIds, groupId]
+      : state.collapsedThreadGroupIds.filter((id) => id !== groupId),
+  };
+}
+
+export function toggleThreadGroupCollapsed(state: UiState, groupId: string): UiState {
+  return setThreadGroupCollapsed(state, groupId, !state.collapsedThreadGroupIds.includes(groupId));
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
@@ -528,6 +600,10 @@ interface UiStateStore extends UiState {
   deleteProjectGroup: (groupId: string) => void;
   moveProjectToGroup: (projectKey: string, groupId: string | null) => void;
   setProjectGroupCollapsed: (groupId: string, collapsed: boolean) => void;
+  setThreadGroups: (groups: readonly NamedThreadGroup[]) => void;
+  applyThreadGroupEdit: (edit: NamedThreadGroupEdit) => void;
+  setThreadGroupCollapsed: (groupId: string, collapsed: boolean) => void;
+  toggleThreadGroupCollapsed: (groupId: string) => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -560,6 +636,12 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => moveProjectToGroup(state, projectKey, groupId)),
   setProjectGroupCollapsed: (groupId, collapsed) =>
     set((state) => setProjectGroupCollapsed(state, groupId, collapsed)),
+  setThreadGroups: (groups) => set((state) => setThreadGroups(state, groups)),
+  applyThreadGroupEdit: (edit) => set((state) => applyThreadGroupEdit(state, edit)),
+  setThreadGroupCollapsed: (groupId, collapsed) =>
+    set((state) => setThreadGroupCollapsed(state, groupId, collapsed)),
+  toggleThreadGroupCollapsed: (groupId) =>
+    set((state) => toggleThreadGroupCollapsed(state, groupId)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

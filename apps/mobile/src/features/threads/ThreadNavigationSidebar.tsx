@@ -1,3 +1,4 @@
+import { threadGroupEnvironmentId } from "@t3tools/shared/threadGrouping";
 import { AgentShelf } from "../home/AgentShelf";
 import { folderAwareMove } from "./folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
@@ -85,6 +86,8 @@ import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import { useThreadRowLayout } from "./thread-row-layout";
 import {
+  ProjectGroupHeader,
+  ThreadGroupHeader,
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
@@ -328,6 +331,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     setProjectFolderArranged,
     projectFolderOrder,
     projectFoldersByActivity,
+    namedGroups,
+    threadGroups,
+    collapsedThreadGroupIds,
+    canEditThreadGroupEnvironment,
+    editThreadGroups,
+    toggleThreadGroupCollapsed,
     setProjectFolderOrder,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -374,6 +383,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
+    visibleFolderOrder,
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
@@ -400,6 +410,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    namedGroups,
+    threadGroups,
+    collapsedThreadGroupIds,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -427,6 +440,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       queuedThreadKeys,
       actions: threadListActions,
       onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+      threadGroups,
+      activeThreadKeys: threadListV2Layout.activeThreadKeys,
+      canEditThreadGroupEnvironment,
+      onEditThreadGroups: editThreadGroups,
     });
   const baseListItems: readonly Exclude<SidebarListItem, ThreadListV2ShelfSpacerItem>[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -521,11 +538,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const listExtraData = {
     snoozeMenuLocale,
     activeNewTask,
+    openChildKey: props.selectedThreadKey,
     selectedThreadKey: selectedThreadKey ?? "",
     selectionMode,
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    visibleFolderOrder,
+    projectFolderOrder,
+    projectFoldersByActivity,
+    namedGroups,
+    threadGroups,
+    canEditThreadGroupEnvironment,
+    activeThreadKeys: threadListV2Layout.activeThreadKeys,
     projectByKey,
     projectIconFallbacksByKey,
     projectTitleByProjectKey,
@@ -602,6 +627,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
           <ThreadListV2Row
+            openChildKey={
+              !activeNewTask && threadKey === selectedThreadKey
+                ? (props.selectedThreadKey ?? null)
+                : null
+            }
             rowLayout={rowLayout}
             selectionMode={selectionMode}
             multiSelected={selectedThreadKeys.has(threadKey)}
@@ -680,16 +710,34 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
             onMoveThread={handleMoveThread}
+            namedThreadGroups={threadGroups}
+            canAddToNamedThreadGroup={threadListV2Layout.activeThreadKeys?.has(threadKey) === true}
+            onEditNamedThreadGroups={
+              canEditThreadGroupEnvironment(thread.environmentId) ? editThreadGroups : undefined
+            }
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}
           />
         );
       }
+      case "v2-project-group":
+        return <ProjectGroupHeader item={item} sidebar />;
+      case "v2-thread-group":
+        return (
+          <ThreadGroupHeader
+            item={item}
+            sidebar
+            canEdit={canEditThreadGroupEnvironment(threadGroupEnvironmentId(item.group))}
+            onToggle={toggleThreadGroupCollapsed}
+            onEdit={editThreadGroups}
+          />
+        );
       case "v2-project-folder":
       case "v2-project-folder-more":
         return renderThreadListV2ProjectFolderRow({
           item,
+          namedGroups,
           scopeByKey: folderScopeByKey,
           resolveNewThreadProject: (scope) =>
             resolveNewThreadProject(
@@ -703,6 +751,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onResetFolderOrder: (folderKey) => setProjectFolderArranged(folderKey, false),
           folderOrdering: folderOrderingFor(
             threadListV2Layout.projectFolders?.map((folder) => folder.key) ?? [],
+            item.folderKey,
+            namedGroups,
           ),
           pane: "sidebar",
         });

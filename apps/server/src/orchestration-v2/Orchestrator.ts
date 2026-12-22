@@ -30,6 +30,7 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
+  canMakeThreadIndependent,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isLiveSubagentShell,
@@ -729,6 +730,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unpin":
     case "thread.pin.reorder":
     case "thread.active.reorder":
+    case "thread.make-independent":
     case "thread.lineage-parent.set":
     case "thread.tag.set":
     case "thread.tool-overrides.set":
@@ -2145,12 +2147,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Found by lineage, not the parent's subagent records, which a provider can report after the
    * child. Parents come before their children.
    */
-  const liveDeletionCascadeIds = Effect.fn("Orchestrator.liveDeletionCascadeIds")(function* (
+  const descendantIds = Effect.fn("Orchestrator.descendantIds")(function* (
     threadId: ThreadId,
+    includeForks = false,
   ) {
-    const sideChatIds = yield* liveSideChatIds(threadId);
+    const sideChatIds = includeForks ? [] : yield* liveSideChatIds(threadId);
     const nested = yield* projectionStore
-      .listLiveNestedThreads(threadId)
+      .listLiveNestedThreads(threadId, includeForks)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     const visited = new Set([threadId, ...sideChatIds]);
     const queue = [threadId, ...sideChatIds];
@@ -17404,6 +17407,82 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   type PendingRestartStop = Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">;
 
+  const makeIndependent = Effect.fn("Orchestrator.makeIndependent")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.make-independent" }>,
+    cascadeIds: readonly ThreadId[],
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const threadId = command.threadId;
+    const fail = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const thread = yield* projectionStore.getThread(threadId).pipe(mapDispatchError(command));
+    if (
+      !canMakeThreadIndependent(thread) ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null
+    ) {
+      return yield* fail(
+        "Only an unarchived side chat or app-created child thread can be made independent.",
+      );
+    }
+    // A fork may have arrived while the descendant locks were being acquired.
+    const current = yield* descendantIds(threadId, true);
+    if (current.length !== cascadeIds.length || current.some((id, i) => id !== cascadeIds[i])) {
+      return yield* fail("The thread family changed. Try again.");
+    }
+    const shell = yield* projectionStore.getThreadShell(threadId).pipe(mapDispatchError(command));
+    const { runs } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(mapDispatchError(command));
+    if (
+      !shell ||
+      shell.pendingRuntimeRequest ||
+      shell.activeRunId ||
+      shell.pendingBackgroundTasks?.length ||
+      runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+      (yield* projectionStore
+        .hasPendingDelegatedCompletion(threadId)
+        .pipe(mapDispatchError(command)))
+    ) {
+      return yield* fail(
+        "Wait for the child thread to finish and return its result before making it independent.",
+      );
+    }
+    const now = yield* DateTime.now;
+    const publish = (payload: OrchestrationV2AppThread) =>
+      emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: payload.id,
+        providerInstanceId: payload.providerInstanceId,
+        occurredAt: now,
+        payload,
+      });
+    yield* publish({
+      ...thread,
+      lineage: {
+        rootThreadId: threadId,
+        parentThreadId: null,
+        relationshipToParent: null,
+        groupParentThreadId: null,
+      },
+      settledOverride: null,
+      settledAt: null,
+      unsettledAt: now,
+      updatedAt: now,
+    });
+    for (const id of cascadeIds) {
+      const child = yield* projectionStore.getThread(id).pipe(mapDispatchError(command));
+      yield* publish({ ...child, lineage: { ...child.lineage, rootThreadId: threadId } });
+    }
+  });
+
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
@@ -17436,6 +17515,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
+      case "thread.make-independent":
+        yield* makeIndependent(command, cascadeIds, events);
+        break;
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
         const initialMessage = threadCreateInitialMessage(command);
@@ -18354,6 +18436,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    if (command.type === "thread.make-independent") {
+      // Serialize with parent deletion and side-chat archival. Take ancestors first, as deletion does.
+      return yield* threadDispatch.withLineageLock(
+        threadDispatch.withDeletionLock(
+          Effect.gen(function* () {
+            const parentId = (yield* findThread(command.threadId))?.lineage.parentThreadId;
+            const detach = threadDispatch.withLock(
+              command.threadId,
+              descendantIds(command.threadId, true).pipe(
+                Effect.flatMap((ids) =>
+                  ids.reduceRight(
+                    (locked, id) => threadDispatch.withLock(id, locked),
+                    dispatchWithReceiptEffect(command, ids),
+                  ),
+                ),
+              ),
+            );
+            return yield* parentId && parentId !== command.threadId
+              ? threadDispatch.withLock(parentId, detach)
+              : detach;
+          }),
+        ),
+      );
+    }
     // Grouping reads other threads' chains, so it holds one lock across that read and the commit.
     if (
       command.type === "thread.lineage-parent.set" ||
@@ -18394,7 +18500,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const cascade = threadDispatch.withLock(
         command.threadId,
         (command.type === "thread.delete"
-          ? liveDeletionCascadeIds(command.threadId)
+          ? descendantIds(command.threadId)
           : liveSideChatIds(command.threadId)
         ).pipe(
           Effect.flatMap((cascadeIds) =>
@@ -18993,6 +19099,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             { messageRoles: ["user"] },
           )
           .pipe(mapDispatchError(command));
+        if (child.thread.lineage.parentThreadId !== input.parentThreadId) return;
         const followUpRun = child.runs
           .filter((run) => run.delegatedTaskId === input.taskId)
           .toSorted((a, b) => b.ordinal - a.ordinal)[0];

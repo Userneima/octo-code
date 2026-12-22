@@ -17,6 +17,14 @@ import {
 } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import {
+  namedThreadGroupForKey,
+  singleEnvironmentIdForThreadKeys,
+  threadGroupEnvironmentId,
+  threadKeyEnvironmentId,
+  type NamedThreadGroup,
+  type NamedThreadGroupEdit,
+} from "@t3tools/shared/threadGrouping";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
@@ -31,6 +39,7 @@ import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
 import { useStableCallback } from "../../lib/useStableCallback";
+import { uuidv4 } from "../../lib/uuid";
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import {
   DEFAULT_THREAD_ROW_PERMISSIONS,
@@ -94,6 +103,10 @@ export function useThreadListSelection(input: {
   readonly queuedThreadKeys: ReadonlySet<string>;
   readonly actions: BulkThreadListHandlers;
   readonly onBeforeEnterSelection?: () => void;
+  readonly threadGroups?: readonly NamedThreadGroup[] | undefined;
+  readonly activeThreadKeys?: ReadonlySet<string> | undefined;
+  readonly canEditThreadGroupEnvironment?: ((envId: string | null) => boolean) | undefined;
+  readonly onEditThreadGroups?: ((edit: NamedThreadGroupEdit) => void) | undefined;
 }): {
   readonly selectionMode: boolean;
   readonly selectedThreadKeys: ReadonlySet<string>;
@@ -258,6 +271,55 @@ export function useThreadListSelection(input: {
     input.onSelectionChange((current) => beginThreadSelectionDelete(current));
     input.actions.confirmDeleteThreads(plan.delete, undefined, finishDelete);
   };
+  const threadGroups = input.threadGroups ?? [];
+  const activeSelectedKeys = input.activeThreadKeys
+    ? selectedThreads.map(threadSelectionKey).filter((key) => input.activeThreadKeys!.has(key))
+    : [];
+  const groupedSelectedKeys = selectedThreads
+    .map(threadSelectionKey)
+    .filter((key) => namedThreadGroupForKey(threadGroups, key) !== undefined);
+  const selectedEnvId = singleEnvironmentIdForThreadKeys(activeSelectedKeys);
+  const canCreateOrAdd =
+    Boolean(input.onEditThreadGroups) &&
+    selectedEnvId !== null &&
+    (input.canEditThreadGroupEnvironment?.(selectedEnvId) ?? true);
+  const eligibleGroups = canCreateOrAdd
+    ? threadGroups.filter((group) => threadGroupEnvironmentId(group) === selectedEnvId)
+    : [];
+  const removableGroupedKeys = input.onEditThreadGroups
+    ? groupedSelectedKeys.filter(
+        (key) => input.canEditThreadGroupEnvironment?.(threadKeyEnvironmentId(key)) ?? true,
+      )
+    : [];
+  const handleCreateThreadGroup = (name: string) => {
+    if (!input.onEditThreadGroups || !canCreateOrAdd || name.trim().length === 0) {
+      return;
+    }
+    input.onEditThreadGroups({
+      type: "create",
+      id: uuidv4(),
+      name,
+      threadKeys: activeSelectedKeys,
+    });
+    cancelSelection();
+  };
+  const handleAddToThreadGroup = (groupId: string) => {
+    if (!input.onEditThreadGroups || !canCreateOrAdd) return;
+    input.onEditThreadGroups({
+      type: "add",
+      id: groupId,
+      threadKeys: activeSelectedKeys,
+    });
+    cancelSelection();
+  };
+  const handleRemoveFromThreadGroup = () => {
+    if (!input.onEditThreadGroups || removableGroupedKeys.length === 0) return;
+    input.onEditThreadGroups({
+      type: "remove-threads",
+      threadKeys: removableGroupedKeys,
+    });
+    cancelSelection();
+  };
 
   const selectionBar = selectionMode ? (
     <ThreadListSelectionBar
@@ -268,6 +330,12 @@ export function useThreadListSelection(input: {
       busy={deleting}
       snoozePresets={snoozePresets}
       snoozePresetSettings={snoozePresetSettings}
+      threadGroups={eligibleGroups}
+      activeSelectedCount={canCreateOrAdd ? activeSelectedKeys.length : 0}
+      groupedSelectedCount={removableGroupedKeys.length}
+      onCreateThreadGroup={handleCreateThreadGroup}
+      onAddToThreadGroup={handleAddToThreadGroup}
+      onRemoveFromThreadGroup={handleRemoveFromThreadGroup}
       onCancel={cancelSelection}
       onToggleSelectAll={toggleSelectAll}
       onSettle={handleSettle}
@@ -310,6 +378,12 @@ function ThreadListSelectionBar(props: {
   readonly busy: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly threadGroups: readonly NamedThreadGroup[];
+  readonly activeSelectedCount: number;
+  readonly groupedSelectedCount: number;
+  readonly onCreateThreadGroup: (name: string) => void;
+  readonly onAddToThreadGroup: (groupId: string) => void;
+  readonly onRemoveFromThreadGroup: () => void;
   readonly onCancel: () => void;
   readonly onToggleSelectAll: () => void;
   readonly onSettle: () => void;
@@ -449,6 +523,42 @@ function ThreadListSelectionBar(props: {
     ...(plan.markUnread.length > 0
       ? [{ id: "mark-unread", title: markUnreadLabel, image: "envelope.badge" }]
       : []),
+    ...(props.activeSelectedCount > 0 && props.threadGroups.length === 0
+      ? [{ id: "thread-group:new", title: gt`Set group…`, image: "folder.badge.plus" }]
+      : props.activeSelectedCount > 0 || props.groupedSelectedCount > 0
+        ? [
+            {
+              id: "thread-group",
+              title: gt`Thread group`,
+              image: "folder",
+              subactions: [
+                ...(props.activeSelectedCount > 0
+                  ? [
+                      {
+                        id: "thread-group:new",
+                        title: gt`New group…`,
+                        image: "folder.badge.plus",
+                      },
+                      ...props.threadGroups.map((group) => ({
+                        id: `thread-group:add:${group.id}`,
+                        title: group.name,
+                        image: "folder",
+                      })),
+                    ]
+                  : []),
+                ...(props.groupedSelectedCount > 0
+                  ? [
+                      {
+                        id: "thread-group:remove",
+                        title: gt`Remove from group`,
+                        image: "arrow.uturn.backward",
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ]
+        : []),
     ...(plan.primaryAction !== "archive" && plan.archive.length > 0
       ? [{ id: "archive", title: archiveLabel, image: "archivebox" }]
       : []),
@@ -476,7 +586,19 @@ function ThreadListSelectionBar(props: {
     else if (event === "unpin") props.onUnpin();
     else if (event === "regenerate-title") props.onRegenerateTitles();
     else if (event === "mark-unread") props.onMarkUnread();
-    else if (event === "archive") props.onArchive();
+    else if (event === "thread-group:new") {
+      Dialog.prompt({
+        title: gt`New thread group`,
+        initialValue: "",
+        placeholder: gt`Feature work, Bug triage…`,
+        confirmText: gt`Save`,
+        onConfirm: (value) => props.onCreateThreadGroup(value),
+      });
+    } else if (event.startsWith("thread-group:add:")) {
+      props.onAddToThreadGroup(event.slice("thread-group:add:".length));
+    } else if (event === "thread-group:remove") {
+      props.onRemoveFromThreadGroup();
+    } else if (event === "archive") props.onArchive();
     else if (event === "delete") props.onDelete();
     else if (event.startsWith("snooze:")) handleSnoozeEvent(event);
   };

@@ -183,6 +183,10 @@ import { moveQuestionAttachmentsToThread } from "./question-attachment-preparati
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
+  stashComposerPrompt,
+  changeStashedPrompt,
+  visiblePromptStash,
+  transferPromptStash,
   captureComposerDraftInsertion,
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
@@ -347,6 +351,88 @@ function modelReconciliationHarness(
 }
 
 describe("mobile composer drafts", () => {
+  it("keeps stashed text recoverable after a failed write and retries without losing later typing", async () => {
+    const env = EnvironmentId.make("env");
+    const key = "env:one";
+    setComposerDraftText(key, "keep me");
+    await flushComposerDrafts();
+    composerDraftFileMocks.setWriteError(new Error("out of space"));
+    expect(stashComposerPrompt(key, env)).toBe(true);
+    await expect(flushComposerDrafts()).rejects.toMatchObject({ operation: "write" });
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).drafts[key].text).toBe("keep me");
+    composerDraftFileMocks.setWriteError(null);
+    setComposerDraftText(key, "later");
+    await flushComposerDrafts();
+    const { drafts } = decodePersistedComposerState(
+      JSON.parse(composerDraftFileMocks.getDocument()),
+    );
+    expect(visiblePromptStash(drafts, key)[0]?.[1].text).toBe("keep me");
+    expect(drafts[key]?.text).toBe("later");
+  });
+
+  it("keeps local stashes with their thread, including files across a reload and moves", async () => {
+    const env = EnvironmentId.make("env");
+    const a = "env:a";
+    const b = "env:b";
+    const file = {
+      type: "file" as const,
+      id: "notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 10,
+      fileUri: "file:///notes.txt",
+    };
+    setComposerDraftText(a, "review");
+    appendComposerDraftAttachments(a, [file], { appendReference: true });
+    const before = getComposerDraftSnapshot(a);
+    expect(stashComposerPrompt(a, env)).toBe(true);
+    expect(getComposerDraftSnapshot(a).text).toBe("");
+    await flushComposerDrafts();
+    const persisted = decodePersistedComposerState(
+      JSON.parse(composerDraftFileMocks.getDocument()),
+    ).drafts;
+    appAtomRegistry.set(composerDraftsAtom, persisted);
+    const entries = (key: string) =>
+      visiblePromptStash(appAtomRegistry.get(composerDraftsAtom), key);
+    const [id, stored] = entries(a)[0]!;
+    expect(stored.attachments).toEqual([file]);
+    expect(entries(b)).toEqual([]);
+    expect(changeStashedPrompt(id, b, env, "restore")).toBe("missing");
+    expect(changeStashedPrompt(id, a, env, "move")).toBe("ok");
+    expect(entries(b)).toHaveLength(1);
+    expect(changeStashedPrompt(id, "other:b", EnvironmentId.make("other"), "restore")).toBe(
+      "environment",
+    );
+    expect(changeStashedPrompt(id, b, env, "move")).toBe("ok");
+    expect(entries(a)).toEqual([]);
+    setComposerDraftText(b, "keep");
+    expect(changeStashedPrompt(id, b, env, "restore")).toBe("ok");
+    expect(getComposerDraftSnapshot(b)).toMatchObject({
+      text: "keep\n\n" + before.text,
+      attachments: [file],
+      context: before.context,
+    });
+    expect(entries(b)).toEqual([]);
+    await flushComposerDrafts();
+  });
+
+  it("transfers a new task's stash on send and deletes just the selected entry", async () => {
+    const env = EnvironmentId.make("env");
+    const key = createNewTaskDraft({ environmentId: env, projectId: ProjectId.make("p") });
+    setComposerDraftText(key, "draft");
+    expect(stashComposerPrompt(key, env)).toBe(true);
+    await flushComposerDrafts();
+    const persisted = decodePersistedComposerState(
+      JSON.parse(composerDraftFileMocks.getDocument()),
+    ).drafts;
+    expect(persisted[key]?.project?.environmentId).toBe(env);
+    transferPromptStash(key, "env:sent");
+    const [id] = visiblePromptStash(appAtomRegistry.get(composerDraftsAtom), "env:sent")[0]!;
+    expect(changeStashedPrompt(id, "env:sent", env, "delete")).toBe("ok");
+    expect(visiblePromptStash(appAtomRegistry.get(composerDraftsAtom), "env:sent")).toEqual([]);
+    await flushComposerDrafts();
+  });
+
   it.each([false])(
     "restores visible file chips from legacy drafts (archived: %s)",
     async (archived) => {

@@ -16,7 +16,8 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { mobilePreferencesAtom } from "../../state/preferences";
+import { updateThreadPins } from "./threadPins";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import {
@@ -334,6 +335,7 @@ export interface ThreadDetailScreenProps {
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
   readonly offersSideChat: boolean;
+  readonly onSideChatDraft?: (draft: string) => void;
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     beforeDispatch?: (
@@ -1036,9 +1038,10 @@ function ThreadDetailBody(
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
   // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const jumpRequest = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
+  const jumpMessageId = jumpRequest?.messageId ?? null;
   const jumpMessageLoaded =
     jumpMessageId !== null &&
     selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId));
@@ -1539,6 +1542,14 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const canStartSideChat =
+    props.offersSideChat &&
+    !props.draftMode &&
+    props.canOperateThread &&
+    props.queuedRunEdit === null &&
+    props.activePendingApproval === null &&
+    props.activePendingUserInput === null;
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const canCiteAssistantText =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1695,6 +1706,10 @@ function ThreadDetailBody(
                 <VideoFrameQuoteContext.Provider value={attachPreviewFile}>
                   <McpServerIconsProvider environmentId={props.environmentId}>
                     <ThreadFeed
+                      autoCollapseTimeline={
+                        AsyncResult.isSuccess(preferences) &&
+                        preferences.value.autoCollapseTimeline === true
+                      }
                       toolCallVisibility={toolCallVisibility}
                       windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                       environmentId={props.environmentId}
@@ -1736,6 +1751,7 @@ function ThreadDetailBody(
                       freeze={freeze}
                       anchorMessageId={anchorMessageId}
                       resumePosition={resumePosition}
+                      jumpToPassage={jumpRequest?.pin ?? null}
                       jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                       onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                       contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
@@ -1756,9 +1772,35 @@ function ThreadDetailBody(
                       onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                       onIsAtEndChange={setIsAtEnd}
                       skills={selectedProviderSkills}
-                      onCiteAssistantText={
-                        canCiteAssistantText ? handleCiteAssistantText : undefined
-                      }
+                      selectionActions={{
+                        ...(canCiteAssistantText ? { cite: handleCiteAssistantText } : {}),
+                        ...(AsyncResult.isSuccess(preferences)
+                          ? {
+                              pin: (pin: AssistantCitation) => {
+                                void savePreferences({
+                                  transform: (current) => ({
+                                    threadPins: updateThreadPins(current.threadPins, pin),
+                                  }),
+                                });
+                              },
+                            }
+                          : {}),
+                        ...(canStartSideChat && props.onSideChatDraft
+                          ? {
+                              sideChat: (citation: AssistantCitation) => {
+                                const draft = serializeAssistantCitation(citation) + " ";
+                                if (!assistantCitationDraftWithinLimit(draft)) {
+                                  Dialog.alert(
+                                    gt`Quote is too long`,
+                                    gt`Select a shorter passage.`,
+                                  );
+                                  return;
+                                }
+                                props.onSideChatDraft?.(draft);
+                              },
+                            }
+                          : {}),
+                      }}
                       onAttachPreviewFile={attachPreviewFile}
                       onUseArtifactTemplate={handleUseArtifactTemplate}
                     />
@@ -2134,14 +2176,7 @@ function ThreadDetailBody(
                               onFreshSession: () => setFreshSessionPending(selectedThreadKey, true),
                             }
                           : {})}
-                        offersSideChat={
-                          props.offersSideChat &&
-                          !props.draftMode &&
-                          props.canOperateThread &&
-                          props.queuedRunEdit === null &&
-                          props.activePendingApproval === null &&
-                          props.activePendingUserInput === null
-                        }
+                        offersSideChat={canStartSideChat}
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}

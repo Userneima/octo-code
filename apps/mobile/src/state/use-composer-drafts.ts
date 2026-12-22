@@ -469,7 +469,14 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
+const StashMetadata = Schema.Struct({
+  environmentId: EnvironmentIdSchema,
+  threadKey: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+});
+
 export interface ComposerDraft {
+  readonly stash?: typeof StashMetadata.Type;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -548,6 +555,7 @@ const PersistedComposerContextSchema = Schema.Struct({
 });
 
 const ComposerDraftSchema = Schema.Struct({
+  stash: Schema.optionalKey(StashMetadata),
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -794,6 +802,7 @@ export function decodePersistedComposerState(value: unknown): {
 } {
   const parsed = decodePersistedComposerDraftsDocument(value);
   const now = new Date().toISOString();
+  const owners = new Set(Object.values(parsed.drafts).map((draft) => draft.stash?.threadKey));
   return {
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
@@ -813,7 +822,10 @@ export function decodePersistedComposerState(value: unknown): {
           ),
         )
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
-        .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
+        .filter(
+          ([key, draft]) =>
+            owners.has(key) || !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0,
+        )
         // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
         .filter(([key]) => !isQueuedEditDraftKey(key)),
     ),
@@ -882,8 +894,9 @@ async function writePersistedComposerState(
   try {
     const file = await getComposerDraftsFile();
     operation = "encode";
+    const owners = new Set(Object.values(drafts).map((draft) => draft.stash?.threadKey));
     const nonEmptyDrafts = Object.fromEntries(
-      Object.entries(drafts).filter(([, draft]) => !isEmptyDraft(draft)),
+      Object.entries(drafts).filter(([key, draft]) => owners.has(key) || !isEmptyDraft(draft)),
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
@@ -1424,6 +1437,106 @@ function updateComposerDrafts(
   }
   appAtomRegistry.set(composerDraftsAtom, next);
   schedulePersistComposerState();
+}
+
+// Keep stashes in the draft document. A single write transfers ownership of local
+// attachments, including across restart and account sign-out, without scheduling uploads.
+export function visiblePromptStash(
+  drafts: Readonly<Record<string, ComposerDraft>>,
+  draftKey: string,
+) {
+  return Object.entries(drafts)
+    .filter(
+      ([, draft]) =>
+        draft.stash && (draft.stash.threadKey === null || draft.stash.threadKey === draftKey),
+    )
+    .sort(([, a], [, b]) => (b.stash?.createdAt ?? "").localeCompare(a.stash?.createdAt ?? ""));
+}
+
+export function stashComposerPrompt(draftKey: string, environmentId: EnvironmentId): boolean {
+  const draft = getComposerDraftSnapshot(draftKey);
+  if (
+    isQueuedEditDraftKey(draftKey) ||
+    draft.stash ||
+    (!draft.text.trim() && !draft.attachments.length) ||
+    appAtomRegistry.get(composerContextImportsAtom)[draftKey]
+  )
+    return false;
+  const { text, context, attachments, ...settings } = draft;
+  const id = `${environmentId}:~stash~${newDraftId()}`;
+  markComposerDraftReset(draftKey);
+  updateComposerDrafts((current) => ({
+    ...withComposerDraft(current, draftKey, { ...settings, text: "", attachments: [] }),
+    [id]: {
+      text,
+      context,
+      attachments,
+      stash: { environmentId, threadKey: draftKey, createdAt: new Date().toISOString() },
+    },
+  }));
+  return true;
+}
+
+export function transferPromptStash(draftKey: string, threadKey: string): void {
+  updateComposerDrafts((drafts) => {
+    let next = drafts;
+    for (const [key, draft] of Object.entries(drafts)) {
+      if (draft.stash?.threadKey !== draftKey) continue;
+      if (next === drafts) next = { ...drafts };
+      next[key] = { ...draft, stash: { ...draft.stash, threadKey } };
+    }
+    return next;
+  });
+}
+
+export function changeStashedPrompt(
+  id: string,
+  draftKey: string,
+  environmentId: EnvironmentId,
+  action: "restore" | "move" | "delete",
+) {
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  const saved = drafts[id];
+  const meta = saved?.stash;
+  if (
+    !saved ||
+    !meta ||
+    isQueuedEditDraftKey(draftKey) ||
+    (meta.threadKey !== null && meta.threadKey !== draftKey)
+  )
+    return "missing";
+  if (action === "delete") {
+    clearComposerDraft(id);
+    return "ok";
+  }
+  if (
+    meta.environmentId !== environmentId &&
+    (saved.attachments.length || saved.context?.records.length)
+  )
+    return "environment";
+  const next = { ...drafts };
+  delete next[id];
+  if (action === "move") {
+    const target =
+      meta.environmentId === environmentId ? id : `${environmentId}:~stash~${newDraftId()}`;
+    next[target] = {
+      ...saved,
+      stash: { ...meta, environmentId, threadKey: meta.threadKey === null ? draftKey : null },
+    };
+    updateComposerDrafts(() => next);
+    return "ok";
+  }
+  const existing = getComposerDraftSnapshot(draftKey);
+  if (
+    existing.attachments.length + saved.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS ||
+    (existing.context?.records.length ?? 0) + (saved.context?.records.length ?? 0) >
+      COMPOSER_CONTEXT_MAX_RECORDS
+  )
+    return "full";
+  const merged = mergeComposerDraftContentState(next, draftKey, saved);
+  markComposerDraftReset(draftKey);
+  updateComposerDrafts(() => merged);
+  return "ok";
 }
 
 export function setStickyComposerModelSelection(modelSelection: ModelSelection): void {
@@ -2245,10 +2358,9 @@ type ComposerDraftUploadSource = Pick<ComposerDraft, "attachments" | "project">;
 type ComposerDraftUploadSources = Readonly<Record<string, ComposerDraftUploadSource>>;
 export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUploadSources =>
   Object.fromEntries(
-    Object.entries(get(composerDraftsAtom)).map(([key, draft]) => [
-      key,
-      { attachments: draft.attachments, project: draft.project },
-    ]),
+    Object.entries(get(composerDraftsAtom))
+      .filter(([, draft]) => !draft.stash)
+      .map(([key, draft]) => [key, { attachments: draft.attachments, project: draft.project }]),
   ),
 ).pipe(
   Atom.withEquality((a: ComposerDraftUploadSources, b: ComposerDraftUploadSources) => {

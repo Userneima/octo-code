@@ -1,3 +1,5 @@
+import type { ScheduledTask } from "@t3tools/contracts";
+import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { msg, plural, part, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -170,4 +172,82 @@ export function formatNextScheduledTaskRun(
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
   });
   return resolve(msg`Next run ${{ date }} at ${{ time }}`);
+}
+
+export const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
+
+// 2024-01-07 was a Sunday, so day index 0 to 6 maps onto Sunday to Saturday.
+export function weekdayLabel(index: number, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
+    Date.UTC(2024, 0, 7 + index),
+  );
+}
+
+export function describeSchedule(
+  task: ScheduledTask,
+  timeZone: string | undefined,
+  resolve: MessageResolver,
+  locale: string,
+): string {
+  if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
+  if (task.schedule.type === "once") {
+    const runAt = new Date(task.schedule.runAt);
+    return resolve(
+      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
+    );
+  }
+  if (task.schedule.type === "interval")
+    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  if (task.schedule.type === "cron")
+    return resolve(msg`Custom rule ${{ rule: task.schedule.expression }}`);
+  const days =
+    task.schedule.calendar === "cn_workdays"
+      ? resolve(msg("China workdays"))
+      : task.schedule.weekdays?.length
+        ? repeatLabel(task.schedule.weekdays, resolve, locale)
+        : resolve(msg("Every day"));
+  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+  const time = formatTime(task.schedule.timeOfDay);
+  return zone === undefined
+    ? resolve(msg`${{ days }} at ${{ time }}`)
+    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
+}
+
+// A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
+export function formatTime(value: string): string {
+  const [hours, minutes] = value.split(":").map(Number);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
+  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  });
+}
+
+export function formatRunAtDate(value: Date): string {
+  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function formatRunAtTime(value: Date): string {
+  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+export function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
+  const days = new Set(weekdays);
+  return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
+}
+
+export function repeatLabel(
+  weekdays: ReadonlyArray<number>,
+  resolve: MessageResolver,
+  locale: string,
+): string {
+  const days = new Set(weekdays);
+  if (days.size === 7) return resolve(msg("Every day"));
+  if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
+  return (
+    DAYS.filter((day) => days.has(day.index))
+      .map((day) => weekdayLabel(day.index, locale))
+      .join(", ") || resolve(msg("Choose days"))
+  );
 }

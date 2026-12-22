@@ -1,9 +1,11 @@
+import "~/index.css";
 import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
+import type { PromptStashEntry } from "../../promptStashStore";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 
 function Composer({
@@ -16,7 +18,7 @@ function Composer({
   initialOpen?: boolean;
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
-  const [entries, setEntries] = useState(
+  const [entries, setEntries] = useState<readonly PromptStashEntry[]>(
     ["first", "second"].map((id) => ({
       id,
       createdAt: "2026-10-01T00:00:00.000Z",
@@ -67,6 +69,15 @@ function Composer({
         <ComposerStashMenu
           composerFormRef={composerFormRef}
           entries={entries}
+          onMove={(entry) =>
+            setEntries((list) =>
+              list.map((item) =>
+                item.id === entry.id
+                  ? { ...item, threadKey: entry.threadKey ? undefined : "thread" }
+                  : item,
+              ),
+            )
+          }
           stashShortcutLabel="Ctrl+S"
           onRestore={(entry) => {
             setDraft(entry.prompt);
@@ -133,4 +144,20 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
 
   await press("{Meta>}{Backspace}{/Meta}");
   await expect.element(stash()).not.toBeInTheDocument();
+});
+
+it("moves old prompts between the global and thread lists and restores only the selected row", async () => {
+  await using _screen = await render(<Composer />);
+  const toggle = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect.element(toggle("Global stash")).toHaveAttribute("aria-pressed", "true");
+  await toggle("Move to this thread").first().click();
+  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
+  await toggle("This thread").click();
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+  await expect.element(stash().getByText("second prompt")).not.toBeInTheDocument();
+  await toggle("Move to global stash").click();
+  await expect.element(stash().getByText("Nothing stashed yet.", { exact: false })).toBeVisible();
+  await toggle("Global stash").click();
+  await stash().getByText("second prompt").click();
+  await expect.element(editor()).toHaveValue("second prompt");
 });

@@ -49,10 +49,24 @@ export function isSimpleActiveInsertion<ItemT extends ScrollAnchorItem>(
       ) {
         return false;
       }
+      if (
+        old.type === "v2-project-group" &&
+        item.type === old.type &&
+        old.group.collapsed !== item.group.collapsed
+      )
+        return false;
+      if (
+        old.type === "v2-thread-group" &&
+        item.type === old.type &&
+        old.collapsed !== item.collapsed
+      )
+        return false;
       if ("expanded" in old && "expanded" in item && old.expanded !== item.expanded) return false;
       if (
         item.type !== "v2-thread" &&
         item.type !== "v2-pending" &&
+        item.type !== "v2-project-group" &&
+        item.type !== "v2-thread-group" &&
         item.type !== "v2-project-folder" &&
         item.type !== "v2-project-folder-more"
       ) {

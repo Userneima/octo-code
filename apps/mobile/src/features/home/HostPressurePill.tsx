@@ -75,7 +75,9 @@ export function HostPressurePill(props: {
           // A disconnected machine's last sample is stale, not a current warning.
           const connected = presentations.get(environmentId)?.connection.phase === "connected";
           if (!connected || pressure === undefined) return [];
-          const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
+          const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now).filter(
+            (kind) => kind === "disk",
+          );
           return kinds.length > 0
             ? [
                 {

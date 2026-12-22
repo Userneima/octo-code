@@ -17,6 +17,12 @@ export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles: boolean;
+  readonly stash?:
+    | {
+        readonly save?: (() => void) | undefined;
+        readonly open: () => void;
+      }
+    | undefined;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
 }) {
@@ -53,9 +59,17 @@ export function ComposerAttachmentButton(props: {
       accessible
       accessibilityLabel={gt`Add attachment`}
       accessibilityRole="button"
-      actions={actions.map((action) => ({ ...action, title: m(action.title) }))}
+      actions={[
+        ...actions.map((action) => ({ ...action, title: m(action.title) })),
+        ...(props.stash?.save ? [{ id: "stash", title: gt`Stash prompt`, image: "bookmark" }] : []),
+        ...(props.stash
+          ? [{ id: "open-stash", title: gt`Open stash`, image: "bookmark.fill" }]
+          : []),
+      ]}
       onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "camera") {
+        if (nativeEvent.event === "stash") props.stash?.save?.();
+        else if (nativeEvent.event === "open-stash") props.stash?.open();
+        else if (nativeEvent.event === "camera") {
           void props.onPickMedia("camera");
         } else if (nativeEvent.event === "photos") {
           void props.onPickMedia("library");

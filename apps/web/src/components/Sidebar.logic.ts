@@ -27,7 +27,6 @@ import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit
 import {
   type ContextMenuItem,
   type EnvironmentId,
-  isProviderNativeSubagentThread,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -1331,68 +1330,57 @@ export function planProjectFolderDrop<
   };
 }
 
-/** The thread that started a child: its subagent parent, or a linked environment's delegator. */
-export function childThreadParentRef(
-  thread: Pick<SidebarThreadSummary, "environmentId" | "lineage" | "delegatedFrom">,
-) {
-  return thread.lineage.relationshipToParent === "subagent" &&
-    thread.lineage.parentThreadId !== null
-    ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
-    : thread.delegatedFrom != null
-      ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
-      : null;
+export interface SidebarProjectFolderRect {
+  readonly projectKey: string;
+  readonly pinned: boolean;
+  readonly top: number;
+  readonly bottom: number;
 }
 
-function firstValidTimestampMs(...candidates: ReadonlyArray<string | null | undefined>): number {
-  for (const candidate of candidates) {
-    if (candidate == null) continue;
-    const parsed = Date.parse(candidate);
-    if (!Number.isNaN(parsed)) return parsed;
+/**
+ * Picks the project folder row (including its expanded threads and nearby gap) under `pointerY`.
+ * Covers the `-top-1` drop line and the pinned action overlay without matching across the pin line.
+ */
+export function resolveProjectFolderDropTargetAtY(
+  folders: readonly SidebarProjectFolderRect[],
+  draggedKey: string,
+  pointerY: number,
+  edgeSlop = 16,
+): string | null {
+  const dragged = folders.find((folder) => folder.projectKey === draggedKey);
+  if (!dragged) return null;
+  const accept = (folder: SidebarProjectFolderRect | undefined) =>
+    folder !== undefined && folder.projectKey !== draggedKey && folder.pinned === dragged.pinned
+      ? folder.projectKey
+      : null;
+
+  for (const [index, folder] of folders.entries()) {
+    if (pointerY < folder.top) {
+      if (index === 0) {
+        return pointerY >= folder.top - edgeSlop ? accept(folder) : null;
+      }
+      const prev = folders[index - 1]!;
+      const mid = (prev.bottom + folder.top) / 2;
+      if (pointerY < mid) {
+        return pointerY <= prev.bottom + edgeSlop ? accept(prev) : null;
+      }
+      return pointerY >= folder.top - edgeSlop ? accept(folder) : null;
+    }
+    if (pointerY <= folder.bottom) {
+      return accept(folder);
+    }
   }
-  return 0;
+
+  const last = folders.at(-1);
+  return last && pointerY <= last.bottom + edgeSlop ? accept(last) : null;
 }
 
 export { sortActiveThreadsByOrderKey as sortThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
 
-/**
- * The child threads you can keep talking to (`delegate_task` and other app-started children),
- * by the sidebar key of the thread that started them, oldest first. A provider's own
- * subagents take no messages, so they stay in the parent's timeline and lineage panel only.
- * Archived children are left out.
- */
-export function groupChildThreadsByParent<
-  TThread extends Pick<
-    SidebarThreadSummary,
-    "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
-  > & { readonly source: Pick<SidebarThreadSummary["source"], "creationSource"> },
->(threads: readonly TThread[]): ReadonlyMap<string, readonly TThread[]> {
-  const byParent = new Map<string, TThread[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null) continue;
-    if (
-      isProviderNativeSubagentThread({
-        lineage: thread.lineage,
-        creationSource: thread.source.creationSource,
-      })
-    ) {
-      continue;
-    }
-    const parentRef = childThreadParentRef(thread);
-    if (parentRef === null) continue;
-    const key = scopedThreadKey(parentRef);
-    const children = byParent.get(key);
-    if (children) children.push(thread);
-    else byParent.set(key, [thread]);
-  }
-  for (const children of byParent.values()) {
-    children.sort(
-      (left, right) =>
-        firstValidTimestampMs(left.createdAt) - firstValidTimestampMs(right.createdAt) ||
-        left.id.localeCompare(right.id),
-    );
-  }
-  return byParent;
-}
+export {
+  childThreadParentRef,
+  groupChildThreadsByParent,
+} from "@t3tools/client-runtime/state/thread-list";
 
 /**
  * How a grouped row presents itself: indent while its parent is visible in the same section or

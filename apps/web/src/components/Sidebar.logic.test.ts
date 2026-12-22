@@ -25,6 +25,7 @@ import {
   resolveContextDragThreadKeys,
   groupChildThreadsByParent,
   planProjectFolderDrop,
+  resolveProjectFolderDropTargetAtY,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
@@ -867,6 +868,46 @@ describe("planProjectFolderDrop", () => {
     expect(planProjectFolderDrop(groups, "p", "b")).toBeNull();
     expect(planProjectFolderDrop(groups, "b", "b")).toBeNull();
     expect(planProjectFolderDrop(groups, "missing", "b")).toBeNull();
+  });
+});
+
+describe("resolveProjectFolderDropTargetAtY", () => {
+  const folders = [
+    { projectKey: "p1", pinned: true, top: 100, bottom: 180 },
+    { projectKey: "p2", pinned: true, top: 188, bottom: 268 },
+    { projectKey: "u1", pinned: false, top: 290, bottom: 370 },
+    { projectKey: "u2", pinned: false, top: 378, bottom: 458 },
+  ];
+
+  it("matches headers and expanded thread spans while rejecting self and pin-line crosses", () => {
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 100)).toBe("p1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 160)).toBe("p1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 200)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 310)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "u2", 320)).toBe("u1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "u2", 120)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "missing", 120)).toBeNull();
+  });
+
+  it("covers the -top-1 drop line and top/bottom edge slop without intruding far outside", () => {
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 96)).toBe("p1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 84)).toBe("p1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 83)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "u1", 458 + 16)).toBe("u2");
+    expect(resolveProjectFolderDropTargetAtY(folders, "u1", 458 + 17)).toBeNull();
+  });
+
+  it("splits inter-folder gaps at the midpoint and honors pin boundaries", () => {
+    // Between p1 (bottom 180) and p2 (top 188), midpoint is 184.
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 183)).toBe("p1");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p2", 184)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "p1", 183)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "p1", 184)).toBe("p2");
+    // Between p2 (bottom 268) and u1 (top 290), midpoint is 279; only same-pin side matches.
+    expect(resolveProjectFolderDropTargetAtY(folders, "p1", 278)).toBe("p2");
+    expect(resolveProjectFolderDropTargetAtY(folders, "p1", 279)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "u2", 278)).toBeNull();
+    expect(resolveProjectFolderDropTargetAtY(folders, "u2", 279)).toBe("u1");
   });
 });
 

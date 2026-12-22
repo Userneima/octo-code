@@ -129,6 +129,9 @@ vi.mock("./useSettings", () => ({
       timestampFormat: "12-hour",
     }),
 }));
+vi.mock("./useMakeThreadIndependent", () => ({
+  useMakeThreadIndependent: () => ({ supported: () => false, convert: vi.fn() }),
+}));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
   threadMoveToProjectTargets: () => [],

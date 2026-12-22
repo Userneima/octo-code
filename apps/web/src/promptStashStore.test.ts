@@ -82,6 +82,46 @@ describe("promptStashStore", () => {
   });
 
   // regression: #4787 stashed prompts were lost when switching providers
+  it("only reassigns prompts belonging to the failed draft and preserves images being saved", () => {
+    const store = usePromptStashStore.getState();
+    const shared = makeEntry({ id: "shared" });
+    store.stashEntry(shared);
+    store.stashEntry({ ...makeEntry({ id: "existing" }), threadKey: "env:old" });
+    store.stashEntry({
+      ...makeEntry({ id: "saving" }),
+      threadKey: "env:old",
+      draftId: "draft",
+      pendingImageCount: 1,
+    });
+    expect(store.moveEntry(shared, "env:old", "draft")).toBe(true);
+    expect(store.retargetDraft("draft", "env:old", "env:new")).toBe(true);
+    const attachments = makeEntry({ id: "saving", attachmentChars: 7 }).attachments;
+    store.finalizeEntryImages("saving", {
+      attachments,
+      droppedImageNames: [],
+      unreadableImageNames: [],
+    });
+    expect(usePromptStashStore.getState().entries).toMatchObject([
+      { id: "saving", threadKey: "env:new", attachments },
+      { id: "existing", threadKey: "env:old" },
+      { id: "shared", threadKey: "env:new" },
+    ]);
+  });
+
+  it("keeps legacy prompts global and rejects stale actions after moving to a thread", () => {
+    const entry = makeEntry({ id: "legacy", attachmentChars: 12 });
+    writePromptStashStorageForTest(JSON.stringify({ version: 2, state: { entries: [entry] } }));
+    const store = usePromptStashStore.getState();
+    expect(store.moveEntry(entry, "a:1")).toBe(true);
+    expect(store.takeEntry(entry.id, entry).entry).toBeNull();
+    expect(store.moveEntry(entry, "b:1")).toBe(false);
+    const local = usePromptStashStore.getState().entries[0]!;
+    expect(local).toMatchObject({ ...entry, threadKey: "a:1" });
+    expect(store.moveEntry(local, "b:1")).toBe(false);
+    expect(store.moveEntry(local, "a:1")).toBe(true);
+    expect(store.takeEntry(entry.id, entry).entry).toMatchObject(entry);
+  });
+
   it("distinguishes a memory-only write (written, not durable) from a failed one", () => {
     const store = usePromptStashStore.getState();
     const result = store.stashEntry(makeEntry({ id: "memory-only" }));

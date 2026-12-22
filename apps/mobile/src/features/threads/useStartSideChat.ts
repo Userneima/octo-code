@@ -1,3 +1,9 @@
+import { useRef } from "react";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import {
+  mergeComposerDraftContent,
+  updateComposerDraftSettings,
+} from "../../state/use-composer-drafts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -46,12 +52,12 @@ export type SideChatMessage = Pick<
 > & { readonly titleSeed: string };
 
 /**
- * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
- * it like any linked thread. Resolves false when the side chat did not start. `settings` are
- * what the parent's composer would send, which its thread gets only on its next send.
+ * Fork at the parent's latest stable point. The composer sends a message, while the
+ * selection menu opens the new thread with an unsent draft. Both inherit the parent's mode.
  */
 export function useStartSideChat() {
   const gt = useGT();
+  const pendingDraft = useRef(false);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
@@ -69,8 +75,10 @@ export function useStartSideChat() {
 
   const start = async (
     source: ScopedThreadRef,
-    message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    request: { readonly runtimeMode: RuntimeMode } & (
+      | { readonly draft: string; readonly modelSelection: ModelSelection | null }
+      | { readonly message: SideChatMessage; readonly modelSelection: ModelSelection }
+    ),
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
@@ -112,7 +120,7 @@ export function useStartSideChat() {
     if (!(await waitForThreadShell(targetRef))) {
       discard();
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(source, message, settings, false);
+      if (reused !== null) return start(source, request, false);
       Dialog.alert(
         gt`Side chat not started`,
         gt`The side chat was created, but it did not reach this device.`,
@@ -127,14 +135,14 @@ export function useStartSideChat() {
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(source, message, settings, false);
+      return start(source, request, false);
     }
-    if (settings.runtimeMode !== sideChat.runtimeMode) {
+    if (request.runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
         input: {
           threadId: targetThreadId,
-          runtimeMode: settings.runtimeMode,
+          runtimeMode: request.runtimeMode,
           createdAt: new Date().toISOString(),
         },
       });
@@ -144,15 +152,32 @@ export function useStartSideChat() {
         return false;
       }
     }
-    const { titleSeed, ...content } = message;
+    if ("draft" in request) {
+      try {
+        await mergeComposerDraftContent(scopedThreadKey(source.environmentId, targetThreadId), {
+          text: request.draft,
+          attachments: [],
+        });
+      } catch {
+        Dialog.alert(gt`Could not save draft`, gt`Check the quote before leaving the side chat.`);
+      }
+      if (request.modelSelection) {
+        updateComposerDraftSettings(scopedThreadKey(source.environmentId, targetThreadId), {
+          modelSelection: request.modelSelection,
+        });
+      }
+      openLinkedThread(targetRef);
+      return true;
+    }
+    const { titleSeed, ...content } = request.message;
     const turn = await startTurn({
       environmentId: source.environmentId,
       input: {
         threadId: targetThreadId,
         message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
-        modelSelection: settings.modelSelection,
+        modelSelection: request.modelSelection,
         titleSeed,
-        runtimeMode: settings.runtimeMode,
+        runtimeMode: request.runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
         // The server confirms a resent command id from its receipt, so a lost reply cannot
@@ -168,9 +193,23 @@ export function useStartSideChat() {
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
-  return (
-    source: ScopedThreadRef,
-    message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
-  ) => start(source, message, settings);
+  return {
+    startSideChat: (
+      source: ScopedThreadRef,
+      message: SideChatMessage,
+      settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    ) => start(source, { message, ...settings }),
+    openSideChatDraft: async (
+      source: ScopedThreadRef,
+      draft: string,
+      runtimeMode: RuntimeMode,
+      modelSelection: ModelSelection | null,
+    ) => {
+      if (pendingDraft.current) return;
+      pendingDraft.current = true;
+      await start(source, { draft, runtimeMode, modelSelection }).finally(() => {
+        pendingDraft.current = false;
+      });
+    },
+  };
 }

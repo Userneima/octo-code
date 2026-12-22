@@ -42,7 +42,6 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import type { MessageResolver } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -59,7 +58,6 @@ import {
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -79,6 +77,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
+  checkCommandPatch,
   changeDraftProject,
   editDraft,
   parseIntervalMinutes,
@@ -99,7 +98,14 @@ import {
 } from "./scheduled-task-editor-state";
 import {
   formatNextScheduledTaskRun,
-  formatScheduledTaskInterval,
+  DAYS,
+  weekdayLabel,
+  describeSchedule,
+  formatTime,
+  formatRunAtDate,
+  formatRunAtTime,
+  isWeekdays,
+  repeatLabel,
 } from "./scheduledTaskPresentation";
 
 type ScheduledTaskRoutes = {
@@ -110,69 +116,11 @@ type ScheduledTaskRoutes = {
   SettingsScheduledTaskThread: undefined;
 };
 
-const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
-
-// 2024-01-07 was a Sunday, so day index 0 to 6 maps onto Sunday to Saturday.
-function weekdayLabel(index: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    Date.UTC(2024, 0, 7 + index),
-  );
-}
-
 const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: msg("New thread each run"),
   continue: msg("One thread, same conversation"),
   fresh_session: msg("One thread, fresh session"),
 };
-
-function describeSchedule(
-  task: ScheduledTask,
-  timeZone: string | undefined,
-  resolve: MessageResolver,
-  locale: string,
-): string {
-  if (task.schedule.type === "webhook") return resolve(msg("On webhook"));
-  if (task.schedule.type === "once") {
-    const runAt = new Date(task.schedule.runAt);
-    return resolve(
-      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
-    );
-  }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-  if (task.schedule.type === "cron")
-    return resolve(msg`Custom rule ${{ rule: task.schedule.expression }}`);
-  const days =
-    task.schedule.calendar === "cn_workdays"
-      ? resolve(msg("China workdays"))
-      : task.schedule.weekdays?.length
-        ? repeatLabel(task.schedule.weekdays, resolve, locale)
-        : resolve(msg("Every day"));
-  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
-  const time = formatTime(task.schedule.timeOfDay);
-  return zone === undefined
-    ? resolve(msg`${{ days }} at ${{ time }}`)
-    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
-}
-
-// A stored wall time names no date or zone, so format it in UTC where nothing can shift it.
-function formatTime(value: string): string {
-  const [hours, minutes] = value.split(":").map(Number);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
-  return new Date(Date.UTC(2000, 0, 1, hours ?? 9, minutes ?? 0)).toLocaleTimeString([], {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
-}
-
-function formatRunAtDate(value: Date): string {
-  return value.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
-}
-
-function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
 
 function timePickerValue(value: string): Date {
   const [hours, minutes] = value.split(":").map(Number);
@@ -187,30 +135,11 @@ function timePickerValue(value: string): Date {
   return time;
 }
 
-function isWeekdays(weekdays: ReadonlyArray<number>): boolean {
-  const days = new Set(weekdays);
-  return days.size === 5 && [1, 2, 3, 4, 5].every((day) => days.has(day));
-}
-
-function repeatLabel(
-  weekdays: ReadonlyArray<number>,
-  resolve: MessageResolver,
-  locale: string,
-): string {
-  const days = new Set(weekdays);
-  if (days.size === 7) return resolve(msg("Every day"));
-  if (isWeekdays(weekdays)) return resolve(msg("Weekdays"));
-  return (
-    DAYS.filter((day) => days.has(day.index))
-      .map((day) => weekdayLabel(day.index, locale))
-      .join(", ") || resolve(msg("Choose days"))
-  );
-}
-
 function FormField(props: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
+  readonly code?: boolean;
   readonly keyboardType?: "decimal-pad" | "number-pad";
   readonly disabled?: boolean;
   readonly placeholder?: string;
@@ -230,6 +159,10 @@ function FormField(props: {
         onChangeText={props.onChange}
         textAlignVertical="center"
         keyboardType={props.keyboardType}
+        autoCapitalize={props.code ? "none" : undefined}
+        autoCorrect={props.code ? false : undefined}
+        spellCheck={props.code ? false : undefined}
+        smartInsertDelete={props.code ? false : undefined}
         placeholder={props.placeholder}
         placeholderTextColorClassName="accent-foreground-muted"
         className="min-h-8 font-sans text-base text-foreground"
@@ -782,6 +715,9 @@ function TaskForm({
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
+  const canSetCheckCommand = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId, { checkCommand: "check" }),
+  );
   const upsert = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
     reportFailure: false,
@@ -808,6 +744,17 @@ function TaskForm({
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const scheduleModes = [
+    { id: "fixed_time", title: gt`At a time` },
+    { id: "cron", title: gt`Custom rule (cron)` },
+    ...(offersOnce || draft.schedule.mode === "once"
+      ? [{ id: "once" as const, title: gt({ context: "one-time schedule option" })`Once` }]
+      : []),
+    { id: "interval", title: gt`Interval` },
+    ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
+      ? [{ id: "webhook" as const, title: gt`On webhook` }]
+      : []),
+  ] as const;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -836,6 +783,13 @@ function TaskForm({
       Dialog.alert(
         gt`Invalid age limit`,
         gt`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+      );
+      return;
+    }
+    if (draft.schedule.mode === "cron" && !schedule) {
+      Dialog.alert(
+        gt`Invalid cron rule`,
+        gt`Use five fields and a date that can occur, for example 0 9 * * 1-5.`,
       );
       return;
     }
@@ -880,6 +834,7 @@ function TaskForm({
       ...(draft.task ? { id: draft.task.id, requireExisting: true } : {}),
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
+      ...checkCommandPatch(draft, canSetCheckCommand),
       projectId: draft.projectId,
       modelSelection: withImplicitFastModeSelection(draft.modelSelection, config?.providers ?? []),
       schedule,
@@ -1143,51 +1098,59 @@ function TaskForm({
         </SettingsSection>
 
         <SettingsSection title={gt({ context: "noun, section heading" })`Schedule`}>
-          <View className="px-4 py-3">
-            <SegmentedControl
-              variant="card"
-              options={[
-                { value: "fixed_time", label: gt`At a time` },
-                ...(draft.schedule.mode === "cron"
-                  ? [{ value: "cron" as const, label: gt`Custom rule` }]
-                  : []),
-                // Older servers reject one-time schedules on save.
-                ...(offersOnce || draft.schedule.mode === "once"
-                  ? [
-                      {
-                        value: "once" as const,
-                        label: gt({ context: "one-time schedule option" })`Once`,
-                      },
-                    ]
-                  : []),
-                { value: "interval", label: gt`Interval` },
-                ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
-                  ? [{ value: "webhook" as const, label: gt`On webhook` }]
-                  : []),
-              ]}
-              selected={draft.schedule.mode}
-              onSelect={(mode) => {
-                setTimePickerOpen(false);
-                setRunAtPicker(null);
-                setDraft((current) => ({
-                  ...current,
-                  prompt:
-                    mode === "webhook" && !current.prompt.trim()
-                      ? DEFAULT_WEBHOOK_PROMPT
-                      : current.prompt,
-                  schedule: {
-                    ...current.schedule,
-                    mode,
-                    runAt:
-                      mode === "once" && !current.schedule.runAt
-                        ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
-                        : current.schedule.runAt,
-                  },
-                }));
-              }}
-            />
-          </View>
-          {draft.schedule.mode === "fixed_time" ? (
+          <SelectRow
+            label={gt`Schedule type`}
+            value={scheduleModes.find((option) => option.id === draft.schedule.mode)?.title ?? ""}
+            actions={scheduleModes.map((option) => ({
+              ...option,
+              state: option.id === draft.schedule.mode ? "on" : undefined,
+            }))}
+            onSelect={(id) => {
+              const mode = scheduleModes.find((option) => option.id === id)?.id;
+              if (!mode) return;
+              setTimePickerOpen(false);
+              setRunAtPicker(null);
+              setDraft((current) => ({
+                ...current,
+                prompt:
+                  mode === "webhook" && !current.prompt.trim()
+                    ? DEFAULT_WEBHOOK_PROMPT
+                    : current.prompt,
+                schedule: {
+                  ...current.schedule,
+                  mode,
+                  runAt:
+                    mode === "once" && !current.schedule.runAt
+                      ? new Date(Math.ceil(Date.now() / 3_600_000) * 3_600_000).toISOString()
+                      : current.schedule.runAt,
+                },
+              }));
+            }}
+          />
+          {draft.schedule.mode === "cron" ? (
+            <>
+              <FormField
+                code
+                borderTop
+                label={gt`Cron expression`}
+                placeholder="0 9 * * 1-5"
+                value={draft.schedule.cronExpression}
+                disabled={saving}
+                onChange={(cronExpression) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, cronExpression },
+                  }))
+                }
+              />
+              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                <T>
+                  Minute, hour, day, month, weekday. For example, 0 9 * * 1-5 runs at 9 AM Monday
+                  through Friday.
+                </T>
+              </Text>
+            </>
+          ) : draft.schedule.mode === "fixed_time" ? (
             <>
               <Pressable
                 accessibilityRole="button"
@@ -1234,30 +1197,48 @@ function TaskForm({
               ) : null}
               <SelectRow
                 label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
-                value={repeatLabel(draft.schedule.weekdays, m, locale)}
+                value={
+                  draft.schedule.cnWorkdays
+                    ? gt`China workdays`
+                    : repeatLabel(draft.schedule.weekdays, m, locale)
+                }
                 borderTop
                 actions={[
                   {
                     id: "every_day",
                     title: gt`Every day`,
-                    state: draft.schedule.weekdays.length === 7 ? "on" : undefined,
+                    state:
+                      !draft.schedule.cnWorkdays && draft.schedule.weekdays.length === 7
+                        ? "on"
+                        : undefined,
                   },
                   {
                     id: "weekdays",
                     title: gt`Weekdays`,
-                    state: isWeekdays(draft.schedule.weekdays) ? "on" : undefined,
+                    state:
+                      !draft.schedule.cnWorkdays && isWeekdays(draft.schedule.weekdays)
+                        ? "on"
+                        : undefined,
+                  },
+                  {
+                    id: "cn_workdays",
+                    title: gt`China workdays (including make-up days)`,
+                    state: draft.schedule.cnWorkdays ? "on" : undefined,
                   },
                   ...DAYS.map((day) => ({
                     id: String(day.index),
                     title: weekdayLabel(day.index, locale),
                     attributes: { keepsMenuPresented: true },
-                    state: draft.schedule.weekdays.includes(day.index)
-                      ? ("on" as const)
-                      : undefined,
+                    state:
+                      !draft.schedule.cnWorkdays && draft.schedule.weekdays.includes(day.index)
+                        ? ("on" as const)
+                        : undefined,
                   })),
                 ]}
                 onSelect={(id) => {
                   setDraft((current) => {
+                    if (id === "cn_workdays")
+                      return { ...current, schedule: { ...current.schedule, cnWorkdays: true } };
                     const weekdays =
                       id === "every_day"
                         ? DAYS.map((day) => day.index)
@@ -1266,11 +1247,15 @@ function TaskForm({
                           : (() => {
                               const day = DAYS.find((item) => String(item.index) === id);
                               if (!day) return current.schedule.weekdays;
+                              if (current.schedule.cnWorkdays) return [day.index];
                               return current.schedule.weekdays.includes(day.index)
                                 ? current.schedule.weekdays.filter((index) => index !== day.index)
                                 : [...current.schedule.weekdays, day.index];
                             })();
-                    return { ...current, schedule: { ...current.schedule, weekdays } };
+                    return {
+                      ...current,
+                      schedule: { ...current.schedule, weekdays, cnWorkdays: false },
+                    };
                   });
                 }}
               />
@@ -1456,10 +1441,27 @@ function TaskForm({
             />
           </View>
         </SettingsSection>
-        {draft.schedule.mode === "fixed_time" ? (
+        {draft.schedule.mode === "fixed_time" || draft.schedule.mode === "cron" ? (
           <Text className="px-2 text-sm text-foreground-muted">
             <T>Time uses the environment's time zone, which may differ from your phone's.</T>
           </Text>
+        ) : null}
+        {canSetCheckCommand && draft.schedule.mode !== "webhook" ? (
+          <SettingsSection title={gt`Check command`}>
+            <FormField
+              code
+              label={gt`Shell command (optional)`}
+              value={draft.checkCommand}
+              disabled={saving}
+              onChange={(checkCommand) => setDraft((current) => ({ ...current, checkCommand }))}
+            />
+            <Text className="px-4 pb-3 text-sm text-foreground-muted">
+              <T>
+                Runs in the project folder before each run. Exit 0 starts the task and adds the
+                output to the prompt. Exit 1 skips this run.
+              </T>
+            </Text>
+          </SettingsSection>
         ) : null}
       </View>
       <Button

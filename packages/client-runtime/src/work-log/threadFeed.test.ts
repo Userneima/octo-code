@@ -57,6 +57,21 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("locates an HTML citation by the tool item id used on desktop, including inside a fold", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("chart", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "html_render",
+    input: {},
+    output: { htmlRender: { attachmentId: "chart.html", title: "Chart", height: 420 } },
+  };
+  const feed = buildThreadFeed([projected(item, 0)]);
+  expect(feed).toMatchObject([{ type: "html-render", itemId: item.id }]);
+  expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
+  expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, "chart.html"))).toBe(false);
+  expect(messageFoldRunId(feed, item.id, feed)).toBe(runId);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",
@@ -969,6 +984,17 @@ describe("buildThreadFeed", () => {
       expect(foldRunId, String(runless)).toBe(runless ? "runless:message-user" : runId);
       expect(ids(new Set())).not.toContain("message-middle");
       expect(ids(new Set([foldRunId!]))).toContain("message-middle");
+      const cache = createThreadFeedCache();
+      const reading = (collapsedRunIds: ReadonlySet<RunId>) =>
+        deriveThreadFeedPresentation(feed, null, new Set(), new Set(), null, false, cache, {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          collapsedRunIds,
+        });
+      expect(reading(new Set()).map((entry) => entry.id)).toContain("message-middle");
+      expect(reading(new Set([foldRunId!])).map((entry) => entry.id)).not.toContain(
+        "message-middle",
+      );
     }
     expect(
       messageFoldRunId(buildThreadFeed([projected(userMessage(), 0)]), "message-user", []),

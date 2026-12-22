@@ -1,3 +1,6 @@
+import { useMoveThreadToProject } from "./useMoveThreadToProject";
+import { useAtomValue } from "@effect/atom-react";
+import { isListedThreadLineage } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -89,12 +92,16 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const insets = useSafeAreaInsets();
   const thread = useThreadShell({ environmentId, threadId });
   const current = useProject(thread ? scopeProjectRef(environmentId, thread.projectId) : null);
+  const moveProject = useMoveThreadToProject();
+  const canMoveProject = useAtomValue(projectEnvironment.moveThread.permissionAtom(environmentId));
   const projects = useProjects().filter(
     (project) =>
       project.environmentId === environmentId &&
       project.archivedAt == null &&
       !project.isScratch &&
-      (project.id !== thread?.projectId || thread.worktreePath !== null),
+      (project.id === thread?.projectId
+        ? thread.worktreePath !== null
+        : thread && isListedThreadLineage(thread.lineage) && canMoveProject),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
@@ -110,9 +117,21 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         : selection === null
           ? null
           : ({ type: "project", projectId: selection } as const);
-    if (target === null || pending) return;
+    if (target === null || pending || !thread) return;
+    if (target.type === "project" && !projects.some((project) => project.id === target.projectId))
+      return;
     setPending(true);
     setError(null);
+    if (target.type === "project" && target.projectId !== thread.projectId) {
+      const moved = await moveProject(
+        thread,
+        target.projectId,
+        current != null && !current.isScratch,
+      );
+      setPending(false);
+      if (moved && navigation.isFocused()) close();
+      return;
+    }
     const result = await move({ environmentId, input: { threadId, target } });
     setPending(false);
     if (result._tag === "Failure") {

@@ -1,4 +1,10 @@
-import { isWebhookDedupeTemplate, scheduledTaskThreadMode } from "@t3tools/contracts";
+import * as Cron from "effect/Cron";
+import * as Result from "effect/Result";
+import {
+  isScheduledTaskCronExpression,
+  isWebhookDedupeTemplate,
+  scheduledTaskThreadMode,
+} from "@t3tools/contracts";
 import type {
   ModelSelection,
   ServerConfig,
@@ -53,14 +59,12 @@ export function scheduledTaskDefaultModel(
 }
 
 export type ScheduleDraft = {
-  /** `cron` is edited only on desktop and web; mobile keeps the stored rule unchanged. */
   readonly mode: "fixed_time" | "cron" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   readonly cronExpression: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
-  /** Set on desktop and web; mobile keeps it so a save does not drop the calendar. */
   readonly cnWorkdays: boolean;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
@@ -182,7 +186,19 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
         : {}),
     };
   }
-  if (draft.mode === "cron") return { type: "cron", expression: draft.cronExpression };
+  if (draft.mode === "cron") {
+    const expression = draft.cronExpression.trim();
+    if (!isScheduledTaskCronExpression(expression)) return null;
+    const parsed = Cron.parse(expression);
+    if (Result.isFailure(parsed)) return null;
+    // Syntactically valid rules such as February 31 never fire.
+    try {
+      Cron.next(parsed.success);
+    } catch {
+      return null;
+    }
+    return { type: "cron", expression };
+  }
   if (draft.mode === "once") {
     const runAt = new Date(draft.runAt);
     return Number.isNaN(runAt.getTime()) ? null : { type: "once", runAt: runAt.toISOString() };
@@ -195,16 +211,20 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (
     !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
-    weekdays.length === 0 ||
-    weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
+    (!draft.cnWorkdays &&
+      (weekdays.length === 0 ||
+        weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)))
   ) {
     return null;
   }
   return {
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
-    ...(weekdays.length === 7 ? {} : { weekdays }),
-    ...(draft.cnWorkdays ? { calendar: "cn_workdays" as const } : {}),
+    ...(draft.cnWorkdays
+      ? { calendar: "cn_workdays" as const }
+      : weekdays.length === 7
+        ? {}
+        : { weekdays }),
   };
 }
 
@@ -213,6 +233,7 @@ export type ScheduledTaskDraft = {
   readonly task: ScheduledTask | null;
   readonly title: string;
   readonly prompt: string;
+  readonly checkCommand: string;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
   readonly modelSelection: ModelSelection | null;
@@ -231,6 +252,9 @@ function draftSignature(draft: ScheduledTaskDraft): string {
   return JSON.stringify([
     draft.title,
     draft.prompt,
+    draft.checkCommand,
+    draft.schedule.cronExpression,
+    draft.schedule.cnWorkdays,
     draft.projectId,
     draft.threadId,
     draft.modelSelection?.instanceId,
@@ -305,6 +329,7 @@ export function createDraft(
     task: null,
     title: "",
     prompt: "",
+    checkCommand: "",
     projectId,
     threadId: null,
     modelSelection,
@@ -325,6 +350,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     task,
     title: task.title,
     prompt: task.prompt,
+    checkCommand: task.checkCommand ?? "",
     projectId: task.projectId,
     threadId: task.threadId,
     modelSelection: task.modelSelection,
@@ -344,4 +370,11 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
         : true,
     runtimeMode: task.runtimeMode,
   };
+}
+
+// Omit untouched commands so editing a title cannot replace a newer script from another client.
+export function checkCommandPatch(draft: ScheduledTaskDraft, permitted: boolean) {
+  if (!permitted || draft.schedule.mode === "webhook") return {};
+  const command = draft.checkCommand.trim();
+  return command === (draft.task?.checkCommand ?? "") ? {} : { checkCommand: command || null };
 }

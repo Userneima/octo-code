@@ -12,7 +12,7 @@ This is my personal build. I change things I run into in daily use, and build a 
 
 - Create agents from templates, edit their profiles and memory, and send group messages to everyone or to specific members. Open the attention list for approvals and questions.
 - Compare two conversations side by side, pin project folders, and pick elements in the streamed browser to add context to a draft.
-- The native mobile source includes agent groups, project ordering, browser picking and MCP status. The downloadable ZIP runs the local web app on Apple Silicon Macs. It does not include an iOS app.
+- The native mobile source includes agent groups, project ordering, browser picking, MCP status, thread groups, per-thread stash and standalone child threads. The downloadable ZIP runs the local web app on Apple Silicon Macs. It does not include an iOS app.
 
 ### Sidebar
 
@@ -21,6 +21,9 @@ This is my personal build. I change things I run into in daily use, and build a 
 - Drag a thread under another thread to group it as a child, e.g. a project thread with its sub-tasks underneath.
 - Child threads you can keep talking to are indented under their parent; internal model subagents are not listed.
 - Fold a whole group of project folders at once.
+- Select several threads and put them in a named group. Groups can be renamed, folded or dissolved; threads from several projects on one host are listed above the projects.
+- Turn a child thread into a standalone thread by dragging it to the top of the sidebar or from its context menu. Its history and its own children stay with it.
+- Stash a draft for the current thread or in a global stash (⌘S), and move items between the two.
 - On touch screens, swipe a thread row in the web app for the same actions as the mobile app (settle / unsettle / wake, snooze).
 - The machine warning at the bottom of the sidebar only appears when the disk is nearly full. CPU, I/O and memory pressure no longer nag; the thread details panel still shows machine load.
 
@@ -80,7 +83,7 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 
 - 从模板创建智能体，编辑身份和记忆，在群聊里点名、群发或引用回复，集中处理审批和提问。
 - 两条对话可并排查看，项目可以置顶，浏览器预览里能选取网页元素加入草稿。
-- 手机端源码包含智能体群聊、项目排序、网页元素选取和 MCP 状态。下载包仅提供 Apple 芯片 Mac 上运行的本机网页版，不含 iOS 安装包。
+- 手机端源码包含智能体群聊、项目排序、网页元素选取、MCP 状态、对话小组、按对话暂存和独立子对话。下载包仅提供 Apple 芯片 Mac 上运行的本机网页版，不含 iOS 安装包。
 
 **侧边栏**
 
@@ -91,6 +94,9 @@ Source code is MIT, as upstream ([LICENSE](LICENSE)). The license does not cover
 - 一组项目文件夹可以整组折叠。
 - 网页版在触屏上可以左滑对话行，操作和手机 App 一样（收尾、取消收尾、唤醒、稍后）。
 - 侧边栏底部只在磁盘快满时提醒，CPU、读写和内存紧张不再提示；对话详情面板里照样能看到机器负载。
+- 多选对话后可以设为带名字的小组，小组能改名、折叠和解散；同一台主机跨项目的小组显示在项目列表上方。
+- 子对话可以拖到侧边栏顶部或从右键菜单转为独立对话，历史记录和它自己的子对话一起保留。
+- 草稿可以按 ⌘S 暂存到当前对话或全局暂存，两边可以互相移动。
 
 **对话归属**
 

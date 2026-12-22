@@ -1,3 +1,4 @@
+import { threadGroupEnvironmentId } from "@t3tools/shared/threadGrouping";
 import { AgentShelf } from "./AgentShelf";
 import { folderAwareMove } from "../threads/folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
@@ -82,6 +83,8 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
+  ProjectGroupHeader,
+  ThreadGroupHeader,
   renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
@@ -457,6 +460,12 @@ export function HomeScreen(props: HomeScreenProps) {
     setProjectFolderArranged,
     projectFolderOrder,
     projectFoldersByActivity,
+    namedGroups,
+    threadGroups,
+    collapsedThreadGroupIds,
+    canEditThreadGroupEnvironment,
+    editThreadGroups,
+    toggleThreadGroupCollapsed,
     setProjectFolderOrder,
     toggleSettledShelf,
     toggleSnoozedShelf,
@@ -503,6 +512,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
+    visibleFolderOrder,
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
@@ -529,6 +539,9 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    namedGroups,
+    threadGroups,
+    collapsedThreadGroupIds,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -583,6 +596,10 @@ export function HomeScreen(props: HomeScreenProps) {
     queuedThreadKeys,
     actions: props.bulkActions,
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
+    threadGroups,
+    activeThreadKeys: threadListV2Layout.activeThreadKeys,
+    canEditThreadGroupEnvironment,
+    onEditThreadGroups: editThreadGroups,
   });
   const homeListItems = insertThreadListShelfSpacer(threadListV2Items);
   const hasAnyThreads =
@@ -676,9 +693,22 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "v2-project-group")
+      return <ProjectGroupHeader item={item} sidebar={sidebarSurface} />;
+    if (item.type === "v2-thread-group")
+      return (
+        <ThreadGroupHeader
+          item={item}
+          sidebar={sidebarSurface}
+          canEdit={canEditThreadGroupEnvironment(threadGroupEnvironmentId(item.group))}
+          onToggle={toggleThreadGroupCollapsed}
+          onEdit={editThreadGroups}
+        />
+      );
     if (item.type === "v2-project-folder" || item.type === "v2-project-folder-more") {
       return renderThreadListV2ProjectFolderRow({
         item,
+        namedGroups,
         scopeByKey: folderScopeByKey,
         resolveNewThreadProject: (scope) =>
           resolveNewThreadProject(
@@ -692,6 +722,8 @@ export function HomeScreen(props: HomeScreenProps) {
         onResetFolderOrder: (folderKey) => setProjectFolderArranged(folderKey, false),
         folderOrdering: folderOrderingFor(
           threadListV2Layout.projectFolders?.map((folder) => folder.key) ?? [],
+          item.folderKey,
+          namedGroups,
         ),
         pane: sidebarSurface ? "sidebar" : "screen",
       });
@@ -735,6 +767,11 @@ export function HomeScreen(props: HomeScreenProps) {
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
       <ThreadListV2Row
+        openChildKey={
+          !activeNewTask && threadKey === selectedThreadKey
+            ? (primaryColumn?.selectedThreadKey ?? null)
+            : null
+        }
         rowLayout={rowLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={threadKey === selectedThreadKey}
@@ -810,6 +847,11 @@ export function HomeScreen(props: HomeScreenProps) {
         onUnpinThread={handleUnpinThread}
         onSetThreadAutoSettle={handleSetThreadAutoSettle}
         onMoveThread={handleMoveThread}
+        namedThreadGroups={threadGroups}
+        canAddToNamedThreadGroup={threadListV2Layout.activeThreadKeys?.has(threadKey) === true}
+        onEditNamedThreadGroups={
+          canEditThreadGroupEnvironment(thread.environmentId) ? editThreadGroups : undefined
+        }
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
@@ -837,11 +879,19 @@ export function HomeScreen(props: HomeScreenProps) {
     rowPermissionsByEnvironmentId,
     environmentLabelsById,
     searchQuery: props.searchQuery,
+    openChildKey: primaryColumn?.selectedThreadKey,
     selectedThreadKey,
     selectionMode,
     selectedThreadKeys,
     preferredFolderProjectKey,
     folderScopeByKey,
+    visibleFolderOrder,
+    projectFolderOrder,
+    projectFoldersByActivity,
+    namedGroups,
+    threadGroups,
+    canEditThreadGroupEnvironment,
+    activeThreadKeys: threadListV2Layout.activeThreadKeys,
     threadSearchMatchByKey,
     rowLayout,
   };

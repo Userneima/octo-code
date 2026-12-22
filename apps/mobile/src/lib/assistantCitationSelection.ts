@@ -1,5 +1,9 @@
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { createAssistantTextSelector } from "@t3tools/shared/assistantCitations";
+import {
+  createAssistantTextSelector,
+  findAssistantCitationText,
+  type AssistantTextSelector,
+} from "@t3tools/shared/assistantCitations";
 import {
   splitCodexArtifactTemplateMarkdown,
   renderCodexInlineDirectivesAsMarkdown,
@@ -117,4 +121,40 @@ export function collectMobileAssistantTextSelectors(markdown: string, path: stri
     const selector = createAssistantTextSelector(fullText, start, start + quote.length);
     return selector ? [{ selector: { ...selector, text }, index, count: matches.length }] : [];
   });
+}
+
+// The native renderer indexes each Markdown view separately, including inside details.
+export function mobilePinnedPassage(markdown: string, selector: AssistantTextSelector) {
+  const normalize = (value: string) => value.replace(/\s+/g, " ");
+  const segments = citationSegments(markdown).filter((segment) => segment.text.trim());
+  const fullText = normalize(segments.map((segment) => segment.text).join("\n"));
+  const quote = normalize(selector.text);
+  const start =
+    fullText.slice(selector.start, selector.end) === quote
+      ? selector.start
+      : findAssistantCitationText(fullText, selector)?.start;
+  if (start === undefined) return null;
+  let offset = 0;
+  for (const segment of segments) {
+    const text = normalize(segment.text).trim();
+    if (offset === 0 && /^\s/.test(fullText)) offset = 1;
+    const matches = occurrences(text, quote);
+    const index = matches.indexOf(start - offset);
+    if (index !== -1)
+      return { path: segment.path, quote: selector.text, index, count: matches.length };
+    offset += text.length + 1;
+  }
+  return null;
+}
+
+export function renderedPassageRange(
+  shown: string,
+  passage: NonNullable<ReturnType<typeof mobilePinnedPassage>>,
+) {
+  const matches = occurrences(shown, passage.quote);
+  const start = matches[passage.index];
+  // If rendering changed, keep the message jump rather than marking another occurrence.
+  return matches.length === passage.count && start !== undefined
+    ? { start, end: start + passage.quote.length }
+    : null;
 }

@@ -20,10 +20,11 @@ import {
   type ThreadId,
   type AgentFilesSnapshot,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { describeSchedule } from "../settings/scheduledTaskPresentation";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { uuidv4 } from "../../lib/uuid";
 import { useVisibleThreadShells, useEnvironmentServerConfig } from "../../state/entities";
@@ -38,11 +39,13 @@ function Action({
   onPress,
   disabled,
   selected,
+  danger,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   selected?: boolean;
+  danger?: boolean;
 }) {
   return (
     <Pressable
@@ -56,9 +59,11 @@ function Action({
         className={
           disabled
             ? "text-foreground-muted"
-            : selected
-              ? "font-t3-semibold text-foreground"
-              : "text-foreground"
+            : danger
+              ? "text-danger-foreground"
+              : selected
+                ? "font-t3-semibold text-foreground"
+                : "text-foreground"
         }
       >
         {selected ? "✓ " : ""}
@@ -161,105 +166,109 @@ export function AgentShelf({
       </View>
       {page ? (
         <Modal animationType="slide" onRequestClose={() => set(null)}>
-          <SafeAreaView className="flex-1 bg-screen">
-            <KeyboardAvoidingView behavior="padding" className="flex-1">
-              <View className="flex-row items-center justify-between px-3">
-                <Action
-                  label={page.kind === "home" || page.kind === "tools" ? gt`Done` : gt`Back`}
-                  onPress={() =>
-                    page.kind === "home" || page.kind === "tools" ? set(null) : back()
-                  }
-                />
-                <Text
-                  className="flex-1 text-right font-t3-semibold text-foreground"
-                  numberOfLines={1}
-                >
-                  {room?.name ?? profile?.name ?? (page.kind === "tools" ? "MCP" : gt`Agents`)}
-                </Text>
-              </View>
-              <ScrollView
-                key={page.kind}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ padding: 18, gap: 12 }}
-              >
-                {page.kind === "tools" ? (
-                  <Tools environmentId={environmentId} />
-                ) : query.error || query.data?.loadError ? (
-                  <>
-                    <Text>{query.error ?? query.data?.loadError}</Text>
-                    <Action label={gt`Retry`} onPress={query.refresh} />
-                  </>
-                ) : !query.data ? (
-                  <Text>{gt`Loading…`}</Text>
-                ) : page.kind === "home" ? (
-                  <>
-                    <Text className="font-t3-semibold">
-                      {gt`Needs you`} · {pending.length}
+          <SafeAreaProvider style={{ flex: 1 }}>
+            <View className="flex-1 bg-screen">
+              <SafeAreaView style={{ flex: 1 }}>
+                <KeyboardAvoidingView behavior="padding" className="flex-1">
+                  <View className="flex-row items-center justify-between px-3">
+                    <Action
+                      label={page.kind === "home" || page.kind === "tools" ? gt`Done` : gt`Back`}
+                      onPress={() =>
+                        page.kind === "home" || page.kind === "tools" ? set(null) : back()
+                      }
+                    />
+                    <Text
+                      className="flex-1 text-right font-t3-semibold text-foreground"
+                      numberOfLines={1}
+                    >
+                      {room?.name ?? profile?.name ?? (page.kind === "tools" ? "MCP" : gt`Agents`)}
                     </Text>
-                    {pending.map(({ agent, kind }) => (
-                      <Action
-                        key={agent.id}
-                        label={
-                          agent.name +
-                          " · " +
-                          {
-                            approval: gt`Approval needed`,
-                            question: gt`Question waiting`,
-                            plan: gt`Plan ready`,
-                            error: gt`Failed`,
-                          }[kind]
-                        }
-                        onPress={() => open(agent.threadId)}
-                      />
-                    ))}
-                    <View className="flex-row flex-wrap">
-                      <Action label={gt`New agent`} onPress={() => set({ kind: "create" })} />
-                      <Action
-                        label={gt`New group`}
-                        disabled={!agents.length}
-                        onPress={() => set({ kind: "newGroup" })}
-                      />
-                    </View>
-                    {groups.map((g) => (
-                      <Action
-                        key={g.id}
-                        label={g.name + " · " + g.memberIds.length}
-                        onPress={() => set({ kind: "room", id: g.id })}
-                      />
-                    ))}
-                    {agents.map((a) => (
-                      <View className="flex-row items-center border-t border-border" key={a.id}>
-                        <View className="flex-1">
+                  </View>
+                  <ScrollView
+                    key={page.kind}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ padding: 18, gap: 12 }}
+                  >
+                    {page.kind === "tools" ? (
+                      <Tools environmentId={environmentId} />
+                    ) : query.error || query.data?.loadError ? (
+                      <>
+                        <Text>{query.error ?? query.data?.loadError}</Text>
+                        <Action label={gt`Retry`} onPress={query.refresh} />
+                      </>
+                    ) : !query.data ? (
+                      <Text>{gt`Loading…`}</Text>
+                    ) : page.kind === "home" ? (
+                      <>
+                        <Text className="font-t3-semibold">
+                          {gt`Needs you`} · {pending.length}
+                        </Text>
+                        {pending.map(({ agent, kind }) => (
                           <Action
-                            label={a.name + "  @" + a.handle}
-                            onPress={() => open(a.threadId)}
+                            key={agent.id}
+                            label={
+                              agent.name +
+                              " · " +
+                              {
+                                approval: gt`Approval needed`,
+                                question: gt`Question waiting`,
+                                plan: gt`Plan ready`,
+                                error: gt`Failed`,
+                              }[kind]
+                            }
+                            onPress={() => open(agent.threadId)}
+                          />
+                        ))}
+                        <View className="flex-row flex-wrap">
+                          <Action label={gt`New agent`} onPress={() => set({ kind: "create" })} />
+                          <Action
+                            label={gt`New group`}
+                            disabled={!agents.length}
+                            onPress={() => set({ kind: "newGroup" })}
                           />
                         </View>
-                        <Action
-                          label={gt`Profile`}
-                          onPress={() => set({ kind: "profile", id: a.id })}
-                        />
-                      </View>
-                    ))}
-                  </>
-                ) : page.kind === "create" ? (
-                  <Create {...ctx} />
-                ) : profile ? (
-                  <Profile {...ctx} agent={profile} />
-                ) : room ? (
-                  <Room {...ctx} agents={agents} group={room} />
-                ) : page.kind === "newGroup" ? (
-                  <GroupEditor
-                    {...ctx}
-                    agents={agents}
-                    saved={(g) => set({ kind: "room", id: g.id })}
-                  />
-                ) : (
-                  <Text>{gt`No longer available`}</Text>
-                )}
-              </ScrollView>
-            </KeyboardAvoidingView>
-          </SafeAreaView>
+                        {groups.map((g) => (
+                          <Action
+                            key={g.id}
+                            label={g.name + " · " + g.memberIds.length}
+                            onPress={() => set({ kind: "room", id: g.id })}
+                          />
+                        ))}
+                        {agents.map((a) => (
+                          <View className="flex-row items-center border-t border-border" key={a.id}>
+                            <View className="flex-1">
+                              <Action
+                                label={a.name + "  @" + a.handle}
+                                onPress={() => open(a.threadId)}
+                              />
+                            </View>
+                            <Action
+                              label={gt`Profile`}
+                              onPress={() => set({ kind: "profile", id: a.id })}
+                            />
+                          </View>
+                        ))}
+                      </>
+                    ) : page.kind === "create" ? (
+                      <Create {...ctx} />
+                    ) : profile ? (
+                      <Profile {...ctx} agent={profile} />
+                    ) : room ? (
+                      <Room {...ctx} agents={agents} group={room} />
+                    ) : page.kind === "newGroup" ? (
+                      <GroupEditor
+                        {...ctx}
+                        agents={agents}
+                        saved={(g) => set({ kind: "room", id: g.id })}
+                      />
+                    ) : (
+                      <Text>{gt`No longer available`}</Text>
+                    )}
+                  </ScrollView>
+                </KeyboardAvoidingView>
+              </SafeAreaView>
+            </View>
+          </SafeAreaProvider>
         </Modal>
       ) : null}
     </View>
@@ -372,9 +381,56 @@ function Create({ environmentId, open }: Context) {
   );
 }
 
+function BoundTasks({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useLocale();
+  const query = useEnvironmentQuery(server.scheduledTasksLive({ environmentId, input: {} }));
+  const tasks = query.data?.tasks.filter((task) => task.threadId === threadId) ?? [];
+  return (
+    <View className="gap-2 border-t border-border py-3">
+      <Text className="font-t3-semibold">{gt`Scheduled tasks`}</Text>
+      {query.error ? (
+        <>
+          <Text>{query.error}</Text>
+          <Action label={gt`Retry`} onPress={query.refresh} />
+        </>
+      ) : !query.data ? (
+        <Text>{gt`Loading…`}</Text>
+      ) : tasks.length === 0 ? (
+        <Text className="text-foreground-muted">{gt`No scheduled tasks for this agent.`}</Text>
+      ) : (
+        tasks.map((task) => (
+          <View key={task.id} className="gap-1">
+            <Text>{task.title}</Text>
+            <Text className="text-sm text-foreground-muted">
+              {describeSchedule(task, query.data?.timeZone, m, locale)} ·{" "}
+              {task.enabled ? gt`Active` : gt`Paused`}
+            </Text>
+            {task.enabled && task.nextRunAt ? (
+              <Text className="text-sm text-foreground-muted">{gt`Next run: ${{ time: new Date(task.nextRunAt).toLocaleString() }}`}</Text>
+            ) : null}
+          </View>
+        ))
+      )}
+    </View>
+  );
+}
+
 function Profile({ environmentId, agent, back }: Context & { agent: AgentProfile }) {
   const gt = useGT();
   const agentId = agent.id;
+  const remove = useAtomCommand(server.deleteAgent, { reportFailure: false });
+  const canRemove = useAtomValue(server.deleteAgent.permissionAtom(environmentId));
+  const [confirming, confirm] = useState(false);
+  const [archive, setArchive] = useState(true);
+  const [erase, setErase] = useState(false);
   const fileNames = { soul: "SOUL.md", memory: "MEMORY.md" } as const;
   const [name, setName] = useState(agent.name);
   const [bio, setBio] = useState(agent.bio);
@@ -444,6 +500,71 @@ function Profile({ environmentId, agent, back }: Context & { agent: AgentProfile
           <Action label={gt`Cancel`} onPress={() => setDoc(null)} />
         </>
       ) : null}
+      <BoundTasks environmentId={environmentId} threadId={agent.threadId} />
+      {canRemove && !doc ? (
+        confirming ? (
+          <View className="gap-2 border-t border-border py-2">
+            <Text>{gt`Remove ${{ name: agent.name }} from the agent list and its groups?`}</Text>
+            <Action
+              label={gt`Archive home chat`}
+              selected={archive}
+              disabled={op.busy || (canWrite && erase)}
+              onPress={() => setArchive(!archive)}
+            />
+            {canWrite ? (
+              <Action
+                label={gt`Also delete the agent folder and all its files`}
+                selected={erase}
+                disabled={op.busy}
+                onPress={() => {
+                  if (!erase) setArchive(true);
+                  setErase(!erase);
+                }}
+              />
+            ) : null}
+            {canWrite && erase ? (
+              <Text className="text-danger-foreground">{gt`This permanently deletes ${{ folder: agent.folderPath }}, including SOUL.md and MEMORY.md.`}</Text>
+            ) : null}
+            <View className="flex-row flex-wrap">
+              <Action
+                label={gt`Cancel`}
+                disabled={op.busy}
+                onPress={() => {
+                  confirm(false);
+                  setErase(false);
+                  setArchive(true);
+                }}
+              />
+              <Action
+                danger
+                label={canWrite && erase ? gt`Remove and delete files` : gt`Confirm removal`}
+                disabled={op.busy}
+                onPress={() =>
+                  op.run(
+                    () =>
+                      remove({
+                        environmentId,
+                        input: {
+                          agentId,
+                          archiveThread: archive || (canWrite && erase),
+                          deleteFolder: canWrite && erase,
+                        },
+                      }),
+                    back,
+                  )
+                }
+              />
+            </View>
+          </View>
+        ) : (
+          <Action
+            danger
+            label={gt`Remove agent`}
+            disabled={op.busy}
+            onPress={() => confirm(true)}
+          />
+        )
+      ) : null}
       {op.notice}
     </>
   );
@@ -451,6 +572,7 @@ function Profile({ environmentId, agent, back }: Context & { agent: AgentProfile
 type GroupProps = Context & { agents: readonly AgentProfile[] };
 function GroupEditor({
   environmentId,
+  back,
   agents,
   group,
   saved,
@@ -459,6 +581,9 @@ function GroupEditor({
   const [name, setName] = useState(group?.name ?? "");
   const [ids, setIds] = useState<readonly AgentId[]>(group?.memberIds ?? []);
   const save = useAtomCommand(server.upsertAgentGroup);
+  const remove = useAtomCommand(server.deleteAgentGroup, { reportFailure: false });
+  const canRemove = useAtomValue(server.deleteAgentGroup.permissionAtom(environmentId));
+  const [confirming, confirm] = useState(false);
   const allowed = useAtomValue(server.upsertAgentGroup.permissionAtom(environmentId));
   const op = useOperation();
   return (
@@ -495,6 +620,31 @@ function GroupEditor({
           )
         }
       />
+      {group && canRemove ? (
+        confirming ? (
+          <>
+            <Text>{gt`Delete “${{ name: group.name }}” and its chat history? The agents and their own chats will remain.`}</Text>
+            <View className="flex-row">
+              <Action label={gt`Keep group`} disabled={op.busy} onPress={() => confirm(false)} />
+              <Action
+                danger
+                label={gt`Confirm delete`}
+                disabled={op.busy}
+                onPress={() =>
+                  op.run(() => remove({ environmentId, input: { groupId: group.id } }), back)
+                }
+              />
+            </View>
+          </>
+        ) : (
+          <Action
+            danger
+            label={gt`Delete group`}
+            disabled={op.busy}
+            onPress={() => confirm(true)}
+          />
+        )
+      ) : null}
     </>
   );
 }

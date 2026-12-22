@@ -574,6 +574,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
 
 function simpleThreadCommand(
   type:
+    | "thread.make-independent"
     | "thread.archive"
     | "thread.unarchive"
     | "thread.settle"
@@ -709,6 +710,12 @@ export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function
 ) {
   return yield* simpleThreadCommand("thread.unpin", input);
 });
+
+export const makeThreadIndependent = Effect.fn("EnvironmentCommands.makeThreadIndependent")(
+  function* (input: ThreadCommandInput) {
+    return yield* simpleThreadCommand("thread.make-independent", input);
+  },
+);
 
 export const setThreadLineageParent = Effect.fn("EnvironmentCommands.setThreadLineageParent")(
   function* (input: SetThreadLineageParentInput) {

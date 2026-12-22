@@ -12,6 +12,8 @@ import {
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
+import { groupForProject, type ProjectGroup } from "../../lib/projectGroups";
+import { type NamedThreadGroup } from "@t3tools/shared/threadGrouping";
 import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -187,6 +189,9 @@ export function useThreadListV2(input: {
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
+  readonly namedGroups?: readonly ProjectGroup[] | undefined;
+  readonly threadGroups?: readonly NamedThreadGroup[] | undefined;
+  readonly collapsedThreadGroupIds?: ReadonlySet<string> | undefined;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
@@ -323,6 +328,8 @@ export function useThreadListV2(input: {
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
         projectFolders,
+        threadGroups: input.searchQuery.trim() ? undefined : input.threadGroups,
+        collapsedThreadGroupIds: input.collapsedThreadGroupIds,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
@@ -358,6 +365,8 @@ export function useThreadListV2(input: {
       workingShelfEnabled,
       input.workingShelfExpanded,
       projectFolders,
+      input.threadGroups,
+      input.collapsedThreadGroupIds,
       inbox.returnedAt,
       inbox.isWorking,
       input.snoozedShelfExpanded,
@@ -407,6 +416,12 @@ export function useThreadListV2(input: {
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
+      crossFolderThreadGroups: layout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: layout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: layout.flatActiveThreadGroupBlocks,
+      namedGroups:
+        input.searchQuery.trim() || input.projectRefs !== null ? undefined : input.namedGroups,
+      selectedThreadKey: input.selectedThreadKey,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -429,6 +444,10 @@ export function useThreadListV2(input: {
     });
   }, [
     layout,
+    input.namedGroups,
+    input.searchQuery,
+    input.projectRefs,
+    input.selectedThreadKey,
     pendingTasks,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
@@ -443,7 +462,9 @@ export function useThreadListV2(input: {
     input.shelfPreferencesLoaded,
     messages,
   ]);
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
+  // Recycled folder headers keep their menu handlers until the list sees a new order.
+  const visibleFolderOrder = JSON.stringify(layout.projectFolders?.map((folder) => folder.key));
+  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, visibleFolderOrder };
 }
 
 const EMPTY_PROJECT_SCOPES: ReadonlyMap<string, HomeProjectScope> = new Map();
@@ -483,6 +504,8 @@ function orderProjectFolderScopes(
 }
 
 export interface ProjectFolderOrdering {
+  readonly visible: ReadonlyArray<HomeProjectScope>;
+  readonly moveTo: (folderKey: string, targetKey: string) => void;
   readonly availability: (folderKey: string) => {
     readonly canMoveUp: boolean;
     readonly canMoveDown: boolean;
@@ -544,33 +567,44 @@ export function useThreadListProjectFolders(input: {
   }, [enabled, orderedScopes, filterScope, collapsedKeys, showAllKeys, arrangedKeys]);
   const openScopes = orderedScopes.filter((scope) => !scope.archived);
   // Moves step between folders the list shows: unpinned folders without active threads are hidden.
-  const folderOrderingFor = (visibleKeys: ReadonlyArray<string>): ProjectFolderOrdering | null => {
+  const folderOrderingFor = (
+    visibleKeys: ReadonlyArray<string>,
+    folderKey?: string,
+    groups?: readonly ProjectGroup[],
+  ): ProjectFolderOrdering | null => {
     if (!enabled || filterScope !== null || !onSaveOrder) return null;
     const shown = new Set(visibleKeys);
-    const visible = openScopes.filter((scope) => shown.has(scope.key));
+    const section = groups && folderKey ? groupForProject(groups, folderKey) : undefined;
+    const visible = openScopes.filter(
+      (scope) =>
+        shown.has(scope.key) && (!groups || groupForProject(groups, scope.key) === section),
+    );
     const neighbor = (folderKey: string, direction: "up" | "down") => {
       const index = visible.findIndex((scope) => scope.key === folderKey);
       const next = visible[index + (direction === "up" ? -1 : 1)];
       // Pinned folders stay above the rest, so a move never crosses that boundary.
       return index >= 0 && next && next.pinned === visible[index]!.pinned ? next : null;
     };
+    const moveTo = (folderKey: string, targetKey: string) => {
+      const from = visible.findIndex((scope) => scope.key === folderKey);
+      const to = visible.findIndex((scope) => scope.key === targetKey);
+      const moved = visible[from];
+      const target = visible[to];
+      if (!moved || !target || from === to || moved.pinned !== target.pinned) return;
+      const scopes = openScopes.filter((scope) => scope.key !== folderKey);
+      scopes.splice(scopes.indexOf(target) + (from < to ? 1 : 0), 0, moved);
+      onSaveOrder(scopes.flatMap(scopeOrderKeys));
+    };
     return {
+      visible,
+      moveTo,
       availability: (folderKey) => ({
         canMoveUp: neighbor(folderKey, "up") !== null,
         canMoveDown: neighbor(folderKey, "down") !== null,
       }),
       move: (folderKey, direction) => {
         const target = neighbor(folderKey, direction);
-        if (target === null) return;
-        const moved = openScopes.find((scope) => scope.key === folderKey);
-        if (moved === undefined) return;
-        const scopes = openScopes.filter((scope) => scope.key !== folderKey);
-        const at = scopes.indexOf(target) + (direction === "up" ? 0 : 1);
-        scopes.splice(at, 0, moved);
-        const keys = scopes.flatMap(scopeOrderKeys);
-        // Projects this list leaves out (archived, filtered, other devices') keep their entries.
-        const listed = new Set(keys);
-        onSaveOrder([...keys, ...(savedOrder ?? []).filter((key) => !listed.has(key))]);
+        if (target) moveTo(folderKey, target.key);
       },
       reset: appliedOrder !== null && appliedOrder.length > 0 ? () => onSaveOrder([]) : undefined,
     };

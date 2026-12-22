@@ -71,6 +71,8 @@ export interface MarkdownLinkCustomization {
   readonly chip?: { readonly accent?: string; readonly tintsIcon: boolean };
 }
 
+export type PassageAction = "cite" | "pin" | "sideChat";
+
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
   readonly userMessage?: boolean;
@@ -79,7 +81,7 @@ export interface SelectableMarkdownTextProps {
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly preserveSoftBreaks?: boolean;
   readonly onLinkPress?: (href: string) => void;
-  readonly onCiteText?: (text: string) => void;
+  readonly passageActions?: Partial<Record<PassageAction, (text: string) => void>> | undefined;
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;

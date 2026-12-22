@@ -1,3 +1,4 @@
+import { editProjectGroups } from "../../lib/projectGroups";
 import { folderDropOverKey } from "./threadDragGap";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -351,6 +352,71 @@ describe("project folders", () => {
         arrangedKeys,
       },
     });
+
+  it("groups whole folders, leaves the current project visible and restores the original order on ungroup", () => {
+    const keys = ["a", "b", "c"];
+    const layout = buildThreadListV2Items({
+      threads: keys.map((key) =>
+        makeThread({ id: ThreadId.make(key), title: key, projectId: ProjectId.make(key) }),
+      ),
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: keys.map((key) => ({
+          key,
+          memberProjectRefs: [{ environmentId, projectId: ProjectId.make(key) }],
+        })),
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+    });
+    const list = (
+      namedGroups: ReturnType<typeof editProjectGroups>,
+      selectedThreadKey: string | null = null,
+    ) =>
+      buildThreadListV2ListItems({
+        ...layout,
+        pendingTasks: [],
+        namedGroups,
+        selectedThreadKey,
+      }).map((row) =>
+        row.type === "v2-project-group"
+          ? row.group.name
+          : row.type === "v2-project-folder"
+            ? row.folderKey
+            : row.type === "v2-thread"
+              ? row.item.thread.title
+              : row.type,
+      );
+    const created = editProjectGroups([], {
+      type: "create",
+      name: " Work ",
+      id: "g",
+      projectKey: "c",
+    });
+    const added = editProjectGroups(created, { type: "move", id: "g", projectKey: "a" });
+    expect(list(added)).toEqual(["Work", "a", "a", "c", "c", "b", "b"]);
+    const closed = editProjectGroups(added, { type: "toggle", id: "g" });
+    expect(list(closed)).toEqual(["Work", "b", "b"]);
+    expect(list(closed, `${environmentId}:c`)).toEqual(["Work", "c", "c", "b", "b"]);
+    const renamed = editProjectGroups(closed, { type: "rename", id: "g", name: "Notes" });
+    expect(list(editProjectGroups(renamed, { type: "move", id: null, projectKey: "a" }))).toEqual([
+      "Notes",
+      "a",
+      "a",
+      "b",
+      "b",
+    ]);
+    expect(list(editProjectGroups(renamed, { type: "remove", id: "g" }))).toEqual([
+      "a",
+      "a",
+      "b",
+      "b",
+      "c",
+      "c",
+    ]);
+  });
 
   it("lists by latest message until the folder is arranged, then by saved order", () => {
     expect(layoutFor(new Set()).items.map((item) => item.thread.id)).toEqual(["newer", "older"]);
@@ -1441,5 +1507,254 @@ describe("thread multi-select state and bulk action planning", () => {
       "queued",
       "legacy",
     ]);
+  });
+});
+
+describe("named thread groups", () => {
+  const projectA = ProjectId.make("project-a");
+  const projectB = ProjectId.make("project-b");
+  const folderOf = (projectId: ProjectId) => ({
+    key: `${environmentId}:${projectId}`,
+    memberProjectRefs: [{ environmentId, projectId }],
+  });
+
+  it("nests a single-folder group inside its folder, indents members, and retains the selected thread when collapsed", () => {
+    const t1 = makeThread({ id: ThreadId.make("t1"), title: "T1", projectId: projectA });
+    const t2 = makeThread({
+      id: ThreadId.make("t2"),
+      title: "T2",
+      projectId: projectA,
+      runtime: {
+        status: "running",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6",
+        startedAt: "2026-06-01T23:55:00.000Z",
+        activeTurnId: null,
+      } as never,
+    });
+    const t3 = makeThread({ id: ThreadId.make("t3"), title: "T3", projectId: projectA });
+    const group = {
+      id: "g1",
+      name: "Feature A",
+      threadKeys: [`${environmentId}:t1`, `${environmentId}:t2`],
+    };
+
+    const expandedLayout = buildThreadListV2Items({
+      threads: [t1, t2, t3],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [folderOf(projectA)],
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+      threadGroups: [group],
+      collapsedThreadGroupIds: new Set(),
+      selectedThreadKey: `${environmentId}:t1`,
+    });
+    const expandedRows = buildThreadListV2ListItems({
+      items: expandedLayout.items,
+      pendingTasks: [],
+      projectFolders: expandedLayout.projectFolders,
+      crossFolderThreadGroups: expandedLayout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: expandedLayout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: expandedLayout.flatActiveThreadGroupBlocks,
+      selectedThreadKey: `${environmentId}:t1`,
+    });
+    expect(expandedRows.map((row) => row.key)).toEqual([
+      `v2-project-folder:${environmentId}:${projectA}`,
+      "v2-thread-group:g1",
+      `v2-thread:${environmentId}:t1`,
+      `v2-thread:${environmentId}:t2`,
+      `v2-thread:${environmentId}:t3`,
+    ]);
+    const memberRow = expandedRows[2];
+    expect(memberRow?.type === "v2-thread" ? memberRow.item.groupDepth : -1).toBe(1);
+    const headerRow = expandedRows[1];
+    expect(headerRow?.type === "v2-thread-group" ? headerRow.nestedInFolder : false).toBe(true);
+
+    const collapsedLayout = buildThreadListV2Items({
+      threads: [t1, t2, t3],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [folderOf(projectA)],
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+      threadGroups: [group],
+      collapsedThreadGroupIds: new Set(["g1"]),
+      selectedThreadKey: `${environmentId}:t1`,
+    });
+    const collapsedRows = buildThreadListV2ListItems({
+      items: collapsedLayout.items,
+      pendingTasks: [],
+      projectFolders: collapsedLayout.projectFolders,
+      crossFolderThreadGroups: collapsedLayout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: collapsedLayout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: collapsedLayout.flatActiveThreadGroupBlocks,
+      selectedThreadKey: `${environmentId}:t1`,
+    });
+    expect(collapsedRows.map((row) => row.key)).toEqual([
+      `v2-project-folder:${environmentId}:${projectA}`,
+      "v2-thread-group:g1",
+      `v2-thread:${environmentId}:t1`,
+      `v2-thread:${environmentId}:t3`,
+    ]);
+    const collapsedHeader = collapsedRows[1];
+    expect(collapsedHeader?.type).toBe("v2-thread-group");
+    if (collapsedHeader?.type === "v2-thread-group") {
+      expect(collapsedHeader.count).toBe(2);
+      expect(collapsedHeader.collapsed).toBe(true);
+      expect(collapsedHeader.dot).toBe("working");
+    }
+  });
+
+  it("places cross-folder thread groups above project folders and groups, and supports flat mode", () => {
+    const tA = makeThread({ id: ThreadId.make("ta"), title: "TA", projectId: projectA });
+    const tB = makeThread({ id: ThreadId.make("tb"), title: "TB", projectId: projectB });
+    const tC = makeThread({ id: ThreadId.make("tc"), title: "TC", projectId: projectB });
+    const cross = {
+      id: "cross-1",
+      name: "Cross Work",
+      threadKeys: [`${environmentId}:ta`, `${environmentId}:tb`],
+    };
+
+    const layout = buildThreadListV2Items({
+      threads: [tA, tB, tC],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [folderOf(projectA), folderOf(projectB)],
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+      threadGroups: [cross],
+      collapsedThreadGroupIds: new Set(),
+    });
+    const rows = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      projectFolders: layout.projectFolders,
+      crossFolderThreadGroups: layout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: layout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: layout.flatActiveThreadGroupBlocks,
+      namedGroups: [
+        {
+          id: "pg1",
+          name: "Projects",
+          projectKeys: [`${environmentId}:${projectB}`],
+          collapsed: false,
+        },
+      ],
+    });
+    expect(rows.map((row) => row.key)).toEqual([
+      "v2-thread-group:cross-1",
+      `v2-thread:${environmentId}:ta`,
+      `v2-thread:${environmentId}:tb`,
+      "v2-project-group:pg1",
+      `v2-project-folder:${environmentId}:${projectB}`,
+      `v2-thread:${environmentId}:tc`,
+    ]);
+    const crossHeader = rows[0];
+    expect(crossHeader?.type === "v2-thread-group" ? crossHeader.nestedInFolder : true).toBe(false);
+
+    const flatLayout = buildThreadListV2Items({
+      threads: [tA, tB, tC],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: null,
+      threadGroups: [cross],
+      collapsedThreadGroupIds: new Set(),
+    });
+    const flatRows = buildThreadListV2ListItems({
+      items: flatLayout.items,
+      pendingTasks: [],
+      projectFolders: null,
+      crossFolderThreadGroups: flatLayout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: flatLayout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: flatLayout.flatActiveThreadGroupBlocks,
+    });
+    expect(flatRows.map((row) => row.key)).toEqual([
+      "v2-thread-group:cross-1",
+      `v2-thread:${environmentId}:ta`,
+      `v2-thread:${environmentId}:tb`,
+      `v2-thread:${environmentId}:tc`,
+    ]);
+  });
+
+  it("keeps an expanded overflow group open when it holds the selected thread", () => {
+    const folderThreads = Array.from({ length: 8 }, (_, index) =>
+      makeThread({
+        id: ThreadId.make(`t${index}`),
+        title: `T${index}`,
+        projectId: projectA,
+        updatedAt: new Date(Date.parse(NOW) - index * 60_000).toISOString(),
+      }),
+    );
+    const overflowGroup = {
+      id: "overflow-g",
+      name: "Overflow",
+      threadKeys: [`${environmentId}:t6`, `${environmentId}:t7`],
+    };
+    const layout = buildThreadListV2Items({
+      threads: folderThreads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [folderOf(projectA)],
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+      threadGroups: [overflowGroup],
+      collapsedThreadGroupIds: new Set(),
+      selectedThreadKey: `${environmentId}:t7`,
+    });
+    const rows = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      projectFolders: layout.projectFolders,
+      crossFolderThreadGroups: layout.crossFolderThreadGroups,
+      folderThreadGroupBlocks: layout.folderThreadGroupBlocks,
+      flatActiveThreadGroupBlocks: layout.flatActiveThreadGroupBlocks,
+      selectedThreadKey: `${environmentId}:t7`,
+    });
+    const header = rows.find((row) => row.key === "v2-thread-group:overflow-g");
+    expect(header?.type).toBe("v2-thread-group");
+    if (header?.type === "v2-thread-group") {
+      expect(header.collapsed).toBe(false);
+    }
+    expect(rows.some((row) => row.key === `v2-thread:${environmentId}:t6`)).toBe(true);
+    expect(rows.some((row) => row.key === `v2-thread:${environmentId}:t7`)).toBe(true);
+  });
+
+  it("reports activeThreadKeys for mobile search results while excluding settled and snoozed threads", () => {
+    const active = makeThread({ id: ThreadId.make("s-active"), title: "Alpha active" });
+    const settled = makeThread({
+      id: ThreadId.make("s-settled"),
+      title: "Alpha settled",
+      settledOverride: "settled",
+    });
+    const snoozed = makeThread({
+      id: ThreadId.make("s-snoozed"),
+      title: "Alpha snoozed",
+      snoozedUntil: new Date(Date.parse(NOW) + 3_600_000).toISOString(),
+    });
+    const layout = buildThreadListV2Items({
+      threads: [active, settled, snoozed],
+      environmentId: null,
+      searchQuery: "alpha",
+      now: NOW,
+      settlementEnvironmentIds: new Set([environmentId]),
+      snoozeEnvironmentIds: new Set([environmentId]),
+    });
+    expect(layout.activeThreadKeys?.has(`${environmentId}:s-active`)).toBe(true);
+    expect(layout.activeThreadKeys?.has(`${environmentId}:s-settled`)).toBe(false);
+    expect(layout.activeThreadKeys?.has(`${environmentId}:s-snoozed`)).toBe(false);
   });
 });

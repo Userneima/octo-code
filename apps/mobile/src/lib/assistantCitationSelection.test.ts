@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
+import {
+  collectMobileAssistantTextSelectors,
+  mobilePinnedPassage,
+  renderedPassageRange,
+} from "./assistantCitationSelection";
 import {
   findAssistantCitationText,
   serializeAssistantCitation,
@@ -15,6 +19,10 @@ it("offers distinct source choices within a block and maps recursive folds witho
   expect([first?.index, first?.count, second?.index, second?.count]).toEqual([0, 2, 1, 2]);
   const rendered = `${"x".repeat(40)}quote${"x".repeat(40)} ${"x".repeat(40)}quote${"x".repeat(40)}`;
   expect(second?.selector.start).toBe(rendered.lastIndexOf("quote"));
+  const passage = mobilePinnedPassage(markdown, second!.selector);
+  expect(passage?.path).toBe("1/1/0:0");
+  expect(renderedPassageRange("First quote here", passage!)).toEqual({ start: 6, end: 11 });
+  expect(renderedPassageRange("quote or quote", passage!)).toBeNull();
   // Identical context on both sides stays ambiguous rather than guessing.
   expect(findAssistantCitationText(rendered, second!.selector)).toBeNull();
   const markers = [first!, second!].map(({ selector }) =>

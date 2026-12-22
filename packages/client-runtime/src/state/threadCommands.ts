@@ -58,6 +58,7 @@ import {
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
+  makeThreadIndependent,
   setThreadLineageParent,
   setThreadAutoSettle,
   settleThread,
@@ -358,6 +359,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     reorderActive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:reorder-active",
       execute: withShellReceipt(reorderActiveThread),
+      scheduler,
+      concurrency,
+    }),
+    makeIndependent: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:make-independent",
+      execute: withShellReceipt(makeThreadIndependent),
       scheduler,
       concurrency,
     }),

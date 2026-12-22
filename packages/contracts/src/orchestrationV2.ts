@@ -732,6 +732,19 @@ export const isDelegatedAppThread = (
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
+/** Only user-addressable child conversations can leave their parent. */
+export function canMakeThreadIndependent(
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource" | "delegatedFrom">,
+): boolean {
+  return (
+    thread.lineage.workflowStep !== true &&
+    !isProviderNativeSubagentThread(thread) &&
+    thread.delegatedFrom == null &&
+    thread.lineage.parentThreadId !== null &&
+    (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
+  );
+}
+
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
 export function isProviderNativeSubagentThread(
   thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
@@ -3840,6 +3853,11 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     orderKey: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.make-independent"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   /** Nests the thread under `parentThreadId` for display, or removes it from the group with null. */
   Schema.Struct({

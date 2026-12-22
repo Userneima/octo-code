@@ -14,7 +14,12 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "make-independent"
   | "remove-from-group"
+  | "thread-group"
+  | "thread-group:new"
+  | `thread-group:add:${string}`
+  | "thread-group:remove"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -111,8 +116,14 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
+  readonly canMakeIndependent?: boolean;
   /** The thread is nested under a parent by the user's sidebar grouping. */
   readonly isGroupedChild?: boolean;
+  readonly threadGroupMenu?: {
+    readonly currentGroup: { readonly id: string; readonly name: string } | null;
+    readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly canAdd: boolean;
+  } | null;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -142,9 +153,11 @@ export interface ThreadActionMenuState {
 }
 
 export const MOVE_TO_PROJECT_PREFIX = "move-to-project:";
+export const THREAD_GROUP_ADD_PREFIX = "thread-group:add:";
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (action === "thread-group" || action.startsWith("thread-group:")) return false;
   return ![
     "find",
     "new-thread-on-branch",
@@ -203,12 +216,61 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.canMakeIndependent
+      ? [
+          {
+            id: "make-independent" as const,
+            label: resolve(msg("Make independent")),
+            icon: "arrow-up-right",
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
     ...(state.isGroupedChild
       ? [
           {
             id: "remove-from-group" as const,
             label: resolve(msg("Remove from group")),
             icon: "folder-tree",
+          },
+        ]
+      : []),
+    ...(state.threadGroupMenu &&
+    (state.threadGroupMenu.canAdd || state.threadGroupMenu.currentGroup !== null)
+      ? [
+          {
+            id: "thread-group" as const,
+            label: resolve(msg("Thread group")),
+            icon: "folder-tree",
+            children: [
+              ...(state.threadGroupMenu.canAdd
+                ? [
+                    {
+                      id: "thread-group:new" as const,
+                      label: resolve(msg("New group…")),
+                      icon: "folder-plus",
+                    },
+                    ...state.threadGroupMenu.groups
+                      .filter((group) => group.id !== state.threadGroupMenu?.currentGroup?.id)
+                      .map((group, index) => ({
+                        id: `${THREAD_GROUP_ADD_PREFIX}${group.id}` as const,
+                        label: group.name,
+                        ...(index === 0 ? { separatorBefore: true } : {}),
+                      })),
+                  ]
+                : []),
+              ...(state.threadGroupMenu.currentGroup !== null
+                ? [
+                    {
+                      id: "thread-group:remove" as const,
+                      label: resolve(
+                        msg`Remove from ${{ group: state.threadGroupMenu.currentGroup.name }}`,
+                      ),
+                      ...(state.threadGroupMenu.canAdd ? { separatorBefore: true } : {}),
+                    },
+                  ]
+                : []),
+            ],
           },
         ]
       : []),

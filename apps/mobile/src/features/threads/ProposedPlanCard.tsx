@@ -1,3 +1,5 @@
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -25,6 +27,13 @@ export function ProposedPlanCard(props: {
   readonly renderMarkdown: (text: string) => ReactNode;
 }) {
   const gt = useGT();
+  const autoCollapse = useAtomValue(
+    mobilePreferencesAtom,
+    (value) => AsyncResult.isSuccess(value) && value.value.autoCollapseTimeline === true,
+  );
+  const [manual, setManual] = useState<boolean | null>(null);
+  const collapsible = props.markdown.length > 900 || props.markdown.split("\n").length > 20;
+  const expanded = manual ?? !autoCollapse;
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const inFlight = useRef(false);
@@ -65,7 +74,18 @@ export function ProposedPlanCard(props: {
         </Text>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
-      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
+      {!collapsible || expanded ? (
+        props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))
+      ) : (
+        <Text numberOfLines={5}>{stripDisplayedPlanMarkdown(props.markdown)}</Text>
+      )}
+      {collapsible ? (
+        <Button
+          tone="text"
+          label={expanded ? gt`Collapse plan` : gt`Expand plan`}
+          onPress={() => setManual(!expanded)}
+        />
+      ) : null}
       <View className="flex-row">
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}

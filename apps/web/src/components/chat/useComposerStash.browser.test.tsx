@@ -127,7 +127,22 @@ it("restores a stashed code fragment with its first-line indentation", async () 
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([original]);
   });
   expect(promptRef.current).toBe("");
-
+  expect(usePromptStashStore.getState().entries[0]?.threadKey).toBe(
+    "stash-env:stash-queued-thread",
+  );
+  const other = queuedEditInput(target, promptRef);
+  await _screen.rerender(
+    <Harness
+      input={{
+        ...other,
+        routeThreadRef: { ...other.routeThreadRef, threadId: ThreadId.make("elsewhere") },
+      }}
+    />,
+  );
+  await act(pressStashShortcut);
+  expect(promptRef.current).toBe("");
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
+  await _screen.rerender(<Harness input={queuedEditInput(target, promptRef)} />);
   await act(pressStashShortcut);
   await vi.waitFor(() => {
     expect(usePromptStashStore.getState().entries).toEqual([]);

@@ -1,3 +1,4 @@
+import { createHistoryReading } from "./historyReading";
 import {
   StackActions,
   useIsFocused,
@@ -297,6 +298,7 @@ export function LinkedThreadView(props: {
     view !== null && view.thread.historyCursor !== null && view.history.failed;
   const lastLayoutHadHistoryError = useRef(false);
   const linkedThreadKey = `${target.viaEnvironmentId}:${target.environmentId}:${target.threadId}`;
+  const readingRef = useRef(createHistoryReading());
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
@@ -327,25 +329,38 @@ export function LinkedThreadView(props: {
       return;
     }
     const currentMetrics = metrics ?? scrollMetricsRef.current;
+    const viewport = {
+      ...currentMetrics,
+      timestampMs: nowTimestampMs(),
+      suppressed: !hasInitializedScrollRef.current || !focused || !appActive,
+    };
+    const boundary = {
+      hasMoreHistory: view.thread.historyCursor !== null,
+      loading: view.history.loading,
+      error: showHistoryError ? "failed" : null,
+      leadingItemId: view.thread.historyCursor ?? feed[0]?.id ?? null,
+      gaps: [],
+    };
+    const previousOffset = historyAutoLoadRef.current.lastScroll?.offset;
     const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
       type,
-      viewport: {
-        scrollOffset: currentMetrics.scrollOffset,
-        viewportSize: currentMetrics.viewportSize,
-        contentSize: currentMetrics.contentSize,
-        timestampMs: nowTimestampMs(),
-        suppressed: !hasInitializedScrollRef.current,
-      },
-      boundary: {
-        hasMoreHistory: view.thread.historyCursor !== null,
-        loading: view.history.loading,
-        error: showHistoryError ? "failed" : null,
-        leadingItemId: view.thread.historyCursor ?? feed[0]?.id ?? null,
-        gaps: [],
-      },
+      viewport,
+      boundary,
     });
     historyAutoLoadRef.current = next.state;
-    if (next.effect?.type === "load" && next.effect.target.kind === "top") {
+    if (
+      readingRef.current({
+        next,
+        viewport,
+        boundary,
+        draggedUp:
+          type === "intent-up" ||
+          (type === "scroll" &&
+            isDraggingRef.current &&
+            previousOffset !== undefined &&
+            viewport.scrollOffset < previousOffset - 1),
+      })
+    ) {
       atEnd.current = false;
       view.loadEarlier();
     }
@@ -373,6 +388,7 @@ export function LinkedThreadView(props: {
         cancelAutoLoadSettleFrame();
         atEnd.current = true;
         scrollMetricsRef.current = { scrollOffset: 0, viewportSize: 0, contentSize: 0 };
+        readingRef.current = createHistoryReading();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
         }).state;

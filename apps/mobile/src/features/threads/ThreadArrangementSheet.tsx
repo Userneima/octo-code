@@ -1,3 +1,4 @@
+import { useMoveThreadToProject } from "./useMoveThreadToProject";
 import { readEnvironmentScope } from "../../state/session";
 import {
   AuthOrchestrationOperateScope,
@@ -219,7 +220,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   useLiveThreadRows();
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread, moveFolderThread } = useThreadListActions();
-  const moveProject = useAtomCommand(projectEnvironment.moveThreadWorkspace);
+  const moveProject = useMoveThreadToProject();
   const group = useAtomCommand(threadEnvironment.setLineageParent);
   const projects = useProjects();
   const grouping = useMobileProjectGroupingSettings();
@@ -455,7 +456,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
             !project.isScratch &&
             threadCanStartHandoff(source.handoff) &&
             configs.get(env)?.environment.capabilities.threadWorkspaceMoves &&
-            appAtomRegistry.get(projectEnvironment.moveThreadWorkspace.permissionAtom(env))
+            appAtomRegistry.get(projectEnvironment.moveThread.permissionAtom(env))
           )
             center = over;
         }
@@ -705,13 +706,11 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                           input: { threadId, parentThreadId: over.id },
                                         });
                                       else
-                                        void moveProject({
-                                          environmentId,
-                                          input: {
-                                            threadId,
-                                            target: { type: "project", projectId: over.projectId },
-                                          },
-                                        });
+                                        void moveProject(
+                                          t,
+                                          over.projectId,
+                                          projectOf(t) != null && !projectOf(t)?.isScratch,
+                                        );
                                     },
                                   });
                                   return;

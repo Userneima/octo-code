@@ -706,7 +706,7 @@ function ThreadRouteContent(
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
-  const startSideChat = useStartSideChat();
+  const { startSideChat, openSideChatDraft } = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
@@ -1533,6 +1533,14 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume && missingWorkspace === null ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
+        onSideChatDraft={(draft) =>
+          void openSideChatDraft(
+            { environmentId, threadId: selectedThread.id },
+            draft,
+            (selectedThreadWithDraftSettings ?? selectedThread).runtimeMode,
+            (selectedThreadWithDraftSettings ?? selectedThread).modelSelection,
+          )
+        }
         onSendCommand={composer.onSendCommand}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}

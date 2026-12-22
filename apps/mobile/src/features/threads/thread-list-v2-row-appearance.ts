@@ -1,3 +1,4 @@
+import type { ProjectFolderDot } from "@t3tools/client-runtime/state/thread-list";
 import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
@@ -73,3 +74,10 @@ export function getThreadListV2RowAppearance(
       : theme["--color-screen"],
   };
 }
+
+export const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
+  attention: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
+  unread: "bg-adaptive-emerald-600-400",
+  working: "bg-adaptive-sky-600-400",
+};

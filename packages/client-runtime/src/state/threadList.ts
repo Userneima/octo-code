@@ -1,4 +1,9 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import {
+  isProviderNativeSubagentThread,
+  ProjectId,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
@@ -49,6 +54,58 @@ export interface FilterVisibleThreadListOptions {
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
+
+/** The thread that started a child: its subagent parent, or a linked environment's delegator. */
+export function childThreadParentRef(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "lineage" | "delegatedFrom">,
+) {
+  return thread.lineage.relationshipToParent === "subagent" &&
+    thread.lineage.parentThreadId !== null
+    ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+    : thread.delegatedFrom != null
+      ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
+      : null;
+}
+
+/**
+ * The child threads you can keep talking to (`delegate_task` and other app-started children),
+ * by the sidebar key of the thread that started them, oldest first. A provider's own
+ * subagents take no messages, so they stay in the parent's timeline and lineage panel only.
+ * Archived children are left out.
+ */
+export function groupChildThreadsByParent<
+  TThread extends Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "lineage" | "delegatedFrom" | "archivedAt" | "createdAt"
+  > & { readonly source: Pick<EnvironmentThreadShell["source"], "creationSource"> },
+>(threads: readonly TThread[]): ReadonlyMap<string, readonly TThread[]> {
+  const byParent = new Map<string, TThread[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    if (
+      isProviderNativeSubagentThread({
+        lineage: thread.lineage,
+        creationSource: thread.source.creationSource,
+      })
+    ) {
+      continue;
+    }
+    const parentRef = childThreadParentRef(thread);
+    if (parentRef === null) continue;
+    const key = scopedThreadKey(parentRef);
+    const children = byParent.get(key);
+    if (children) children.push(thread);
+    else byParent.set(key, [thread]);
+  }
+  for (const children of byParent.values()) {
+    children.sort(
+      (left, right) =>
+        firstValidTimestampMs(left.createdAt) - firstValidTimestampMs(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+  }
+  return byParent;
+}
 
 function firstValidTimestampMs(...candidates: ReadonlyArray<string | null | undefined>): number {
   for (const candidate of candidates) {

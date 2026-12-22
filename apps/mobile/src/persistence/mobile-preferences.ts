@@ -1,4 +1,6 @@
-import { ReadAloudSettings } from "@t3tools/contracts";
+import { ProjectGroup } from "../lib/projectGroups";
+import { sanitizeNamedThreadGroups, type NamedThreadGroup } from "@t3tools/shared/threadGrouping";
+import { AssistantCitation, ReadAloudSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -172,6 +174,8 @@ export interface Preferences {
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly autoCollapseTimeline?: boolean;
+  readonly threadPins?: ReadonlyArray<AssistantCitation>;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly workingShelfEnabled?: boolean;
@@ -187,6 +191,10 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  readonly threadChildrenExpandedById?: Readonly<Record<string, boolean>>;
+  readonly sidebarProjectGroups?: readonly ProjectGroup[];
+  readonly sidebarThreadGroups?: readonly NamedThreadGroup[];
+  readonly collapsedThreadGroupIds?: readonly string[];
   readonly threadListCollapsedProjectFolders?: readonly string[];
   /** Project folders listed by saved order instead of latest message, after a manual move. */
   readonly threadListArrangedProjectFolders?: readonly string[];
@@ -284,6 +292,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
+    autoCollapseTimeline?: boolean;
+    threadPins?: ReadonlyArray<AssistantCitation>;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
@@ -294,6 +304,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadChildrenExpandedById?: Readonly<Record<string, boolean>>;
+    sidebarProjectGroups?: readonly ProjectGroup[];
+    sidebarThreadGroups?: readonly NamedThreadGroup[];
+    collapsedThreadGroupIds?: readonly string[];
     threadListCollapsedProjectFolders?: readonly string[];
     threadListArrangedProjectFolders?: readonly string[];
     threadListProjectFoldersByActivity?: boolean;
@@ -452,6 +466,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   ) {
     preferences.projectGroupingMode = parsed.projectGroupingMode;
   }
+  if (typeof parsed.autoCollapseTimeline === "boolean")
+    preferences.autoCollapseTimeline = parsed.autoCollapseTimeline;
+  if (Array.isArray(parsed.threadPins))
+    preferences.threadPins = parsed.threadPins.filter(Schema.is(AssistantCitation));
   if (isToolCallVisibility(parsed.toolCallVisibility)) {
     preferences.toolCallVisibility = parsed.toolCallVisibility;
   }
@@ -496,6 +514,32 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (
+    parsed.threadChildrenExpandedById &&
+    typeof parsed.threadChildrenExpandedById === "object" &&
+    !Array.isArray(parsed.threadChildrenExpandedById)
+  ) {
+    preferences.threadChildrenExpandedById = Object.fromEntries(
+      Object.entries(parsed.threadChildrenExpandedById).filter(
+        ([key, expanded]) => key.includes(":") && typeof expanded === "boolean",
+      ),
+    );
+  }
+  if (Array.isArray(parsed.sidebarProjectGroups)) {
+    preferences.sidebarProjectGroups = parsed.sidebarProjectGroups.filter(Schema.is(ProjectGroup));
+  }
+  if (Array.isArray(parsed.sidebarThreadGroups)) {
+    preferences.sidebarThreadGroups = sanitizeNamedThreadGroups(parsed.sidebarThreadGroups);
+  }
+  if (Array.isArray(parsed.collapsedThreadGroupIds)) {
+    preferences.collapsedThreadGroupIds = [
+      ...new Set(
+        parsed.collapsedThreadGroupIds.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        ),
+      ),
+    ];
   }
   if (Array.isArray(parsed.threadListCollapsedProjectFolders)) {
     preferences.threadListCollapsedProjectFolders = [

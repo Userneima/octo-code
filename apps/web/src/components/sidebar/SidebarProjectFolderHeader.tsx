@@ -29,7 +29,7 @@ const FOLDER_DOT_LABEL = {
   working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
-const PROJECT_FOLDER_DRAG_TYPE = "application/x-t3code-project-folder";
+export const PROJECT_FOLDER_DRAG_TYPE = "application/x-t3code-project-folder";
 
 export const SIDEBAR_FOLDER_ROW_PREFIX = "folder:";
 
@@ -58,8 +58,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   /** Set under Manual project order: the header drags to reorder folders. */
   reorder?: {
     readonly onDragStart: (group: SidebarProjectSnapshot) => void;
-    readonly onDragOver: (group: SidebarProjectSnapshot) => boolean;
-    readonly onDrop: (group: SidebarProjectSnapshot) => void;
     readonly onDragEnd: () => void;
   };
   dropIndicator?: "before" | "after" | null;
@@ -120,25 +118,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData(PROJECT_FOLDER_DRAG_TYPE, group.projectKey);
                 reorder.onDragStart(group);
-              }
-            : undefined
-        }
-        onDragOver={
-          reorder
-            ? (event) => {
-                if (!event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE)) return;
-                if (!reorder.onDragOver(group)) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-              }
-            : undefined
-        }
-        onDrop={
-          reorder
-            ? (event) => {
-                if (!event.dataTransfer.types.includes(PROJECT_FOLDER_DRAG_TYPE)) return;
-                event.preventDefault();
-                reorder.onDrop(group);
               }
             : undefined
         }

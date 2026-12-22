@@ -11,8 +11,9 @@ const AGENT_FEEDBACK_INSTRUCTIONS = {
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. For PRs and their checks, prefer pull_request_* tools, ci_logs and ci_rerun over forge CLIs; if the user asks for a CLI, use it. pull_request_create links for you.
-If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
+Immediately link created, adopted or pushed PRs via link_pull_request or link_pull_requests (all layers, full URLs). Report failures. Only pull_request_create auto-links. Skip read-only, review and background PRs.
+Monitor requests or work awaiting checks/reviews: finish pushes, watch_pull_request even after unwatch, end turn. No polling, timers or scheduled waits. Otherwise act or hand back. Call unwatch_pull_request before handback. Children never watch and end PR work with: PR <full URL>, head <SHA>, checks and reviews <state>.
+Prefer pull_request_*, ci_logs, ci_rerun unless CLI requested. If available link_issue for issues filed or taken on, including via CLI, never just read.
 </pull_request_linking>`;
 
 /** Omit model and effort when the harness manages them dynamically. */
