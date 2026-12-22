@@ -13,10 +13,10 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "octo-code (Dev)" : "octo-code (Beta)";
+const APP_DISPLAY_NAME = isDevelopment ? "yuchao-code (Dev)" : "yuchao-code (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
-  : "io.github.userneima.octocode";
+  : "io.github.userneima.yuchaocode";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
@@ -268,8 +268,9 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "octo-code captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "octo-code reads project files you open in the desktop app.",
+      "yuchao-code captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription:
+      "yuchao-code reads project files you open in the desktop app.",
   };
 }
 

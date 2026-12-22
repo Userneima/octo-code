@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Builds the octo-code local web runtimes on an Apple Silicon Mac.
-# Usage: packaging/octo/build.sh <version> [mac|win|all]
+# Builds the yuchao-code local web runtimes on an Apple Silicon Mac.
+# Usage: packaging/yuchao-code/build.sh <version> [mac|win|all]
 # Needs Node 26 (vp env exec --node 26.14.0), Rust with the aarch64-apple-darwin target and,
 # for Windows, the x86_64-pc-windows-msvc target plus cargo-xwin (cargo install --locked cargo-xwin).
 set -euo pipefail
-version="${1:?usage: packaging/octo/build.sh <version> [mac|win|all]}"
+version="${1:?usage: packaging/yuchao-code/build.sh <version> [mac|win|all]}"
 targets="${2:-all}"
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
-out="$root/release-octo"
+out="$root/release-packages"
 cd "$root"
 
 unset T3CODE_CLI_MAC_SIGN_IDENTITY APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER

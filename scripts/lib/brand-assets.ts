@@ -121,8 +121,8 @@ export function resolveWebIconOverrides(
   ];
 }
 
-// The server build copies these into the client it bundles; octo-code ships that bundle, so use production icons.
+// The server build copies these into the client it bundles; yuchao-code ships that bundle, so use production icons.
 export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("production", "dist/client");
 
-// octo-code ships apps/web/public in its local web package, so it carries the production icons.
+// yuchao-code ships apps/web/public in its local web package, so it carries the production icons.
 export const WEB_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides("production", "apps/web/public");

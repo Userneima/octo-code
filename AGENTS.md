@@ -1,6 +1,6 @@
-# octo-code
+# yuchao-code
 
-octo-code is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained by one person for their own daily use and shared as is. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. T3 Code's MIT license covers the source; its name, logos and other branding are not licensed (see [TRADEMARK.md](TRADEMARK.md)).
+yuchao-code is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), maintained by one person for their own daily use and shared as is. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. T3 Code's MIT license covers the source; its name, logos and other branding are not licensed (see [TRADEMARK.md](TRADEMARK.md)).
 
 Like T3 Code, it is a GUI for coding agents: a Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, and others) and serves web, desktop, and mobile clients. The fork adds features on top, such as agent groups, named thread groups, standalone child threads and a draft stash; [README.md](README.md) lists them.
 
@@ -9,11 +9,11 @@ Like T3 Code, it is a GUI for coding agents: a Node WebSocket server wraps provi
 - Changes arrive as periodic exports from the maintainer's private working copy, rebased on upstream T3 Code. Each export is one commit; the commit message and the README say what changed.
 - Most architecture, internal docs and tests come straight from upstream. Treat `docs/internals/` as T3 Code's design record: it still describes how this code works, but its roadmap and team references belong to T3 Code.
 - GitHub Actions is turned off here. The workflows under `.github/` are upstream's and do not run; check changes locally (see [Verifying](#verifying)).
-- Releases are local web packages built with [`packaging/octo/`](packaging/octo/README.md): an Apple Silicon Mac zip and a Windows x64 zip. They are not notarized or code signed.
+- Releases are local web packages built with [`packaging/yuchao-code/`](packaging/yuchao-code/README.md): an Apple Silicon Mac zip and a Windows x64 zip. They are not notarized or code signed.
 
 ## Branding
 
-Keep the octo-code name, icons and app identifiers. Do not bring back T3 Code's name, logos, app identifiers (`com.t3tools.*` for shipped apps), Apple team, Expo project or hosted domains as this fork's own. Plain mentions such as "based on T3 Code" or "connects to T3 Code servers" are fine.
+Keep the yuchao-code name, icons and app identifiers. Do not bring back T3 Code's name, logos, app identifiers (`com.t3tools.*` for shipped apps), Apple team, Expo project or hosted domains as this fork's own. Plain mentions such as "based on T3 Code" or "connects to T3 Code servers" are fine.
 
 - Icons: the octo mark in `assets/*/app-icon.icon/Assets/text.svg` is the source. Run `vp run icons:export` and `vp run icons:export:android` after changing it; see [assets/README.md](assets/README.md).
 - Mobile: `apps/mobile/app.config.ts` ships no shared Expo project. Builders set `T3CODE_EAS_OWNER`, `T3CODE_EAS_PROJECT_ID`, `T3CODE_IOS_TEAM_ID` and `T3CODE_IOS_BUNDLE_ID` for their own accounts.
@@ -31,13 +31,13 @@ Prefer the smallest change that makes the behavior unsurprising. Do not keep com
 
 ## Terminology
 
-- **you** = the agent reading this file. **maintainer** = the person who runs this fork. **user** = person driving coding agents in octo-code. **agent** = coding agent running inside octo-code.
+- **you** = the agent reading this file. **maintainer** = the person who runs this fork. **user** = person driving coding agents in yuchao-code. **agent** = coding agent running inside yuchao-code.
 - Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
 
 ## The three ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` (or `~/.octo-code` for the packaged build) is the developer's real database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
+2. **Writing to the live install.** `~/.t3/userdata` (or `~/.yuchao-code` for the packaged build) is the developer's real database, in use while you work. Reading or copying from it is fine. Never start a server against it, never open it read-write, never clean it up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface

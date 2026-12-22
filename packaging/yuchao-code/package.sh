@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Wraps the runtimes from build.sh into the downloadable octo-code zips plus SHA256SUMS.
-# Usage: packaging/octo/package.sh <version> <source-commit> [mac|win|all]
-# Set OCTO_SCAN_PATTERN to an extra regex of private strings that must not ship.
+# Wraps the runtimes from build.sh into the downloadable yuchao-code zips plus SHA256SUMS.
+# Usage: packaging/yuchao-code/package.sh <version> <source-commit> [mac|win|all]
+# Set PACKAGE_SCAN_PATTERN to an extra regex of private strings that must not ship.
 set -euo pipefail
-version="${1:?usage: packaging/octo/package.sh <version> <source-commit> [mac|win|all]}"
+version="${1:?usage: packaging/yuchao-code/package.sh <version> <source-commit> [mac|win|all]}"
 source_sha="${2:?source commit required}"
 targets="${3:-all}"
 here="$(cd "$(dirname "$0")" && pwd -P)"
 root="$(cd "$here/../.." && pwd -P)"
-out="$root/release-octo"
+out="$root/release-packages"
 cd "$out"
 
 stage() {
   local platform="$1" zip="$2"
   rm -rf "$out/$platform" "$out/$zip"
-  mkdir -p "$out/$platform/octo-code/runtime"
-  local dir="$out/$platform/octo-code"
+  mkdir -p "$out/$platform/yuchao-code/runtime"
+  local dir="$out/$platform/yuchao-code"
   cp -p "$root/LICENSE" "$root/TRADEMARK.md" "$dir/"
   sed "s/@SOURCE_SHA@/$source_sha/" "$here/$platform/README.txt" > "$dir/README.txt"
   if [[ "$platform" == mac ]]; then
@@ -29,17 +29,17 @@ stage() {
     cp -Rp "$unpack"/*/. "$dir/runtime/"
     test -f "$dir/runtime/t3.exe"
   fi
-  grep -q 'octo-code' "$dir/runtime/client/index.html"
-  grep -q 'octo-code' "$dir/runtime/client/manifest.webmanifest"
+  grep -q '<title>yuchao-code' "$dir/runtime/client/index.html"
+  grep -q 'yuchao-code' "$dir/runtime/client/manifest.webmanifest"
   test -s "$dir/runtime/client/third-party-licenses.json"
-  OCTO_SCAN_ROOT="$dir" python3 - <<'PY'
+  PACKAGE_SCAN_ROOT="$dir" python3 - <<'PY'
 import os, re
 from pathlib import Path
-root = Path(os.environ["OCTO_SCAN_ROOT"]).resolve()
+root = Path(os.environ["PACKAGE_SCAN_ROOT"]).resolve()
 patterns = [re.escape(os.environ["HOME"]).encode(), rb"github_pat_[A-Za-z0-9_]{40,}", rb"ghp_[A-Za-z0-9]{30,}",
             rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----\s+[A-Za-z0-9+/]{32,}"]
-if os.environ.get("OCTO_SCAN_PATTERN"):
-    patterns.append(os.environ["OCTO_SCAN_PATTERN"].encode())
+if os.environ.get("PACKAGE_SCAN_PATTERN"):
+    patterns.append(os.environ["PACKAGE_SCAN_PATTERN"].encode())
 pattern = re.compile(b"|".join(patterns))
 bad = []
 for p in root.rglob("*"):
@@ -49,11 +49,11 @@ for p in root.rglob("*"):
         bad.append(str(p.relative_to(root)))
 assert not bad, f"private data in package: {bad[:15]}"
 PY
-  (cd "$out/$platform" && COPYFILE_DISABLE=1 zip -qry -y "$out/$zip" octo-code)
+  (cd "$out/$platform" && COPYFILE_DISABLE=1 zip -qry -y "$out/$zip" yuchao-code)
   unzip -tq "$out/$zip"
 }
 
-[[ "$targets" == mac || "$targets" == all ]] && stage mac octo-code-mac-arm64.zip
-[[ "$targets" == win || "$targets" == all ]] && stage win octo-code-windows-x64.zip
-shasum -a 256 octo-code-*.zip > SHA256SUMS
+[[ "$targets" == mac || "$targets" == all ]] && stage mac yuchao-code-mac-arm64.zip
+[[ "$targets" == win || "$targets" == all ]] && stage win yuchao-code-windows-x64.zip
+shasum -a 256 yuchao-code-*.zip > SHA256SUMS
 cat SHA256SUMS

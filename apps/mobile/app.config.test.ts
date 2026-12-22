@@ -22,8 +22,8 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "io.github.userneima.octocode"],
-  ["production", "io.github.userneima.octocode"],
+  [undefined, "io.github.userneima.yuchaocode"],
+  ["production", "io.github.userneima.yuchaocode"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);

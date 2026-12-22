@@ -63,7 +63,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "io.github.userneima.octocode";
+const DESKTOP_APP_ID = "io.github.userneima.yuchaocode";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2808,8 +2808,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "octo-code (Nightly)"
-    : (desktopPackageJson.productName ?? "octo-code");
+    ? "yuchao-code (Nightly)"
+    : (desktopPackageJson.productName ?? "yuchao-code");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (

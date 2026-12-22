@@ -14,7 +14,7 @@ Exporting requires Icon Composer 2 or newer on macOS. The script selects the new
 
 ## macOS exports
 
-In octo-code the three macOS PNGs were not exported from Icon Composer's app. They are the iOS exports scaled to an 824×824 body, masked to the macOS rounded square, inset 100 pixels and given a soft shadow. Re-export them in Icon Composer as described below if you need the exact native look.
+In yuchao-code the three macOS PNGs were not exported from Icon Composer's app. They are the iOS exports scaled to an 824×824 body, masked to the macOS rounded square, inset 100 pixels and given a soft shadow. Re-export them in Icon Composer as described below if you need the exact native look.
 
 Icon Composer's command-line exporter does not expose the `macOS pre-Tahoe` preset. A plain command-line `macOS` export is full bleed and is not suitable for the desktop app, so the export script intentionally leaves the tracked macOS PNGs unchanged and prints a reminder after every run.
 
