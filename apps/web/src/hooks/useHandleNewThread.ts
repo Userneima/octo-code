@@ -443,11 +443,14 @@ export function resolveDefaultProjectRef(
   const lastUsed = projects.find(
     (project) =>
       project.archivedAt == null &&
+      !project.isAgents &&
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === lastUsedProjectKey,
   );
   if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);
   if (!fallbackReady) return null;
-  const liveProjects = projects.filter((project) => project.archivedAt == null);
+  const liveProjects = projects.filter(
+    (project) => project.archivedAt == null && !project.isAgents,
+  );
   const [firstProject] = orderItemsByPreferredIds({
     items: liveProjects,
     preferredIds: projectOrder,

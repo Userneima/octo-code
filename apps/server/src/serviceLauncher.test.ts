@@ -20,6 +20,7 @@ import {
   renderBootServiceTask,
   renderBootServiceUnit,
 } from "./cloud/bootService.ts";
+import { adoptLaunchAgentProgram, launchAgentProgramPath } from "./cloud/launchAgentProgram.ts";
 import {
   databaseBackupBlocker,
   Launcher,
@@ -27,6 +28,7 @@ import {
   readServiceEnvironment,
   type BackupSpaceProbe,
   readServiceState,
+  refreshLaunchAgentProgram,
   registerServiceTask,
   serviceLauncherIsRunning,
   serviceLauncherIsServing,
@@ -1023,6 +1025,69 @@ if (context.update?.status === "pending") {
         assert.equal(unit.loadedContents, expected);
         assert.equal(unit.reloads, 2);
       }),
+  );
+
+  it.effect("moves a launch agent to one program path that later updates keep", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launch-agent-" });
+      const runtimes = {
+        "1.0.0": "// one\nprocess.exit(0);\n",
+        "1.1.0": "// eleven\nprocess.exit(0);\n",
+      };
+      for (const [version, source] of Object.entries(runtimes)) {
+        yield* writeFakeRuntime(fs, path, path.join(root, "runtime", "versions", version), source);
+      }
+      const render = (plan: Parameters<typeof renderBootServicePlist>[0]) =>
+        renderBootServicePlist(plan, {
+          homeDir: "/Users/test",
+          environmentPath: `/usr/bin:${root}/runtime/versions/1.0.0`,
+        });
+      const unit = yield* fakeServiceUnit(fs, path, root, "1.0.0", render);
+      const program = launchAgentProgramPath(root);
+      const adopt = (version: string) =>
+        Effect.promise(() =>
+          adoptLaunchAgentProgram({ baseDir: root, version, unitPath: unit.path }),
+        );
+
+      expect(yield* adopt("1.0.0")).toBe(true);
+      const adopted = render({
+        ...unitPlan(root, "1.0.0"),
+        program: [program, "__service-launcher"],
+      });
+      expect(yield* fs.readFileString(unit.path)).toBe(adopted);
+      expect(yield* fs.readFileString(program)).toContain("// one");
+
+      // A launcher may be running from the program now, so a later server leaves the file alone.
+      expect(yield* adopt("1.1.0")).toBe(false);
+      expect(yield* fs.readFileString(program)).toContain("// one");
+
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const state = { protocol: SERVICE_LAUNCHER_PROTOCOL, activeVersion: "1.1.0" } as const;
+      const committed = {
+        ...state,
+        update: {
+          id: "update",
+          fromVersion: "1.0.0",
+          targetVersion: "1.1.0",
+          status: "committed",
+        },
+      } as const;
+      yield* Effect.promise(() => writeServiceState(statePath, committed));
+      const launcher = new Launcher(root, committed, { serviceUnit: unit });
+      const running = launcher.run();
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+      expect(yield* fs.readFileString(unit.path)).toBe(adopted);
+
+      const refresh = (executable: string) =>
+        Effect.promise(() => refreshLaunchAgentProgram(root, state, executable));
+      expect(yield* refresh(path.join(root, "runtime", "versions", "1.0.0", "t3"))).toBe(false);
+      expect(yield* refresh(program)).toBe(true);
+      expect(yield* fs.readFileString(program)).toContain("// eleven");
+      expect(yield* refresh(program)).toBe(false);
+    }),
   );
 
   it.effect("rolls back invalid trials with the startup environment", () =>

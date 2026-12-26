@@ -605,6 +605,7 @@ function ThreadDetailBody(
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the native list's scroll position when the screen closes; a layout cleanup runs while the list is still attached
   useLayoutEffect(() => () => leaveReadingPosition(), []);
+  const feedDragsRef = useRef(0);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1429,6 +1430,7 @@ function ThreadDetailBody(
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
+    const dragsBeforeSend = feedDragsRef.current;
     const hasUserMessage = selectedThreadFeed.some(
       (entry) => entry.type === "message" && entry.message.role === "user",
     );
@@ -1498,7 +1500,8 @@ function ThreadDetailBody(
     if (!dismissingKeyboard) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
-      (dismissingKeyboard || nextAnchorMessageId === messageId);
+      // Scrolling back closes the keyboard, so a send from earlier turns has none to dismiss.
+      (dismissingKeyboard || nextAnchorMessageId === messageId || !isAtEnd);
     if (dismissingKeyboard || followSubmission) {
       // Commit the optimistic row before UIKit chooses the closing scroll offset.
       requestAnimationFrame(() => {
@@ -1507,6 +1510,8 @@ function ThreadDetailBody(
         void KeyboardController.dismiss()
           .then(() => {
             if (!followSubmission || scope.aborted) return;
+            // The reader scrolled away while the message was sent or the keyboard closed.
+            if (feedDragsRef.current !== dragsBeforeSend) return;
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });
           })
           .catch(() => {
@@ -1771,6 +1776,9 @@ function ThreadDetailBody(
                       usesAutomaticContentInsets={props.usesAutomaticContentInsets}
                       onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                       onIsAtEndChange={setIsAtEnd}
+                      onDragStart={() => {
+                        feedDragsRef.current += 1;
+                      }}
                       skills={selectedProviderSkills}
                       selectionActions={{
                         ...(canCiteAssistantText ? { cite: handleCiteAssistantText } : {}),

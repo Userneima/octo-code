@@ -55,6 +55,7 @@ const GROUP_DOT_LABEL = {
 
 export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(props: {
   group: NamedThreadGroup;
+  dropTarget?: boolean;
   collapsed: boolean;
   threads: readonly EnvironmentThreadShell[];
   threadCount: number;
@@ -87,7 +88,11 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
     <li
       data-testid={nestedInFolder ? "sidebar-thread-group" : "sidebar-thread-group-top"}
       data-thread-group-id={group.id}
-      className={cn("list-none", nestedInFolder ? "mt-1 first:mt-0" : "mt-2 first:mt-0")}
+      className={cn(
+        "list-none",
+        props.dropTarget && "rounded-(--control-radius) bg-primary/10",
+        nestedInFolder ? "mt-1 first:mt-0" : "mt-2 first:mt-0",
+      )}
     >
       <button
         type="button"

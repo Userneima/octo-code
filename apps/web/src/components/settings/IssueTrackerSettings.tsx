@@ -328,7 +328,12 @@ function ProjectBindings({
   readonly refreshFailed: boolean;
 }) {
   const gt = useGT();
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const projects = useProjects().filter(
+    (project) =>
+      project.environmentId === environmentId &&
+      // Not offered for new bindings, but one made earlier can still be changed or removed.
+      (!project.isAgents || bindings[project.id] !== undefined),
+  );
   const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
     label: `bind project to ${tracker.displayName}`,
   });

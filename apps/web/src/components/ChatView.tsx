@@ -2474,6 +2474,7 @@ export default function ChatView(props: ChatViewProps) {
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
     anchorNewTurn,
+    followQueuedTurn,
     attachTimelineViewport,
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
@@ -3440,6 +3441,7 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
     setKeepFullHistory,
     anchorNewTurn,
+    followQueuedTurn,
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
@@ -4140,6 +4142,7 @@ export default function ChatView(props: ChatViewProps) {
                 <AgentHomeHero
                   environmentId={environmentId}
                   agent={activeAgent}
+                  isHomeChat={activeAgent.threadId === threadId}
                   bottomInset={composerReservedHeight}
                   onUseStarter={insertAgentStarter}
                 />

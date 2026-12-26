@@ -100,10 +100,19 @@ function mergeLiveThinkingConfig(
     : next;
 }
 
-function sessionModelSlug(setup: SessionSetupResult): string | undefined {
-  const config = setup.configOptions?.find(
+function sessionModelConfig(setup: SessionSetupResult) {
+  return setup.configOptions?.find(
     (option) => option.id === "model" || option.category === "model",
   );
+}
+
+export function hasAntigravityModelCatalog(setup: SessionSetupResult): boolean {
+  const config = sessionModelConfig(setup);
+  return config ? config.type === "select" : setup.models != null;
+}
+
+function sessionModelSlug(setup: SessionSetupResult): string | undefined {
+  const config = sessionModelConfig(setup);
   return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
 }
 
@@ -115,9 +124,7 @@ export function buildAntigravityModelsFromSession(
     readonly authoritative?: boolean;
   },
 ): ReadonlyArray<ServerProviderModel> {
-  const config = setup.configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
-  );
+  const config = sessionModelConfig(setup);
   const currentValue =
     config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
   const entries =
@@ -522,6 +529,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     session?: { readonly resumed?: boolean },
   ) {
     if (!settings.enabled) return;
+    const hasCatalog = hasAntigravityModelCatalog(started.sessionSetupResult);
     const authoritative = session?.resumed !== true;
     if (authoritative) {
       const modelSlug = sessionModelSlug(started.sessionSetupResult);
@@ -556,10 +564,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             label: options.auth?.label ?? "Google account",
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-          }),
+          // Only a cold start may need the registry's saved inventory. Sign-in resets it.
+          modelsIncomplete: !hasCatalog && draft.modelsIncomplete !== false,
+          models: hasCatalog
+            ? buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+                defaultModel: defaultModelSlug,
+                authoritative,
+              })
+            : draft.models,
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(cwd
@@ -589,6 +601,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly fromCatalogProbe?: boolean },
   ) {
+    if (!hasAntigravityModelCatalog({ configOptions })) return;
     // Only catalog probes report a model's default level; live sessions carry per-thread overrides.
     const authoritative = update?.fromCatalogProbe === true;
     observeThinkingLevels(configOptions, authoritative);
@@ -597,10 +610,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       authoritative,
     });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+      if (
+        state.draft.auth.status !== "authenticated" ||
+        (!state.draft.modelsIncomplete && Equal.equals(state.draft.models, models))
+      ) {
         return Option.none();
       }
-      return Option.some({ ...state, draft: { ...state.draft, models } });
+      return Option.some({ ...state, draft: { ...state.draft, modelsIncomplete: false, models } });
     });
   });
 
@@ -659,6 +675,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           message: signInMessage,
           checkedAt: updatedAt,
           models: [],
+          modelsIncomplete: false,
           slashCommands: [],
           skills: [],
           workspaceSnapshots: [],
@@ -737,7 +754,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return { ...state, draft: { ...draft, models: [], modelsIncomplete: false } };
         }),
       ),
       Effect.andThen(

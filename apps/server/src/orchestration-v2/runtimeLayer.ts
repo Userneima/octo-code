@@ -67,6 +67,9 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as AgentChatContext from "../agents/AgentChatContext.ts";
+import * as AgentItemsStore from "../agents/AgentItemsStore.ts";
+import * as AgentMemoryTidyUp from "../agents/AgentMemoryTidyUp.ts";
 import * as AgentRegistryStore from "../agents/AgentRegistryStore.ts";
 import * as AgentService from "../agents/AgentService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -189,9 +192,9 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
-const layerAgentRegistryStoreProvided = AgentRegistryStore.layer;
-const layerAgentTurnContextProvided = AgentRegistryStore.layerTurnContext.pipe(
-  Layer.provide(layerAgentRegistryStoreProvided),
+const layerAgentStores = Layer.merge(AgentRegistryStore.layer, AgentItemsStore.layer);
+const layerAgentTurnContextProvided = AgentChatContext.layer.pipe(
+  Layer.provide(Layer.merge(layerAgentStores, ProjectionStore.layer)),
 );
 
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
@@ -362,10 +365,21 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
+const layerAgentMemoryTidyUpProvided = AgentMemoryTidyUp.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerAgentStores,
+      layerThreadManagementProvided,
+      TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+    ),
+  ),
+);
 const layerAgentServiceProvided = AgentService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      layerAgentRegistryStoreProvided,
+      layerAgentStores,
+      layerAgentMemoryTidyUpProvided,
+      layerScheduledTaskProvided,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
     ).pipe(Layer.provideMerge(layerProjectService)),

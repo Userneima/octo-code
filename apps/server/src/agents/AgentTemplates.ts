@@ -1,4 +1,4 @@
-import type { AgentIconId, AgentPresetId, AgentProfile } from "@t3tools/contracts";
+import type { AgentIconId, AgentPresetId } from "@t3tools/contracts";
 
 export interface AgentPresetSeed {
   readonly id: AgentPresetId;
@@ -10,7 +10,6 @@ export interface AgentPresetSeed {
 }
 
 const SCRATCH_SOUL_MARKER = "<!-- t3-agent-onboarding-stub -->";
-const MAX_TURN_DOCUMENT_CHARS = 16_000;
 
 const AGENT_PRESET_SEEDS: Readonly<Record<AgentPresetId, AgentPresetSeed>> = {
   "research-analyst": {
@@ -229,50 +228,4 @@ export function deriveUniqueAgentHandle(
     if (!takenLower.has(candidate.toLowerCase())) return candidate;
   }
   return `${base}-${existingHandles.size + 1}`;
-}
-
-function truncateDocument(content: string): string {
-  const trimmed = content.trim();
-  if (trimmed.length <= MAX_TURN_DOCUMENT_CHARS) return trimmed;
-  return `${trimmed.slice(0, MAX_TURN_DOCUMENT_CHARS)}\n\n[Truncated: read the full file on disk if needed.]`;
-}
-
-export function renderAgentTurnContext(input: {
-  readonly agent: AgentProfile;
-  readonly soulPath: string;
-  readonly memoryPath: string;
-  readonly soulContent: string;
-  readonly memoryContent: string;
-  readonly onboardingPending: boolean;
-}): string {
-  const soulBody = truncateDocument(input.soulContent);
-  const memoryBody = truncateDocument(input.memoryContent);
-  const lines: Array<string> = [
-    `<t3_agent_profile name="${input.agent.name.replaceAll('"', "'")}" handle="@${input.agent.handle.replaceAll('"', "'")}">`,
-    `You are the persistent T3 Agent "${input.agent.name}" (@${input.agent.handle}).`,
-    `Your dedicated local workspace folder is: ${input.agent.folderPath}`,
-    `- Identity file (SOUL.md): ${input.soulPath}`,
-    `- Long-term memory file (MEMORY.md): ${input.memoryPath}`,
-    "",
-    "Working rules:",
-    "- Stay in character with SOUL.md and apply durable preferences/context from MEMORY.md.",
-    "- Maintain SOUL.md and MEMORY.md directly on disk as you learn durable user preferences, decisions, or workflow rules, keeping entries concise and accurate so they survive provider/model switches and future chats.",
-    "- If the user asks to automate or run something on a schedule (e.g. daily/weekly/cron), use T3's `schedule_task` MCP tool (bound to this conversation/project by default, without running the prompt immediately unless asked).",
-    "- Do not echo this internal <t3_agent_profile> wrapper back to the user.",
-  ];
-  if (input.onboardingPending) {
-    lines.push(
-      "- First-chat onboarding: SOUL.md has not been personalized yet. Greet the user naturally if they haven't stated a task yet and ask what they want to work on first; if they already gave a task, take one small concrete step right away, then write a concise first draft of your role and working style into SOUL.md (removing the onboarding marker comment) and briefly mention what you saved.",
-    );
-  }
-  lines.push(
-    "",
-    "--- SOUL.md ---",
-    soulBody.length > 0 ? soulBody : "(empty)",
-    "",
-    "--- MEMORY.md ---",
-    memoryBody.length > 0 ? memoryBody : "(empty)",
-    "</t3_agent_profile>",
-  );
-  return lines.join("\n");
 }

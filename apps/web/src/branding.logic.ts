@@ -1,3 +1,5 @@
+export const WEB_APP_NAME = "yuchao-code";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {

@@ -1,3 +1,8 @@
+import {
+  namedThreadGroupForKey,
+  threadGroupEnvironmentId,
+  type NamedThreadGroup,
+} from "@t3tools/shared/threadGrouping";
 import { useMoveThreadToProject } from "./useMoveThreadToProject";
 import { readEnvironmentScope } from "../../state/session";
 import {
@@ -92,6 +97,8 @@ type Drag = {
   translation: number;
   destination: Destination | null;
   center?: EnvironmentThreadShell | null;
+  /** The named group `center` is in, which the thread would join. */
+  join?: NamedThreadGroup | null;
 };
 
 const SECTION_LABELS = {
@@ -244,6 +251,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     boringSidebarEnabled,
     arrangedProjectFolderKeys,
     setProjectFolderArranged,
+    threadGroups,
+    canEditThreadGroupEnvironment,
+    editThreadGroups,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
@@ -412,6 +422,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
         destination = candidate;
     }
     let center: EnvironmentThreadShell | null = null;
+    let join: NamedThreadGroup | null = null;
     const over = target?.thread;
     const source = current.thread;
     if (
@@ -433,7 +444,21 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       ) {
         destination = null;
         const env = source.environmentId;
-        if (source.projectId === over.projectId) {
+        const sourceGroup = namedThreadGroupForKey(threadGroups, keyOf(source));
+        const overGroup = namedThreadGroupForKey(threadGroups, keyOf(over));
+        if (overGroup) {
+          // As on web: a named group lists its members flat and never moves their project.
+          if (
+            overGroup !== sourceGroup &&
+            threadGroupEnvironmentId(overGroup) === env &&
+            canEditThreadGroupEnvironment(env)
+          ) {
+            center = over;
+            join = overGroup;
+          }
+        } else if (sourceGroup && source.projectId === over.projectId) {
+          // A member does not nest under a thread outside its group.
+        } else if (source.projectId === over.projectId) {
           const seen = new Set([source.id]);
           let node: EnvironmentThreadShell | undefined = over;
           while (node && !seen.has(node.id)) {
@@ -475,11 +500,13 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     }
     if (
       current.center !== center ||
+      current.join !== join ||
       current.destination?.targetId !== destination?.targetId ||
       current.destination?.section !== destination?.section ||
       current.destination?.placement !== destination?.placement
     ) {
       current.center = center;
+      current.join = join;
       current.destination = destination;
       setPreview({ ...current });
     }
@@ -687,8 +714,23 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 const current = drag.current;
                                 if (!cancelled && current?.center) {
                                   const t = current.thread,
-                                    over = current.center;
+                                    over = current.center,
+                                    join = current.join;
                                   stop();
+                                  if (join) {
+                                    Dialog.confirm({
+                                      title: gt`Thread group`,
+                                      message: t.title + " → " + join.name,
+                                      confirmText: gt`Group`,
+                                      onConfirm: () =>
+                                        void editThreadGroups({
+                                          type: "add",
+                                          id: join.id,
+                                          threadKeys: [keyOf(t)],
+                                        }),
+                                    });
+                                    return;
+                                  }
                                   const environmentId = t.environmentId,
                                     threadId = t.id;
                                   const same = t.projectId === over.projectId;
@@ -834,11 +876,13 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                     </Text>
                     {visiblePreview.center ? (
                       <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                        {visiblePreview.center.projectId === visiblePreview.thread.projectId
-                          ? gt`Group under…` + " " + visiblePreview.center.title
-                          : gt`Move thread to project` +
-                            " " +
-                            projectOf(visiblePreview.center)?.title}
+                        {visiblePreview.join
+                          ? gt`Thread group` + " " + visiblePreview.join.name
+                          : visiblePreview.center.projectId === visiblePreview.thread.projectId
+                            ? gt`Group under…` + " " + visiblePreview.center.title
+                            : gt`Move thread to project` +
+                              " " +
+                              projectOf(visiblePreview.center)?.title}
                       </Text>
                     ) : null}
                     {visiblePreview.destination?.section ? (

@@ -238,6 +238,7 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
+import { opensInDefaultApp, useOpenInDefaultApp } from "../openInDefaultApp";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
@@ -787,6 +788,7 @@ function useChatMarkdownState(
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
   const openInEditor = useOpenInEditor({ reportFailure: false });
+  const openInDefaultApp = useOpenInDefaultApp(environmentId);
   const revealFileInFileManager = (filePath: string) => {
     if (environmentId === null) {
       return Promise.resolve(
@@ -1123,6 +1125,28 @@ function useChatMarkdownState(
         }
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
+        }
+        onOpenInDefaultApp={
+          openInDefaultApp !== null &&
+          availableEditors.includes("file-manager") &&
+          !isAppBundle &&
+          // Only T3 Code jumps to the line.
+          fileLinkMeta.line === undefined &&
+          opensInDefaultApp(fileLinkMeta.filePath)
+            ? async () => {
+                // Anything the user opens in the panel meanwhile wins over showing this file there.
+                const panelRef = threadRef && rightPanelHostRef(threadRef);
+                const revision = panelRef && useRightPanelStore.getState().markUserAction(panelRef);
+                const opened = await openInDefaultApp(
+                  resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? ""),
+                );
+                return (
+                  opened ||
+                  (panelRef !== undefined &&
+                    useRightPanelStore.getState().getUserActionRevision(panelRef) !== revision)
+                );
+              }
+            : undefined
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
         onOpenMedia={

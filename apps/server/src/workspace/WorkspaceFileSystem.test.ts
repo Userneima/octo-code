@@ -694,6 +694,12 @@ describe("pickDroppedFileMatch", () => {
 
   it("tells same-named files apart by size, then by modified time", () => {
     expect(
+      WorkspaceFileSystem.pickDroppedFileMatch(
+        { name: "clip.mov", sizeBytes: 100, lastModifiedMs: 5_000_000 },
+        copies,
+      ),
+    ).toBeNull();
+    expect(
       WorkspaceFileSystem.pickDroppedFileMatch({ name: "clip.mov", sizeBytes: 100 }, copies),
     ).toBe("/Users/me/old/clip.mov");
     expect(

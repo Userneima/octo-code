@@ -1,6 +1,7 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
+import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { useAtomValue } from "@effect/atom-react";
@@ -27,37 +28,69 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import {
-  formatStartupCrashReport,
+  crashTime,
+  formatCrashReport,
+  mergeCrashRecords,
+  parseEndedSessionCrashes,
   parseStartupCrashRecords,
-  type StartupCrashRecord,
+  type CrashRecord,
+  type EndedSessionLike,
 } from "./crash-log-model";
 
-// expo-updates retains only seven days of logs.
+// expo-updates and Observe both retain only seven days.
 const LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 type CrashLogState =
   | { readonly status: "loading" }
   | { readonly status: "unavailable" }
-  | { readonly status: "ready"; readonly records: ReadonlyArray<StartupCrashRecord> };
+  | { readonly status: "ready"; readonly records: ReadonlyArray<CrashRecord> };
+
+// Observe's store. expo-observe does not re-export the reader.
+const appMetrics = requireOptionalNativeModule<{
+  getInactiveSessions(): Promise<ReadonlyArray<EndedSessionLike>>;
+}>("ExpoAppMetrics");
 
 class CrashLogReadError extends Schema.TaggedError<CrashLogReadError>()("CrashLogReadError", {
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return "Could not read the expo-updates log.";
+    return "Could not read the crash log.";
   }
 }
 
+const readEndedSessionCrashes = Effect.tryPromise({
+  try: async () => parseEndedSessionCrashes((await appMetrics?.getInactiveSessions()) ?? []),
+  catch: (cause) => new CrashLogReadError({ cause }),
+}).pipe(
+  Effect.catch((error) =>
+    Effect.logWarning("[diagnostics] could not read the stored sessions", error).pipe(
+      Effect.as(null),
+    ),
+  ),
+);
+
 // Not kept alive: each visit to the screen re-reads the log.
 const crashLogAtom = Atom.make(
-  Effect.tryPromise({
-    try: () => Updates.readLogEntriesAsync(LOG_WINDOW_MS),
-    catch: (cause) => new CrashLogReadError({ cause }),
-  }).pipe(
-    Effect.map((entries): CrashLogState => ({
-      status: "ready",
-      records: parseStartupCrashRecords(entries),
-    })),
+  Effect.all(
+    [
+      Effect.tryPromise({
+        try: () => Updates.readLogEntriesAsync(LOG_WINDOW_MS),
+        catch: (cause) => new CrashLogReadError({ cause }),
+      }),
+      readEndedSessionCrashes,
+    ],
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.map(([entries, endedSessionCrashes]): CrashLogState => {
+      const records = mergeCrashRecords(
+        parseStartupCrashRecords(entries),
+        endedSessionCrashes ?? [],
+      );
+      // An empty list would claim there were no crashes.
+      return endedSessionCrashes === null && records.length === 0
+        ? { status: "unavailable" }
+        : { status: "ready", records };
+    }),
     Effect.catch((error) =>
       Effect.logWarning("[diagnostics] could not read the expo-updates log", error).pipe(
         Effect.as<CrashLogState>({ status: "unavailable" }),
@@ -92,7 +125,7 @@ export function SettingsDiagnosticsRouteScreen() {
 
   const records = state.status === "ready" ? state.records : [];
   const copyReport = async () => {
-    const ok = await tryCopyTextWithHaptic(formatStartupCrashReport(records, appIdentity()), {
+    const ok = await tryCopyTextWithHaptic(formatCrashReport(records, appIdentity()), {
       target: "crash report",
     });
     if (ok) setCopied(true);
@@ -110,7 +143,7 @@ export function SettingsDiagnosticsRouteScreen() {
         {crashReportingAvailable ? <CrashReportsSetting /> : null}
         {connectionTracesAvailable ? <ConnectionTracesSetting /> : null}
 
-        <SettingsSection title={gt`Startup crashes`}>
+        <SettingsSection title={gt`Recent crashes`}>
           {state.status === "loading" ? (
             <View className="items-center gap-3 px-6 py-8">
               <AppActivityIndicator />
@@ -122,17 +155,21 @@ export function SettingsDiagnosticsRouteScreen() {
             <EmptyState
               icon="exclamationmark.triangle"
               title={gt`Crash log unavailable`}
-              detail={gt`Startup crash records are only kept in store and TestFlight builds.`}
+              detail={gt`Crash records are only kept in store and TestFlight builds.`}
             />
           ) : records.length === 0 ? (
             <EmptyState
               icon="checkmark.circle"
-              title={gt`No startup crashes`}
-              detail={gt`Nothing has taken the app down during launch in the last 7 days.`}
+              title={gt`No recent crashes`}
+              detail={gt`The app has not crashed in the last 7 days.`}
             />
           ) : (
             records.map((record, index) => (
-              <CrashRow key={record.timestamp} record={record} first={index === 0} />
+              <CrashRow
+                key={`${record.timestamp}:${record.description}`}
+                record={record}
+                first={index === 0}
+              />
             ))
           )}
         </SettingsSection>
@@ -244,12 +281,12 @@ function EmptyState(props: {
   );
 }
 
-function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
+function CrashRow(props: { readonly record: CrashRecord; readonly first: boolean }) {
   const { record } = props;
   return (
     <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
       <Text className="text-xs text-foreground-muted">
-        {new Date(record.timestamp).toLocaleString()}
+        {crashTime(record, (date) => date.toLocaleString())}
       </Text>
       <Text selectable className="text-base leading-snug text-danger-foreground">
         {record.description}

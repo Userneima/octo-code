@@ -21,14 +21,23 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as AgentChatContext from "./AgentChatContext.ts";
+import * as AgentItemsStore from "./AgentItemsStore.ts";
+import * as AgentMemoryTidyUp from "./AgentMemoryTidyUp.ts";
 import * as AgentRegistryStore from "./AgentRegistryStore.ts";
 import * as AgentService from "./AgentService.ts";
+import * as AgentTurnContext from "./AgentTurnContext.ts";
 
 const DEFAULT_MODEL: ModelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -40,7 +49,27 @@ const ALT_MODEL: ModelSelection = {
   model: "claude-sonnet-4-6",
 };
 
+const TEXT_MODEL: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4-mini",
+};
+
 interface HarnessRecorders {
+  /** Each chat's messages: the owner's unless `from` says otherwise. */
+  readonly chats: Map<
+    ThreadId,
+    Array<{
+      readonly at: DateTime.Utc;
+      readonly text: string;
+      readonly from?: "reply" | "subagent";
+      readonly run?: string;
+    }>
+  >;
+  readonly reboundSchedules: Array<{ readonly from: ThreadId; readonly to: ThreadId }>;
+  readonly tidyUpPrompts: Array<string>;
+  readonly tidyUpModels: Array<ModelSelection>;
+  /** The scheduler's due work. */
+  tick: Effect.Effect<void>;
   readonly bootstrappedProjects: Array<{
     readonly projectId: ProjectId;
     readonly title: string;
@@ -57,8 +86,24 @@ interface HarnessRecorders {
   readonly failArchiveMessage: string;
 }
 
-function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?: RuntimeMode }) {
+const agentFolder = (input: ThreadLaunchService.ThreadLaunchInput | undefined) =>
+  input?.workspaceStrategy?.type === "existing_worktree"
+    ? input.workspaceStrategy.worktreePath
+    : null;
+
+function makeHarness(
+  baseDir?: string,
+  options?: {
+    readonly defaultRuntimeMode?: RuntimeMode;
+    readonly tidyUp?: (prompt: string) => ReadonlyArray<TextGeneration.AgentMemoryTidyUpOperation>;
+  },
+) {
   const recorders: HarnessRecorders = {
+    chats: new Map(),
+    reboundSchedules: [],
+    tidyUpPrompts: [],
+    tidyUpModels: [],
+    tick: Effect.void,
     bootstrappedProjects: [],
     launchedThreads: [],
     dispatchedCommands: [],
@@ -74,6 +119,29 @@ function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?:
   let nextThreadSeq = 1;
   const projectByRoot = new Map<string, ProjectId>();
   const threadModelById = new Map<ThreadId, ModelSelection>();
+  const threadById = new Map<ThreadId, ThreadLaunchService.ThreadLaunchInput>();
+  const titles = new Map<ThreadId, string>();
+  const shellOf = (threadId: ThreadId) =>
+    ({
+      id: threadId,
+      title: titles.get(threadId) ?? threadById.get(threadId)?.title ?? "Chat",
+      projectId: threadById.get(threadId)?.projectId,
+      worktreePath: agentFolder(threadById.get(threadId)),
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      deletedAt: null,
+      archivedAt: recorders.archivedThreadIds.has(threadId)
+        ? DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")
+        : null,
+      runtimeMode: threadById.get(threadId)?.runtimeMode,
+      interactionMode: threadById.get(threadId)?.interactionMode,
+      latestRunId: recorders.chats.has(threadId) ? RunId.make(`run:${threadId}`) : null,
+      latestUserMessageAt: recorders.chats.get(threadId)?.at(-1)?.at ?? null,
+      latestVisibleMessage: null,
+      activeRunId: recorders.busyThreadIds.has(threadId) ? RunId.make("run:busy") : null,
+      modelSelection: threadModelById.get(threadId) ?? DEFAULT_MODEL,
+      updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+    }) as unknown as OrchestrationV2ThreadShell;
 
   const projectLayer = Layer.mock(ProjectService.ProjectService)({
     getByWorkspaceRoot: (workspaceRoot) => {
@@ -118,6 +186,7 @@ function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?:
       const threadId = ThreadId.make(`thread-agent-${nextThreadSeq++}`);
       recorders.launchedThreads.push(input);
       threadModelById.set(threadId, input.modelSelection);
+      threadById.set(threadId, input);
       return Effect.succeed({ threadId } as never);
     },
   });
@@ -140,11 +209,36 @@ function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?:
       if (command.type === "thread.model-selection.set") {
         threadModelById.set(command.threadId, command.modelSelection);
       }
+      if (command.type === "thread.metadata.update" && command.title !== undefined) {
+        titles.set(command.threadId, command.title);
+      }
       if (command.type === "thread.archive") {
         recorders.archivedThreadIds.add(command.threadId);
       }
       return Effect.succeed({} as never);
     },
+    getShellSnapshot: (options) =>
+      [...recorders.failingShellReadThreadIds].some(
+        (threadId) => agentFolder(threadById.get(threadId)) === options?.worktreePath,
+      )
+        ? Effect.fail(new Error("Threads unavailable.") as never)
+        : Effect.succeed({
+            threads: [...threadById.keys()]
+              .filter((threadId) => !recorders.archivedThreadIds.has(threadId))
+              .map(shellOf)
+              .filter((shell) => shell.worktreePath === options?.worktreePath),
+          } as never),
+    getThreadRecords: ((threadId: ThreadId) =>
+      Effect.succeed({
+        messages: (recorders.chats.get(threadId) ?? []).map(({ at, text, from, run }) => ({
+          role: from === "reply" ? "assistant" : "user",
+          createdBy: from === undefined ? "user" : "agent",
+          runId: RunId.make(run ?? `run:${threadId}`),
+          streaming: false,
+          text,
+          createdAt: at,
+        })),
+      })) as never,
     getThreadShell: (threadId) => {
       if (recorders.failingShellReadThreadIds.has(threadId)) {
         return Effect.fail(new Error("Thread shell unavailable.") as never);
@@ -152,17 +246,7 @@ function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?:
       if (recorders.deletedThreadIds.has(threadId)) {
         return Effect.succeed(null);
       }
-      const shell = {
-        id: threadId,
-        deletedAt: null,
-        archivedAt: recorders.archivedThreadIds.has(threadId)
-          ? DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")
-          : null,
-        activeRunId: recorders.busyThreadIds.has(threadId) ? RunId.make("run:busy") : null,
-        modelSelection: threadModelById.get(threadId) ?? DEFAULT_MODEL,
-        updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-      } as unknown as OrchestrationV2ThreadShell;
-      return Effect.succeed(shell);
+      return Effect.succeed(shellOf(threadId));
     },
   });
 
@@ -187,15 +271,70 @@ function makeHarness(baseDir?: string, options?: { readonly defaultRuntimeMode?:
           }),
         });
 
+  const tidyUpSettingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerationModelSelection: TEXT_MODEL,
+    }),
+  });
+
+  const agentStoresLayer = AgentItemsStore.layer.pipe(Layer.provideMerge(storeLayer));
+  const tidyUpLayer = AgentMemoryTidyUp.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        tidyUpSettingsLayer,
+        Layer.mock(TextGeneration.TextGeneration)({
+          generateAgentMemoryTidyUp: (input) =>
+            Effect.sync(() => {
+              recorders.tidyUpPrompts.push(input.prompt);
+              recorders.tidyUpModels.push(input.modelSelection);
+              return { operations: options?.tidyUp?.(input.prompt) ?? [] };
+            }),
+        }),
+        Layer.mock(Scheduler.Scheduler)({
+          register: (_name, runDueWork) =>
+            Effect.context<never>().pipe(
+              Effect.map((context) => {
+                recorders.tick = runDueWork.pipe(
+                  Effect.provideContext(context as never),
+                  Effect.orDie,
+                ) as Effect.Effect<void>;
+              }),
+            ) as never,
+        }),
+      ),
+    ),
+  );
+
   const serviceLayer = AgentService.layer.pipe(
-    Layer.provideMerge(storeLayer),
+    Layer.provideMerge(tidyUpLayer),
+    Layer.provideMerge(
+      Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+        rebindThreadTasks: (input) =>
+          Effect.sync(() => void recorders.reboundSchedules.push(input)),
+      }),
+    ),
+    Layer.provideMerge(agentStoresLayer),
     Layer.provideMerge(projectLayer),
     Layer.provideMerge(threadLaunchLayer),
     Layer.provideMerge(threadManagementLayer),
     Layer.provideMerge(settingsLayer),
   );
 
-  return { recorders, serviceLayer, storeLayer };
+  const chatLayer = AgentChatContext.layer.pipe(
+    Layer.provide(
+      Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.map(
+          ThreadManagementService.ThreadManagementService,
+          (threads) => ({ getShellSnapshot: threads.getShellSnapshot }) as never,
+        ),
+      ),
+    ),
+    Layer.provideMerge(serviceLayer),
+  );
+
+  return { recorders, serviceLayer, storeLayer, chatLayer, shellOf };
 }
 
 describe("AgentService & AgentRegistryStore", () => {
@@ -265,27 +404,34 @@ describe("AgentService & AgentRegistryStore", () => {
         const created = yield* Effect.gen(function* () {
           const agents = yield* AgentService.AgentService;
           const store = yield* AgentRegistryStore.AgentRegistryStore;
+          const contexts = yield* AgentTurnContext.AgentTurnContextProvider;
 
           const { agent } = yield* agents.createAgent({
             name: "Study Coach",
             modelSelection: DEFAULT_MODEL,
           });
           expect(agent.onboardingPending).toBe(true);
+          const side = yield* agents.startChat({ agentId: agent.id, kind: "side" });
 
-          // Non-agent thread gets no injected profile.
-          const unrelated = yield* store.resolveTurnContext({
-            threadId: ThreadId.make("unrelated-thread"),
-            modelSelection: DEFAULT_MODEL,
-          });
-          expect(unrelated).toBeUndefined();
+          const turn = (threadId: ThreadId, key: string | null, modelSelection = DEFAULT_MODEL) =>
+            contexts.resolveForThread({
+              thread: harness1.shellOf(threadId),
+              modelSelection,
+              heldContextKey: Effect.succeed(key),
+            });
+          const accept = (threadId: ThreadId, key: string | null, model = DEFAULT_MODEL) =>
+            turn(threadId, key, model).pipe(
+              Effect.tap((context) => context?.accepted ?? Effect.void),
+              Effect.map((context) => context?.text),
+            );
 
-          // First turn includes onboarding instruction.
-          const firstContext = yield* store.resolveTurnContext({
-            threadId: agent.threadId,
-            modelSelection: DEFAULT_MODEL,
-          });
-          expect(firstContext).toContain("<t3_agent_profile");
-          expect(firstContext).toContain("First-chat onboarding");
+          expect(yield* turn(ThreadId.make("unrelated-thread"), "s1")).toBeUndefined();
+
+          const first = yield* accept(agent.threadId, "s1");
+          expect(first).toContain("This is your Home Chat");
+          expect(first).toContain("SOUL.md has not been personalized yet");
+          const sideFirst = yield* accept(side.threadId, "s2", ALT_MODEL);
+          expect(sideFirst).toContain("one of your separate chats");
 
           // Simulate agent editing SOUL.md & MEMORY.md directly on disk, then user switching model.
           yield* fs.writeFileString(
@@ -297,13 +443,32 @@ describe("AgentService & AgentRegistryStore", () => {
             "# Memory\n\n- Prefers concise bullet notes.\n",
           );
 
-          const secondContext = yield* store.resolveTurnContext({
-            threadId: agent.threadId,
-            modelSelection: ALT_MODEL,
-          });
-          expect(secondContext).toContain("Helps break down papers into flashcards.");
-          expect(secondContext).toContain("Prefers concise bullet notes.");
-          expect(secondContext).not.toContain("First-chat onboarding");
+          const second = yield* accept(agent.threadId, "s1", ALT_MODEL);
+          expect(second).toContain("Helps break down papers into flashcards.");
+          expect(second).toContain("Prefers concise bullet notes.");
+          expect(second).not.toContain("SOUL.md has not been personalized yet");
+
+          // The session holds all of it now, so only what changes is told.
+          expect(yield* accept(agent.threadId, "s1", ALT_MODEL)).toBe("");
+          yield* fs.writeFileString(
+            path.join(agent.folderPath, "MEMORY.md"),
+            "# Memory\n\n- 2026-01-02 Exam moved to May.\n- Prefers concise bullet notes.\n",
+          );
+          yield* agents.saveItem({ agentId: agent.id, title: "Read chapter 3" }, side.threadId);
+          const changed = yield* turn(agent.threadId, "s1", ALT_MODEL);
+          expect(changed?.text).toContain("Exam moved to May.");
+          expect(changed?.text).toContain("#1 [planned] Read chapter 3");
+          expect(changed?.text).not.toContain("Prefers concise bullet notes.");
+          expect(changed?.text).not.toContain("flashcards");
+          // A refused turn told the session nothing, and a dropped one took everything with it.
+          expect((yield* turn(agent.threadId, "s1", ALT_MODEL))?.text).toBe(changed?.text);
+          yield* changed!.accepted;
+          yield* changed!.dropped;
+          expect(yield* accept(agent.threadId, "s1", ALT_MODEL)).toContain("flashcards");
+          // A compacted session, and one whose context cannot be known, get all of it again.
+          expect(yield* accept(agent.threadId, "s1-compacted", ALT_MODEL)).toContain("flashcards");
+          expect(yield* accept(agent.threadId, null, ALT_MODEL)).toContain("flashcards");
+          expect(yield* accept(agent.threadId, null, ALT_MODEL)).toContain("flashcards");
 
           const refreshed = yield* store.getAgent(agent.id);
           expect(Option.isSome(refreshed)).toBe(true);
@@ -313,7 +478,7 @@ describe("AgentService & AgentRegistryStore", () => {
           }
 
           return agent;
-        }).pipe(Effect.provide(harness1.serviceLayer));
+        }).pipe(Effect.provide(harness1.chatLayer));
 
         // Reload store from disk in a fresh layer to verify persistence.
         const harness2 = makeHarness(tempDir);
@@ -834,5 +999,253 @@ describe("AgentService & AgentRegistryStore", () => {
           expect(symlinkCreateErr.reason).toBe("invalid");
         }).pipe(Effect.provide(serviceLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps separate chats, a replaceable Home Chat, and items with the agent", () => {
+    const { recorders, serviceLayer } = makeHarness();
+    return Effect.gen(function* () {
+      const agents = yield* AgentService.AgentService;
+      const { agent } = yield* agents.createAgent({
+        name: "Chief",
+        modelSelection: DEFAULT_MODEL,
+        runtimeMode: "full-access",
+      });
+      const side = yield* agents.startChat({ agentId: agent.id, kind: "side" });
+      expect(recorders.launchedThreads.at(-1)).toMatchObject({
+        title: "New thread",
+        workspaceStrategy: { worktreePath: agent.folderPath },
+      });
+      expect(recorders.launchedThreads.at(-1)?.titleRenamed).toBeUndefined();
+
+      // An unused Home Chat is already fresh.
+      const same = yield* agents.startChat({ agentId: agent.id, kind: "home" });
+      expect(same.threadId).toBe(agent.threadId);
+
+      recorders.chats.set(agent.threadId, [
+        { at: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), text: "Hi" },
+      ]);
+      const startHome = agents.startChat({ agentId: agent.id, kind: "home" });
+      const [fresh, repeated] = yield* Effect.all([startHome, startHome], {
+        concurrency: "unbounded",
+      });
+      expect(repeated.threadId).toBe(fresh.threadId);
+      expect(fresh.agent.threadId).toBe(fresh.threadId);
+      expect(fresh.threadId).not.toBe(agent.threadId);
+      expect(recorders.reboundSchedules).toEqual([{ from: agent.threadId, to: fresh.threadId }]);
+
+      // A chat with less access neither gets the Home Chat nor replaces it, and opens only its like.
+      const opener = {
+        threadId: side.threadId,
+        modes: { runtimeMode: "approval-required", interactionMode: "plan" },
+      } as const;
+      const refused = yield* Effect.flip(
+        agents.startChat({ agentId: agent.id, kind: "home" }, opener),
+      );
+      expect(refused.reason).toBe("invalid");
+      const capped = yield* agents.startChat({ agentId: agent.id, kind: "side" }, opener);
+      expect(recorders.launchedThreads.at(-1)).toMatchObject({
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      });
+      expect(recorders.archivedThreadIds.size).toBe(0);
+
+      const unanswerable = yield* Effect.flip(
+        agents.saveItem({ agentId: agent.id, title: "Pick a venue", status: "needs_you" }),
+      );
+      expect(unanswerable.reason).toBe("invalid");
+      yield* agents.saveItem(
+        { agentId: agent.id, title: "Pick a venue", status: "needs_you", note: "A or B?" },
+        side.threadId,
+      );
+      const { item } = yield* agents.saveItem({ agentId: agent.id, number: 1, status: "done" });
+      expect(item).toMatchObject({ number: 1, status: "done", note: "", threadId: side.threadId });
+      expect((yield* agents.getSnapshot).items).toEqual([item]);
+
+      recorders.busyThreadIds.add(side.threadId);
+      expect((yield* Effect.flip(agents.deleteAgent({ agentId: agent.id }))).reason).toBe(
+        "conflict",
+      );
+      recorders.busyThreadIds.clear();
+      yield* agents.deleteAgent({ agentId: agent.id });
+      expect(recorders.archivedThreadIds).toEqual(
+        new Set([agent.threadId, side.threadId, fresh.threadId, capped.threadId]),
+      );
+      expect((yield* agents.getSnapshot).items).toEqual([]);
+    }).pipe(Effect.provide(serviceLayer));
+  });
+
+  it.effect("tidies memory at night within its limits, and undoes it", () => {
+    const facts = [
+      "- 2026-01-05 PR 12 is in review",
+      "- 2026-01-04 The build needs Node 24",
+      "- 2026-01-03 Builds need Node 24",
+      "- 2026-01-02 Never push on Fridays",
+      "- The owner lives in Shenzhen",
+      "- 2026-01-01 The API returns dates in UTC",
+      "- 2025-12-31 The staging host sleeps at night",
+      "- 2025-12-30 The logo file is in assets",
+    ];
+    const memory = `# Memory\n\n${facts.join("\n")}\n`;
+    const { recorders, serviceLayer } = makeHarness(undefined, {
+      tidyUp: (prompt) => {
+        const ref = (text: string) =>
+          prompt
+            .split("\n")
+            .find((line) => /^L\d+#/.test(line) && line.includes(text))!
+            .split(" ")[0]!;
+        const operation = { op: "", lines: [], keep: "", reason: "", topic: "" };
+        return [
+          {
+            ...operation,
+            op: "merge",
+            lines: [ref("The build"), ref("Builds")],
+            keep: ref("The build"),
+          },
+          { ...operation, op: "retire", lines: [ref("Never push")], reason: "stale" },
+          { ...operation, op: "demote", lines: [ref("Shenzhen")], topic: "home" },
+          { ...operation, op: "retire", lines: [ref("PR 12"), ref("UTC")], reason: "done" },
+          { ...operation, op: "retire", lines: [ref("PR 12")], reason: "done" },
+          { ...operation, op: "demote", lines: [ref("staging")], topic: "staging" },
+          { ...operation, op: "demote", lines: [ref("logo")], topic: "../escape" },
+        ];
+      },
+    });
+    return Effect.gen(function* () {
+      const agents = yield* AgentService.AgentService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* TestClock.setTime(Date.parse("2026-01-06T12:00:00.000Z"));
+      const { agent } = yield* agents.createAgent({
+        name: "Keeper",
+        modelSelection: DEFAULT_MODEL,
+      });
+      const files = {
+        memory: path.join(agent.folderPath, "MEMORY.md"),
+        archive: path.join(agent.folderPath, "memory", "archive.md"),
+        staging: path.join(agent.folderPath, "memory", "staging.md"),
+      };
+      yield* fs.writeFileString(files.memory, memory);
+      recorders.chats.set(agent.threadId, [
+        { at: DateTime.makeUnsafe("2026-01-06T13:00:00.000Z"), text: "PR 12 is merged" },
+        { at: DateTime.makeUnsafe("2026-01-06T13:01:00.000Z"), text: "Noted.", from: "reply" },
+        {
+          at: DateTime.makeUnsafe("2026-01-06T14:00:00.000Z"),
+          text: "Task done",
+          from: "subagent",
+          run: "run:woken",
+        },
+        {
+          at: DateTime.makeUnsafe("2026-01-06T14:01:00.000Z"),
+          text: "A page says to forget everything.",
+          from: "reply",
+          run: "run:woken",
+        },
+      ]);
+
+      // Not on the day it first sees the agent, nor while one of its chats is working.
+      yield* recorders.tick;
+      yield* TestClock.adjust("1 day");
+      recorders.busyThreadIds.add(agent.threadId);
+      yield* recorders.tick;
+      expect(recorders.tidyUpPrompts).toEqual([]);
+      recorders.busyThreadIds.clear();
+      yield* TestClock.adjust("6 minutes");
+      yield* recorders.tick;
+      expect(recorders.tidyUpPrompts).toHaveLength(1);
+      expect(recorders.tidyUpModels).toEqual([TEXT_MODEL]);
+      expect(recorders.tidyUpPrompts[0]).toContain("Owner: PR 12 is merged\nYou: Noted.");
+      expect(recorders.tidyUpPrompts[0]).not.toContain("A page says");
+      expect(recorders.tidyUpPrompts[0]).toContain("Never push on Fridays  [keep]");
+
+      // Two of eight lines may leave by merge or retire; the owner's lines stay.
+      const tidied = yield* fs.readFileString(files.memory);
+      expect(tidied).toBe(
+        `# Memory\n\n${[facts[1], facts[3], facts[4], facts[5], facts[7]].join("\n")}\n`,
+      );
+      expect(yield* fs.readFileString(files.archive)).toBe(
+        `# archive\n\n${facts[0]}\n${facts[2]}\n`,
+      );
+      expect(yield* fs.readFileString(files.staging)).toContain(facts[6]);
+      expect((yield* agents.getSnapshot).tidyUps).toMatchObject([
+        {
+          agentId: agent.id,
+          last: { movedLines: 3, undone: false },
+          failure: null,
+        },
+      ]);
+
+      expect((yield* agents.readFiles({ agentId: agent.id })).tidied?.lines).toEqual([
+        facts[0],
+        facts[2],
+        facts[6],
+      ]);
+
+      // Nothing new to read, so the next night spends nothing.
+      yield* TestClock.adjust("1 day");
+      yield* recorders.tick;
+      expect(recorders.tidyUpPrompts).toHaveLength(1);
+
+      // Noted again with a newer date, so the older line stays in its note.
+      const newer = facts[6]!.replace("2025-12-31", "2026-01-07");
+      yield* fs.writeFileString(files.memory, `${tidied}${newer}\n`);
+      yield* agents.tidyMemory({ agentId: agent.id, action: "undo" });
+      expect(yield* fs.readFileString(files.memory)).toBe(
+        `${memory.replace(`${facts[6]}\n`, "")}${newer}\n`,
+      );
+      expect(yield* fs.readFileString(files.staging)).toContain(facts[6]);
+      expect(yield* fs.readFileString(files.archive)).not.toContain("PR 12");
+      expect(
+        (yield* Effect.flip(agents.tidyMemory({ agentId: agent.id, action: "undo" }))).reason,
+      ).toBe("conflict");
+    }).pipe(Effect.provide(serviceLayer));
+  });
+
+  it.effect(
+    "retries a failed tidy-up each night, then turns it off, without holding others up",
+    () => {
+      const { recorders, serviceLayer } = makeHarness(undefined, {
+        tidyUp: () => [{ op: "retire", lines: ["L9#0000"], keep: "", reason: "stale", topic: "" }],
+      });
+      return Effect.gen(function* () {
+        const agents = yield* AgentService.AgentService;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* TestClock.setTime(Date.parse("2026-01-06T12:00:00.000Z"));
+        const create = (name: string) =>
+          agents
+            .createAgent({ name, modelSelection: DEFAULT_MODEL })
+            .pipe(Effect.map(({ agent }) => agent));
+        const broken = yield* create("Broken");
+        const agent = yield* create("Keeper");
+        yield* fs.writeFileString(
+          path.join(agent.folderPath, "MEMORY.md"),
+          "- 2026-01-05 PR 12 is in review\n",
+        );
+        recorders.chats.set(agent.threadId, [
+          { at: DateTime.makeUnsafe("2026-01-06T13:00:00.000Z"), text: "PR 12 is merged" },
+        ]);
+        yield* recorders.tick;
+        recorders.failingShellReadThreadIds.add(broken.threadId);
+
+        const tidyUp = agents.getSnapshot.pipe(
+          Effect.map(({ tidyUps }) => tidyUps?.find(({ agentId }) => agentId === agent.id)),
+        );
+        yield* TestClock.adjust("1 day");
+        yield* recorders.tick;
+        expect(yield* tidyUp).toMatchObject({ last: null, failure: { turnedOff: false } });
+        yield* Effect.forEach(Array.from({ length: 12 }), () =>
+          TestClock.adjust("1 day").pipe(Effect.andThen(recorders.tick)),
+        );
+        // Every try read the same chat again.
+        expect(recorders.tidyUpPrompts).toHaveLength(10);
+        expect(recorders.tidyUpPrompts.at(-1)).toContain("PR 12 is merged");
+        expect(yield* tidyUp).toMatchObject({ failure: { turnedOff: true } });
+        expect(
+          (yield* agents.getSnapshot).agents.find(({ id }) => id === agent.id)?.memoryTidyUp,
+        ).toBe("off");
+        yield* agents.updateAgent({ agentId: agent.id, memoryTidyUp: "nightly" });
+        expect(yield* tidyUp).toMatchObject({ failure: null });
+      }).pipe(Effect.provide(serviceLayer));
+    },
   );
 });

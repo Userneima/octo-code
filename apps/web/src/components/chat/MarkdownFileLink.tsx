@@ -61,6 +61,11 @@ interface MarkdownFileLinkProps {
         readonly unavailableReasons?: () => Promise<Partial<Record<EditorId, string>>>;
       }
     | undefined;
+  /**
+   * Fork: a plain click opens the system default app and a modified click opens T3 Code. Resolves
+   * to false when T3 Code should still show the file instead.
+   */
+  onOpenInDefaultApp?: (() => Promise<boolean>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
@@ -92,6 +97,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   threadRef,
   onOpen,
   openWith,
+  onOpenInDefaultApp,
   onOpenInPanel,
   openInEditorMenuLabel,
   openInEditorId,
@@ -144,6 +150,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     })();
   };
 
+  const canOpenInPanel = threadRef !== undefined && Boolean(panelPath);
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
       onOpenInPanel(panelPath, line);
@@ -315,6 +322,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               ] as const)
             : []),
           ...openWithItems,
+          ...(onOpenInDefaultApp && canOpenInPanel
+            ? ([{ id: "open-in-panel", label: gt`Open in file viewer` }] as const)
+            : []),
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
             : []),
@@ -341,6 +351,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       if (clicked?.startsWith("open-with:") && openWith) {
         const editor = clicked.slice("open-with:".length) as EditorId;
         handleOpenInEditor(() => openWith.open(editor));
+        return;
+      }
+      if (clicked === "open-in-panel") {
+        handleOpenInFilePreview();
         return;
       }
       if (clicked === "open-in-browser") {
@@ -387,7 +401,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const canOpenInEditor = onOpen !== undefined;
   const canOpenInBrowser = onOpenInBrowser !== undefined;
-  const canOpenInPanel = threadRef !== undefined && Boolean(panelPath);
   const hasPrimaryAction = hasMarkdownFilePrimaryAction({
     canOpenInEditor,
     canOpenInBrowser,
@@ -421,7 +434,18 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
+        const modified = shouldOpenMarkdownFileLinkInEditor(event);
+        if (onOpenInDefaultApp) {
+          if (modified) {
+            handleOpenInFilePreview();
+            return;
+          }
+          void onOpenInDefaultApp().then((opened) => {
+            if (!opened) handleOpenInFilePreview();
+          });
+          return;
+        }
+        if (onOpen && modified) {
           handleOpenInEditor();
           return;
         }
@@ -504,6 +528,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.threadRef === next.threadRef &&
     previous.isAppBundle === next.isAppBundle &&
     previous.onOpen === next.onOpen &&
+    previous.onOpenInDefaultApp === next.onOpenInDefaultApp &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.openInEditorId === next.openInEditorId &&

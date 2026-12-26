@@ -5,6 +5,8 @@ import type {
   DesktopBridge,
 } from "@t3tools/contracts";
 
+import { WEB_APP_NAME } from "../branding.logic";
+
 export interface BrowserIdentity {
   readonly userAgent: string;
   readonly platform: string;
@@ -88,7 +90,7 @@ export function clientPresentationMetadata(input: {
 
   return {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
-    label: "T3 Code Web",
+    label: `${WEB_APP_NAME} Web`,
     deviceType: browserDeviceType(input.identity),
     os: browserClientOs(input.identity),
     surface: "web",

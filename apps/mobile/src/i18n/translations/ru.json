@@ -5746,6 +5746,66 @@
       }
     ]
   ],
+  "a862f12a2890a61b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " item"],
+        "other": ["Updated ", ["count"], " items"]
+      }
+    ]
+  ],
+  "b62cd6cc4ce5e870": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " item"],
+        "other": ["Tried to update ", ["count"], " items"]
+      }
+    ]
+  ],
+  "ac063da72b2f24c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read its items ", ["count"], " time"],
+        "other": ["Read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6ec9674f6b780ada": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read its items ", ["count"], " time"],
+        "other": ["Tried to read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6980eda061b181ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened ", ["count"], " chat"],
+        "other": ["Opened ", ["count"], " chats"]
+      }
+    ]
+  ],
+  "a5b84a9ddb0b4a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open ", ["count"], " chat"],
+        "other": ["Tried to open ", ["count"], " chats"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -8489,6 +8549,11 @@
   ],
   "0c2ec130fcde3ee4": [["host"], " отправил несовместимую конфигурацию сервера."],
   "e64a058cde21bcdc": "Обновите клиент и сервер до совместимых версий.",
+  "4b4347a583a51a97": "Требуют внимания",
+  "9f6c523d5c8281ea": "In progress",
+  "522d9cf03359e241": "Ожидание",
+  "a9aa3cec035efa0b": "Planned",
+  "29dee37f2f93f5d4": "Canceled",
   "2682ac8c9cb59733": "Ошибка загрузки. Нажмите, чтобы повторить.",
   "e8e07f50232cd188": "0 байт",
   "355422b3b11276a5": [["size"], " КБ"],
@@ -8931,7 +8996,6 @@
   "050c92d7ab3abe95": ["Запуск ", ["provider"]],
   "f000b56920d8deae": "Запуск",
   "552052a11ae4c14c": "Простаивает",
-  "522d9cf03359e241": "Ожидание",
   "a9085ba0260e7e7b": "Завершено",
   "8faa4d870b9d92cd": "Прервано",
   "50961c67ff831d25": "Отменено",
@@ -11398,7 +11462,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Предварительная версия",
   "72204cfcf2944f48": "Мобильный пульт для ваших рабочих окружений",
-  "4dff75c6cde64b6e": "T3 Code, Треды",
+  "deb6f1340b69f7ec": "yuchao-code, Треды",
   "fef8fba3d31d6e90": ["Повторить загрузку ", ["name"]],
   "c487d01b5d9e8bf4": ["Загрузка ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Открыть ", ["name"]],
@@ -12118,7 +12182,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Помогает команде T3 Code устранять проблемы с подключением. Трассировки содержат время, типы ошибок, ID этого сеанса приложения и версию приложения, но никогда ваши треды, промпты или код. Это можно изменить в разделе Настройки > О T3 Code > Диагностика.",
+  "bdf59b403672997d": "Помогает команде T3 Code устранять проблемы с подключением. Трассировки содержат время, типы ошибок, ID этого сеанса приложения и версию приложения, но никогда ваши треды, промпты или код. Это можно изменить в разделе Настройки > О yuchao-code > Диагностика.",
   "53d86c6c1d6bd54c": "Добавляйте его, только если компьютер показывает этот код.",
   "ed5a32eddd489a9d": "Ожидание подключения компьютера",
   "60886391b6fa0380": "Ключ этого запроса не совпадает. Отклоните его.",
@@ -12302,8 +12366,11 @@
       "t": "s"
     }
   },
+  "58e83bf83d572348": "Недавние сбои",
   "464403aea87c6189": "Журнал сбоев недоступен",
-  "7464b878a45eda77": "Записи о сбоях при запуске сохраняются только в сборках из магазина и TestFlight.",
+  "6e8bbc9e15291d91": "Записи о сбоях сохраняются только в сборках из магазина и TestFlight.",
+  "239c40a7c898bc11": "Недавних сбоев нет",
+  "3e15934138a2a4d2": "За последние 7 дней в приложении не было сбоев.",
   "b769ecfb64585798": "Отчёты о сбоях",
   "dc7bb245682702c3": "Отправлять отчёты о сбоях",
   "e98d7b1583b5057c": [
@@ -12405,11 +12472,14 @@
     }
   ],
   "d5884c93f10c1b92": "Request failed",
-  "4b4347a583a51a97": "Требуют внимания",
-  "1e87bda69b6f79d8": "Question waiting",
-  "2d84f2abd5fe5225": "Plan ready",
+  "82314b249f26ba16": ["New chat with ", ["name"]],
+  "0ed0bda1484c3b9a": "Could not open a new chat",
+  "e0d632a049afcd94": "Управление агентами",
   "2e119a0603dfdba8": "New agent",
   "c2cb29128044e0d2": "New group",
+  "97979066245a093e": ["Показать ещё ", ["count"]],
+  "1e87bda69b6f79d8": "Question waiting",
+  "2d84f2abd5fe5225": "Plan ready",
   "063404cd5a667474": "Profile",
   "e0d88cd2b1394a36": "No longer available",
   "923433741e1c10a2": "Подключено",
@@ -12431,9 +12501,32 @@
   "0325345a208bc875": "Active",
   "93efe2d31392f93f": "Приостановлен",
   "eb40dfa3a3337ba2": ["Next run: ", ["time"]],
+  "eb7268008024350c": "Items",
+  "ce5d5ebb8d0e6dc4": "Add something for this agent to follow",
+  "92bee92e2bd7dca0": "Nothing to follow yet.",
+  "ece18b980053fdb9": ["Done when: ", ["condition"]],
+  "ffcfc3d5389fdadb": "Open chat",
+  "a881f20ee1d07f09": "Mark done",
+  "4643ae4259f66bbb": "Drop it",
+  "9f25feb90583ab95": "Reopen",
+  "7fea2e2a74bbe9c3": "Nightly",
+  "b3f11f03195b5d6b": "Weekly",
+  "0ec9a189efe7a6b2": "Off",
+  "8c849e0175b86948": "Memory tidy-up",
+  "6d006b68b2aa90e5": "Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.",
+  "18daafafb9064ac9": ["Turned off after repeated failures: ", ["error"]],
+  "6fe1059e2386d2d0": ["The last overnight tidy-up failed: ", ["error"]],
+  "9e9309a6e3de97a8": ["Last tidy-up: ", ["time"]],
+  "c1e34dbee6fcc5d3": "Undone",
+  "a5c0a787936ae294": "Show moved lines",
+  "b464f798aeda63f7": "Tidy now",
+  "9925b01f8443e755": "Undo last tidy-up",
+  "4697dcf8dd50063b": "Nothing to tidy right now.",
   "cd14b44cdc447ac6": "Bio",
   "bf1b016d3dbc62e4": "Save profile",
+  "52d1bd5d8c890463": "Start a fresh home chat",
   "4c3bdd0b505f5123": ["Remove ", ["name"], " from the agent list and its groups?"],
+  "809e5a874d1378c6": "Archive all of its chats",
   "3937b833b0e76421": "Archive home chat",
   "c4435978b4da77a4": "Also delete the agent folder and all its files",
   "1f268f4b4b95eb4b": [
@@ -13099,7 +13192,7 @@
   "06159fe223ae0433": "Пропускать блоки кода",
   "95be9183d2878d55": "Остановить пример",
   "92d17671e6a4dff8": "Воспроизвести пример",
-  "184c28e16922152d": "Это T3 Code. Ответ вашего агента готов к чтению вслух.",
+  "c7b168008cac951d": "Это yuchao-code. Ответ вашего агента готов к чтению вслух.",
   "8ed56457c94b3078": "Работает в выбранном окружении, поэтому ответы читаются, не покидая его.",
   "635dac88b4f0e978": ["Отменить загрузку ", ["name"]],
   "f3df412f1662e110": ["Загружено ", ["percent"], "%"],
@@ -13932,8 +14025,9 @@
   "9f8dd2a1ed8088ef": ["Переместить ", ["title"]],
   "dc00611d101531f3": "«Вверх» и «Вниз» меняют порядок внутри раздела. Другие действия переносят между разделами.",
   "667bf02685203ecc": "Закрыть упорядочивание тредов",
-  "3a05a057a6ed8da6": "Сгруппировать под…",
+  "8d3ea5354aa06b55": "Thread group",
   "5e4ba6ce03a0548c": "Group",
+  "3a05a057a6ed8da6": "Сгруппировать под…",
   "7f26d39b2e4645a9": "Загрузка",
   "b655b62eded46c1a": "Не удалось загрузить старые треды. Повторить",
   "d73cd70e658e4a02": "Drag to an edge to reorder, or to the middle to group or move projects.",
@@ -14021,6 +14115,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " токенов"],
   "a2195e7a986c1341": "Ожидает отправки",
   "c2cd1abeed1da46d": "Сжатие контекста",
+  "ad0e4a2bc2fa9c11": "Отправлено yuchao-code",
   "c37f986818531665": "Редактировать сообщение, ожидающее отправки",
   "de5331276861cb54": "Копировать сообщение",
   "afe99176d9110617": "Ответвить от этого ответа",
@@ -14074,7 +14169,6 @@
   "7304ce075cc49112": "Воспроизвести аудио",
   "470e06009bb38fb8": "Недоступно · нажмите «Воспроизвести», чтобы повторить",
   "f68c5caced2dc02b": "Set group…",
-  "8d3ea5354aa06b55": "Thread group",
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Убрать из группы",
   "4e7163b0a7635aae": "New thread group",
@@ -14300,8 +14394,8 @@
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
   "6f693ecaf1287ce7": "All projects and conversations will be kept.",
   "8b07d968baea353c": "Manage thread group",
-  "016a8894ec3445da": "Ungroup threads",
   "b9c6027a165afebd": "Rename thread group",
+  "016a8894ec3445da": "Ungroup threads",
   "cf920641a0a7268c": "All conversations will be kept.",
   "84efc629c189806a": [["project"], ", ждёт вас"],
   "0b27c2ea7684e0ce": [["project"], ", ошибка"],
@@ -14412,6 +14506,8 @@
   "c28d4acb59f3bc45": "сообщения ждут отправки",
   "c222cb94d9e147e5": "обновление заголовка",
   "2dc9aa6d357cd5bd": "Удалить сообщение из очереди",
+  "9fc9c45ad6a9bd17": "Thread action unavailable",
+  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "8354df41546ca2a0": [
     [
       "term",
@@ -14904,7 +15000,6 @@
   "649cf2b56d20bc6c": "Репозитории появятся здесь, когда этот тред их изменит.",
   "712008dc3d24f18f": "У этого треда пока нет рабочих деревьев репозиториев.",
   "c40dd083ef2241c1": "Показать меньше",
-  "97979066245a093e": ["Показать ещё ", ["count"]],
   "969c326dfa29e816": "Другие репозитории…",
   "81b1680c7d256484": ["Добавление рабочего дерева ", ["name"], "…"],
   "391e76391af3a049": "Добавить отслеживаемый репозиторий в этот тред",

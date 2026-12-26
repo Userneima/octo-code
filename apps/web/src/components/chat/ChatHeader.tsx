@@ -318,7 +318,7 @@ export const ChatHeader = memo(function ChatHeader({
               <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground">
                 <AgentAvatar icon={activeAgent.icon} size="xs" />
                 <WorkspaceBreadcrumbText>
-                  <T>Agents</T>
+                  {activeAgent.threadId === activeThreadId ? <T>Agents</T> : activeAgent.name}
                 </WorkspaceBreadcrumbText>
               </span>
             </WorkspaceBreadcrumbItem>

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import * as commandPalette from "../commandPaletteBus";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
-import * as threadActions from "../lib/chatThreadActions";
+import * as threadActions from "../lib/newThreadContext";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
 import { Atom } from "effect/reactivity";

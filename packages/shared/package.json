@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agentChats": {
+      "types": "./src/agentChats.ts",
+      "import": "./src/agentChats.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

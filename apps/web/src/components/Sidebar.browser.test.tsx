@@ -51,7 +51,11 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { readEnvironment, useEnvironmentIdentities } from "../state/environments";
+import {
+  readEnvironment,
+  useEnvironmentIdentities,
+  useConnectedEnvironmentIds,
+} from "../state/environments";
 import { projectEnvironment } from "../state/projects";
 import {
   useEnvironmentScope,
@@ -1620,6 +1624,14 @@ describe("sidebar named thread groups", () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     const previousGroups = useUiStateStore.getState().threadGroups;
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useEnvironmentScope).mockRestore();
+    });
     const previousCollapsed = useUiStateStore.getState().collapsedThreadGroupIds;
     stack.defer(() => {
       __setClientSettingsForTests(previousSettings);
@@ -1655,7 +1667,18 @@ describe("sidebar named thread groups", () => {
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
-    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([activeProject.environmentId]);
+    stack.defer(() => {
+      vi.mocked(useConnectedEnvironmentIds).mockRestore();
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
 
     await using screen = await render(
       <SidebarProvider>
@@ -1703,11 +1726,46 @@ describe("sidebar named thread groups", () => {
       expect(groupHeaderButton.textContent).toContain("2");
     });
 
-    // Expanding shows Thread 1 again.
     await userEvent.click(page.elementLocator(groupHeaderButton));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Thread 1"));
+    await userEvent.click(page.elementLocator(groupHeaderButton));
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Thread 1"));
+
+    // A collapsed group has no member row to aim at. Dropping on its title
+    // adds the thread and expands the group just like the context menu.
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    );
+    const source = screen.getByText("Thread 2", { exact: true }).element();
+    const from = source.getBoundingClientRect();
+    const to = groupHeaderButton.getBoundingClientRect();
+
+    const pointer = (type: string, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: to.left + 40,
+        clientY: y,
+      });
+    await act(() => {
+      source.dispatchEvent(pointer("pointerdown", from.y + 10));
+      document.dispatchEvent(pointer("pointermove", from.y + 20));
+    });
+    await act(() => document.dispatchEvent(pointer("pointermove", to.y + to.height / 2)));
+    await act(() => document.dispatchEvent(pointer("pointerup", to.y + to.height / 2)));
     await vi.waitFor(() => {
       expect(groupHeaderButton.getAttribute("aria-expanded")).toBe("true");
       expect(screen.container.textContent).toContain("Thread 1");
+      expect(useUiStateStore.getState().threadGroups[0]?.threadKeys).toContain(
+        scopedThreadKey(scopeThreadRef(activeProject.environmentId, threads[2]!.id)),
+      );
     });
 
     // Rename through header context menu.

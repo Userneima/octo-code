@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { launchAgentProgramPath, syncLaunchAgentProgram } from "./launchAgentProgram.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -1044,7 +1045,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     const unitPath = manager?.unitPath ?? "";
     const plan: BootServicePlan = {
-      program: [runtimePaths.entryPath, "__service-launcher"],
+      program: [
+        manager?.kind === "launchd"
+          ? launchAgentProgramPath(input.baseDir)
+          : runtimePaths.entryPath,
+        "__service-launcher",
+      ],
       baseDir: input.baseDir,
       logPath,
       unitPath,
@@ -1482,6 +1488,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           // Files can match the new version even when activation fails; keep that install retryable.
           yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
           const plan = planForUnit(currentlyInstalled ? yield* readUnit() : "");
+          // A launcher that keeps running still uses its program, and refreshes it when it next starts.
+          if (
+            manager.kind === "launchd" &&
+            (start || !(yield* fs.exists(launchAgentProgramPath(input.baseDir))))
+          ) {
+            yield* Effect.tryPromise({
+              try: () => syncLaunchAgentProgram(input.baseDir, input.cliVersion),
+              catch: (cause) => new BootServiceInstallError({ cause }),
+            });
+          }
           yield* writeDurably(
             statePath,
             // @effect-diagnostics-next-line globalJsonInEffect:off - fixed launcher-owned document.
@@ -1646,12 +1662,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (!(yield* fs.exists(unitPath))) {
       return { supported: true, installed: false, current: false, unitPath, logPath };
     }
-    const [unit, runtimeEntryExists, runtimeSentinel, stateText] = yield* Effect.all([
-      readUnit(),
-      fs.exists(runtimePaths.entryPath),
-      fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
-      fs.readFileString(statePath).pipe(Effect.option),
-    ]);
+    const [unit, programExists, runtimeEntryExists, runtimeSentinel, stateText] = yield* Effect.all(
+      [
+        readUnit(),
+        fs.exists(plan.program[0] ?? ""),
+        fs.exists(runtimePaths.entryPath),
+        fs.readFileString(runtimePaths.sentinelPath).pipe(Effect.option),
+        fs.readFileString(statePath).pipe(Effect.option),
+      ],
+    );
     const state = Option.isSome(stateText) ? parseServiceState(stateText.value) : undefined;
     const installedVersion = Option.isSome(stateText)
       ? serviceStateActiveVersion(stateText.value)
@@ -1685,6 +1704,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         problems.length === 0 &&
         !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
         normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
+        programExists &&
         runtimeEntryExists &&
         Option.isSome(runtimeSentinel) &&
         runtimeSentinel.value.trim() === input.cliVersion &&

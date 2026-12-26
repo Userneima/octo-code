@@ -41,8 +41,9 @@ it("moves a thread into another project folder over its rows or header", async (
   await page.viewport(1400, 900);
   const otherProjectId = ProjectId.make("project-other");
   const mover = threadWithHistory("mover", 1);
+  const neighbor = threadWithHistory("neighbor", 1);
   const resident = { ...threadWithHistory("resident", 1), projectId: otherProjectId };
-  using _environment = installFakeEnvironment([mover, resident], {
+  using _environment = installFakeEnvironment([mover, neighbor, resident], {
     extraProjects: [{ id: otherProjectId, title: "other" }],
     threadProjectMove: true,
   });
@@ -84,6 +85,19 @@ it("moves a thread into another project folder over its rows or header", async (
     moverRow.element().dispatchEvent(pointer("pointerdown", x, from.y + 10));
     document.dispatchEvent(pointer("pointermove", x, from.y + 30));
   });
+  // Crossing the same row's middle and edge must switch between grouping and sorting
+  // before the pointer leaves the project.
+  const neighborRow = page.getByTestId("sidebar-row-folder").filter({ hasText: neighbor.title });
+  const nearby = neighborRow.element().getBoundingClientRect();
+  const middle = nearby.y + nearby.height / 2;
+  const edge = nearby.y < from.y ? nearby.top + 2 : nearby.bottom - 2;
+  await act(() => document.dispatchEvent(pointer("pointermove", x, middle)));
+  await vi.waitFor(() => expect(neighborRow.element().textContent).toContain("Group"));
+  await act(() => document.dispatchEvent(pointer("pointermove", x, edge)));
+  await expect.element(page.getByTestId("sidebar-folder-drop-line")).toBeInTheDocument();
+  expect(neighborRow.element().textContent).not.toContain("Group");
+  await act(() => document.dispatchEvent(pointer("pointermove", x, middle)));
+  await vi.waitFor(() => expect(neighborRow.element().textContent).toContain("Group"));
   const residentRow = page.getByTestId("sidebar-row-folder").filter({ hasText: resident.title });
   const over = residentRow.element().getBoundingClientRect();
   await act(() => document.dispatchEvent(pointer("pointermove", x, over.y + over.height / 2)));

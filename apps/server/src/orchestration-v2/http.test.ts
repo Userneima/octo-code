@@ -49,6 +49,7 @@ import * as Etag from "effect/http/Etag";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -213,6 +214,7 @@ const serveOrchestrationHttp = (
       Layer.provide(Layer.mock(ProjectEnrichmentService)({})),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-orchestration-http-" })),
       Layer.provide(NodeServices.layer),
     );
     const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });

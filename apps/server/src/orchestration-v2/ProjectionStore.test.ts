@@ -3198,6 +3198,18 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES ('project:b', 'Agents', '/agents', '[]', '2026-10-01', '2026-10-01')
+    `;
+    const untrimmed = yield* store.listOlderSettledThreads({
+      before,
+      untrimmedWorkspaceRoot: "/agents",
+      limit: 25,
+    });
+    assert.deepEqual(untrimmed.threadIds, [id("a"), id("b"), id("c"), id("snoozed")]);
   }).pipe(Effect.provide(layerTest)),
 );
 

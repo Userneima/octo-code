@@ -192,6 +192,20 @@ describe("newTaskDestination", () => {
     });
   });
 
+  it("never starts in the agents' internal project", () => {
+    const agents = { ...makeProject("agents"), isAgents: true as const };
+    expect(
+      destination({
+        useLastProject: true,
+        projects: [agents, makeProject("remembered")],
+        current: agents,
+        last: { environmentId: "environment", projectId: "remembered" },
+      }),
+    ).toEqual({
+      draft: { requestId: "request", environmentId: "environment", projectId: "remembered" },
+    });
+  });
+
   it("always opens the picker when the preference is off", () => {
     const only = makeProject("only");
     expect(

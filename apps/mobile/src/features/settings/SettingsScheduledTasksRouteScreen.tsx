@@ -683,7 +683,7 @@ function TaskForm({
     .filter(
       (project) =>
         project.environmentId === environmentId &&
-        (project.archivedAt == null ||
+        ((project.archivedAt == null && !project.isAgents) ||
           project.id === draft.projectId ||
           project.id === draft.task?.projectId),
     )

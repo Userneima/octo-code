@@ -31,7 +31,11 @@ import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
-import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
+import {
+  getProviderStatusMessage,
+  hasProviderSetup,
+  ProviderRefreshButton,
+} from "./ProviderStatusBanner";
 import {
   modelPickerLegacySectionKey,
   modelPickerModelKey,
@@ -204,12 +208,14 @@ function modelJumpLabelsByKey(
 }
 
 function ModelPickerProviderNotices({
+  environmentId,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  environmentId: EnvironmentId | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -227,24 +233,37 @@ function ModelPickerProviderNotices({
     <>
       {setupEntries.length > 0 ? (
         <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
-          {setupEntries.map((entry) => (
-            <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
-              <p className="line-clamp-3 text-muted-foreground">
-                {getProviderStatusMessage(entry.snapshot, messages)}
-              </p>
-              <InlineButton
-                className="mt-1"
-                onClick={() => {
-                  onRequestClose?.();
-                  onOpenProviderSetup?.(entry.instanceId);
-                }}
-              >
-                {setupEntries.length > 1
-                  ? gt`Set up ${{ provider: entry.displayName }}`
-                  : gt`Open provider setup`}
-              </InlineButton>
-            </div>
-          ))}
+          {setupEntries.map((entry) => {
+            const canRetry =
+              entry.driverKind === "antigravity" &&
+              entry.status === "ready" &&
+              entry.snapshot.auth.status === "authenticated" &&
+              entry.snapshot.models.length === 0;
+            return (
+              <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
+                <p className="line-clamp-3 text-muted-foreground">
+                  {canRetry && !entry.snapshot.message
+                    ? gt`No models reported for this provider yet.`
+                    : getProviderStatusMessage(entry.snapshot, messages)}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                  {canRetry && environmentId ? (
+                    <ProviderRefreshButton environmentId={environmentId} status={entry.snapshot} />
+                  ) : null}
+                  <InlineButton
+                    onClick={() => {
+                      onRequestClose?.();
+                      onOpenProviderSetup?.(entry.instanceId);
+                    }}
+                  >
+                    {setupEntries.length > 1
+                      ? gt`Set up ${{ provider: entry.displayName }}`
+                      : gt`Open provider setup`}
+                  </InlineButton>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
@@ -1243,6 +1262,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
+              environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={

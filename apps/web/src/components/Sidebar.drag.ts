@@ -1,3 +1,5 @@
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import { threadKeyEnvironmentId } from "@t3tools/shared/threadGrouping";
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
 import {
@@ -105,6 +107,7 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    edge?: (args: Parameters<CollisionDetection>[0]) => string | null;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
@@ -159,7 +162,7 @@ export function createSidebarCollisionDetection(
         }
       }
     }
-    nearest ??= closestCenter(args)[0]?.id;
+    nearest = options.edge?.(args) ?? nearest ?? closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
     if (nearest === active.id) return [{ id: nearest }];
     const id = String(nearest);
@@ -172,6 +175,7 @@ export function createSidebarCollisionDetection(
 export function createSidebarSortingStrategy(input: {
   items: readonly SidebarListItem[];
   enabled?: boolean;
+  pinnedOnly?: boolean;
   settledOrder: readonly string[];
   settledExpanded: boolean;
   settledVisibleCount?: number;
@@ -326,6 +330,9 @@ export function createSidebarSortingStrategy(input: {
       previous = args;
       transforms = project(args);
     }
+    const item = items[args.index];
+    if (input.pinnedOnly && (item?.kind !== "thread" || item.section !== "pinned"))
+      return stationary;
     return transforms[args.index] ?? stationary;
   };
 }
@@ -354,6 +361,9 @@ export function resolveSidebarGroupDropCandidate(input: {
   const activeThread = input.findThread(input.activeKey);
   const targetThread = input.findThread(key);
   if (activeThread === undefined || targetThread === undefined) return null;
+  if (threadKeyEnvironmentId(input.activeKey) !== threadKeyEnvironmentId(key)) {
+    return { key, rejection: "different-project" };
+  }
   const groupParentKeyOf = input.groupParentKeyOf;
   const wouldCycle =
     groupParentKeyOf !== undefined &&
@@ -386,4 +396,123 @@ function groupingWouldCycle(
     current = input.groupParentKeyOf(current);
   }
   return false;
+}
+
+// Translate an insertion gap into the row index expected by planFolderThreadReorder.
+// A parent takes its subtree along. A member only changes order among its siblings.
+export function resolveThreadEdge(input: {
+  readonly keys: readonly string[];
+  readonly activeKey: string;
+  readonly targetKey: string;
+  readonly after: boolean;
+  readonly parentByKey: ReadonlyMap<string, string>;
+  readonly groups: readonly { readonly threadKeys: readonly string[] }[];
+}): string | null {
+  const { keys, activeKey, targetKey, after, parentByKey, groups } = input;
+  const from = keys.indexOf(activeKey);
+  const to = keys.indexOf(targetKey);
+  if (from < 0 || to < 0 || from === to) return null;
+  const groupByKey = new Map(
+    groups.flatMap((group) => group.threadKeys.map((key) => [key, group] as const)),
+  );
+  const visible = new Set(keys);
+  const parent = (key: string) => {
+    const id = parentByKey.get(key);
+    return id && visible.has(id) && groupByKey.get(id) === groupByKey.get(key) ? id : null;
+  };
+  const activeParent = parent(activeKey);
+  const activeGroup = groupByKey.get(activeKey);
+  const siblingRoot = (key: string) => {
+    const seen = new Set<string>();
+    while (!seen.has(key)) {
+      seen.add(key);
+      const next = parent(key);
+      if (next === activeParent) return key;
+      if (next === null) break;
+      key = next;
+    }
+    return null;
+  };
+  const targetGroup = groupByKey.get(targetKey);
+  if (activeGroup && targetGroup && targetGroup !== activeGroup) return null;
+  const root = siblingRoot(targetKey);
+  if (!root || root === activeKey) return null;
+  const sameBlock = (key: string) =>
+    targetGroup && targetGroup !== activeGroup
+      ? groupByKey.get(key) === targetGroup
+      : siblingRoot(key) === root;
+  let edge = to;
+  const step = after ? 1 : -1;
+  while (keys[edge + step] !== undefined && sameBlock(keys[edge + step]!)) edge += step;
+  const gap = edge + Number(after);
+  const index = gap > from ? gap - 1 : gap;
+  if (index === from || siblingRoot(keys[index]!) === activeKey) return null;
+  return keys[index] ?? null;
+}
+
+// Resolve the gap against the underlying rows, including collapsed members.
+// Only the first member anchors a named block in the surrounding list.
+export function resolveActiveGroupEdge(input: Parameters<typeof resolveThreadEdge>[0]) {
+  const { keys, activeKey, targetKey, groups } = input;
+  const source = groups.find((group) => group.threadKeys.includes(activeKey));
+  const target = groups.find((group) => group.threadKeys.includes(targetKey));
+  if (source && target && source !== target) return null;
+  if (source && source === target) {
+    return resolveThreadEdge({
+      ...input,
+      keys: keys.filter((key) => source.threadKeys.includes(key)),
+      groups: [],
+    });
+  }
+  if (!target) return resolveThreadEdge({ ...input, groups: [] });
+  const anchor = keys.find((key) => target.threadKeys.includes(key));
+  if (!anchor) return null;
+  return resolveThreadEdge({ ...input, targetKey: anchor, groups: [] });
+}
+
+// A group can occupy non-contiguous slots in the underlying sort. Rotate only
+// those slots so changing the first member doesn't move the entire block.
+export function namedMemberAssignments(
+  order: readonly string[],
+  members: ReadonlySet<string>,
+  activeKey: string,
+  overKey: string,
+  slots: readonly string[],
+) {
+  const ordered = order.filter((key) => members.has(key));
+  const from = ordered.indexOf(activeKey);
+  const to = ordered.indexOf(overKey);
+  if (from < 0 || to < 0 || from === to) return [];
+  ordered.splice(from, 1);
+  ordered.splice(to, 0, activeKey);
+  let index = 0;
+  return order.map((id, i) => ({
+    id: members.has(id) ? ordered[index++]! : id,
+    orderKey: slots[i]!,
+  }));
+}
+
+// Split equal timestamps inside their original interval, including the next
+// nonmember as an upper bound. A plain-tier reset would sink the whole group.
+export function distinctMemberSlots(order: readonly string[], keys: ReadonlyMap<string, string>) {
+  const slots: string[] = [];
+  let upper: string | null = null;
+  for (const id of order) {
+    let key = keys.get(id);
+    if (!key) return null;
+    const previous = slots.at(-1);
+    if (previous && key <= previous) {
+      if (key !== keys.get(order[slots.length - 1]!)) return null;
+      if (key === previous) {
+        upper = null;
+        for (const other of keys.values())
+          if (other > key && (!upper || other < upper)) upper = other;
+      }
+      const between = pinOrderKeyBetween(previous, upper);
+      if (!between) return null;
+      key = between;
+    }
+    slots.push(key);
+  }
+  return slots;
 }

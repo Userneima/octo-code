@@ -7,6 +7,9 @@ import {
   isSidebarGroupDropBand,
   resolveSidebarGroupDropCandidate,
   resolveSidebarGroupDropRow,
+  resolveActiveGroupEdge,
+  namedMemberAssignments,
+  distinctMemberSlots,
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
 import {
@@ -512,4 +515,103 @@ describe("sidebar group drop band", () => {
       }),
     ).toEqual({ key: "target", rejection: "side-chat" });
   });
+});
+
+describe("named group insertion gaps", () => {
+  const input = {
+    keys: ["before", "first", "outside", "last", "after"],
+    groups: [{ threadKeys: ["first", "last"] }],
+    parentByKey: new Map<string, string>(),
+  };
+  it("can cross a collapsed block even when the visible rows look adjacent", () => {
+    expect(
+      resolveActiveGroupEdge({ ...input, activeKey: "before", targetKey: "outside", after: false }),
+    ).toBe("first");
+    expect(
+      resolveActiveGroupEdge({ ...input, activeKey: "outside", targetKey: "before", after: true }),
+    ).toBe("first");
+  });
+  it("moves a member out beside the actual target even when grouped rows were interleaved", () => {
+    expect(
+      resolveActiveGroupEdge({ ...input, activeKey: "last", targetKey: "outside", after: false }),
+    ).toBe("outside");
+  });
+  it("keeps the group anchored and preserves outside slots when swapping members", () => {
+    const assignments = namedMemberAssignments(
+      input.keys,
+      new Set(["first", "last"]),
+      "first",
+      "last",
+      ["a", "b", "c", "d", "e"],
+    );
+    expect(assignments.map((item) => item.id)).toEqual([
+      "before",
+      "last",
+      "outside",
+      "first",
+      "after",
+    ]);
+    expect(assignments.map((item) => item.orderKey)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
+
+describe("named groups across equal timestamps and shelf returns", () => {
+  it("keeps a three-way tie above its next ungrouped neighbor", () => {
+    const members = ["one", "two", "three"];
+    const keys = new Map([
+      ...members.map((id) => [id, "0mn"] as const),
+      ["outside", "0mnn"] as const,
+    ]);
+    const slots = distinctMemberSlots(members, keys)!;
+    const moves = namedMemberAssignments(members, new Set(members), "three", "one", slots);
+    expect(moves.map((item) => item.id)).toEqual(["three", "one", "two"]);
+    expect(slots[0]).toBe("0mn");
+    expect(slots[0]! < slots[1]! && slots[1]! < slots[2]! && slots[2]! < "0mnn").toBe(true);
+  });
+  const full = {
+    keys: ["a", "hidden", "first", "b", "last"],
+    groups: [{ threadKeys: ["hidden"] }, { threadKeys: ["first", "last"] }],
+  };
+  const items = [
+    pinnedHeader,
+    thread("pin", "pinned"),
+    divider,
+    marker("active-placeholder"),
+    ...["a", "first", "last", "b"].map((key) => thread(key, "active")),
+    marker("snoozed-header"),
+    thread("later", "snoozed"),
+    settledHeader,
+    thread("done", "settled"),
+  ];
+  it("returns a pinned thread below the complete group", () => {
+    expect(resolveSidebarDropTarget(items, "pin", "last", full)?.activeOrder).toEqual([
+      "a",
+      "hidden",
+      "first",
+      "pin",
+      "b",
+      "last",
+    ]);
+  });
+  it.each(["later", "done"])(
+    "returns %s above an interleaved group without skipping collapsed members",
+    (key) => {
+      expect(resolveSidebarDropTarget(items, key, "last", full)?.activeOrder).toEqual([
+        "a",
+        "hidden",
+        key,
+        "first",
+        "b",
+        "last",
+      ]);
+      expect(resolveSidebarDropTarget(items, key, "b", full)?.activeOrder).toEqual([
+        "a",
+        "hidden",
+        "first",
+        key,
+        "b",
+        "last",
+      ]);
+    },
+  );
 });

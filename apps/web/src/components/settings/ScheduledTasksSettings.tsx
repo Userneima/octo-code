@@ -1544,7 +1544,7 @@ function ScheduledTaskEditorForm({
   const projects = scopedProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
+        (project.archivedAt == null && !project.isAgents) ||
         project.id === draft.projectId ||
         project.id === task?.projectId,
     )

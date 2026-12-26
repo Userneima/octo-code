@@ -21,6 +21,17 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+export const AgentMemoryTidyUpOutput = Schema.Struct({
+  operations: Schema.Array(
+    Schema.Struct({
+      op: Schema.String,
+      lines: Schema.Array(Schema.String),
+      keep: Schema.String,
+      reason: Schema.String,
+      topic: Schema.String,
+    }),
+  ),
+});
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -221,6 +232,18 @@ export function fromRunner(
       });
     });
 
+  const generateAgentMemoryTidyUp: ProviderTextGeneration["generateAgentMemoryTidyUp"] = Effect.fn(
+    `${name}.generateAgentMemoryTidyUp`,
+  )(function* (input) {
+    return yield* run({
+      operation: "generateAgentMemoryTidyUp",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: AgentMemoryTidyUpOutput,
+      modelSelection: input.modelSelection,
+    });
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -240,5 +263,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateAgentMemoryTidyUp,
   } satisfies ProviderTextGeneration;
 }

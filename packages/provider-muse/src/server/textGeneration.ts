@@ -27,6 +27,7 @@ import {
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
+  AgentMemoryTidyUpOutput,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -395,6 +396,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateAgentMemoryTidyUp: ProviderTextGeneration["generateAgentMemoryTidyUp"] = Effect.fn(
+    "MuseTextGeneration.generateAgentMemoryTidyUp",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "generateAgentMemoryTidyUp",
+      prompt: input.prompt,
+      outputSchema: AgentMemoryTidyUpOutput,
+      modelSelection: input.modelSelection,
+    });
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -404,5 +415,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateAgentMemoryTidyUp,
   } satisfies ProviderTextGeneration;
 });

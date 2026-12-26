@@ -106,7 +106,7 @@ export function useThreadListSelection(input: {
   readonly threadGroups?: readonly NamedThreadGroup[] | undefined;
   readonly activeThreadKeys?: ReadonlySet<string> | undefined;
   readonly canEditThreadGroupEnvironment?: ((envId: string | null) => boolean) | undefined;
-  readonly onEditThreadGroups?: ((edit: NamedThreadGroupEdit) => void) | undefined;
+  readonly onEditThreadGroups?: ((edit: NamedThreadGroupEdit) => Promise<boolean>) | undefined;
 }): {
   readonly selectionMode: boolean;
   readonly selectedThreadKeys: ReadonlySet<string>;
@@ -291,34 +291,34 @@ export function useThreadListSelection(input: {
         (key) => input.canEditThreadGroupEnvironment?.(threadKeyEnvironmentId(key)) ?? true,
       )
     : [];
-  const handleCreateThreadGroup = (name: string) => {
+  const handleCreateThreadGroup = async (name: string) => {
     if (!input.onEditThreadGroups || !canCreateOrAdd || name.trim().length === 0) {
       return;
     }
-    input.onEditThreadGroups({
+    const saved = await input.onEditThreadGroups({
       type: "create",
       id: uuidv4(),
       name,
       threadKeys: activeSelectedKeys,
     });
-    cancelSelection();
+    if (saved) cancelSelection();
   };
-  const handleAddToThreadGroup = (groupId: string) => {
+  const handleAddToThreadGroup = async (groupId: string) => {
     if (!input.onEditThreadGroups || !canCreateOrAdd) return;
-    input.onEditThreadGroups({
+    const saved = await input.onEditThreadGroups({
       type: "add",
       id: groupId,
       threadKeys: activeSelectedKeys,
     });
-    cancelSelection();
+    if (saved) cancelSelection();
   };
-  const handleRemoveFromThreadGroup = () => {
+  const handleRemoveFromThreadGroup = async () => {
     if (!input.onEditThreadGroups || removableGroupedKeys.length === 0) return;
-    input.onEditThreadGroups({
+    const saved = await input.onEditThreadGroups({
       type: "remove-threads",
       threadKeys: removableGroupedKeys,
     });
-    cancelSelection();
+    if (saved) cancelSelection();
   };
 
   const selectionBar = selectionMode ? (

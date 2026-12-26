@@ -7,6 +7,7 @@ import {
   type EditorId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -234,6 +235,7 @@ it("removes host actions after revocation while keeping file preview and copying
   expect(offeredActions()).toEqual([
     "open",
     "open-with",
+    "open-in-panel",
     "reveal",
     "download",
     "copy-relative",
@@ -371,7 +373,41 @@ it("opens a modifier-clicked link outside every vault in T3 Code, not Obsidian o
       ),
   );
   await vi.waitFor(() =>
-    expect(state.openFile).toHaveBeenCalledWith(obsidianThreadRef, "/work/fork/todo.md", undefined),
+    expect(state.openFile).toHaveBeenCalledWith(obsidianThreadRef, "fork/todo.md", undefined),
   );
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it.each([
+  { name: "a document", link: "docs/report.pdf", vaultPath: null, opensApp: true },
+  { name: "a note inside a vault", link: "notes/todo.md", vaultPath: "/work", opensApp: true },
+  { name: "a note outside every vault", link: "notes/todo.md", vaultPath: null, opensApp: true },
+  { name: "a script", link: "bin/setup.command", vaultPath: null, opensApp: false },
+  { name: "a missing document", link: "docs/gone.pdf", vaultPath: null, opensApp: true },
+])("plain-clicks $name into the default app only when that is safe", async (testCase) => {
+  using _setup = setup();
+  const missing = testCase.link.includes("gone");
+  if (missing) state.openEditor.mockResolvedValue(AsyncResult.failure(Cause.fail("missing")));
+  state.search.mockImplementation(async (request: { input: { path?: string } }) =>
+    AsyncResult.success(
+      request.input.path === undefined ? { entries: [] } : { vaultPath: testCase.vaultPath },
+    ),
+  );
+  await using screen = await renderMarkdown(`[file](${testCase.link})`);
+  await act(async () => screen.anchor().click());
+  if (testCase.opensApp) {
+    await vi.waitFor(() =>
+      expect(state.openEditor).toHaveBeenCalledExactlyOnceWith({
+        environmentId: threadRef.environmentId,
+        input: { cwd: `/work/${testCase.link}`, editor: "file-manager" },
+      }),
+    );
+  }
+  if (!testCase.opensApp || missing) {
+    await vi.waitFor(() =>
+      expect(state.openFile).toHaveBeenCalledWith(threadRef, testCase.link, undefined),
+    );
+  }
+  expect(state.openEditor).toHaveBeenCalledTimes(testCase.opensApp ? 1 : 0);
+  expect(state.openFile).toHaveBeenCalledTimes(!testCase.opensApp || missing ? 1 : 0);
 });

@@ -13,9 +13,16 @@ import {
   type AgentGroupUpsertInput,
   type AgentGroupUpsertResult,
   AgentId,
+  type AgentItem,
   type AgentProfile,
   type AgentReadFilesInput,
+  type AgentSaveItemInput,
+  type AgentSaveItemResult,
   type AgentsSnapshot,
+  type AgentStartChatInput,
+  type AgentStartChatResult,
+  type AgentTidyMemoryInput,
+  type AgentTidyMemoryResult,
   type AgentUpdateInput,
   type AgentUpdateResult,
   type AgentWriteFileInput,
@@ -23,8 +30,11 @@ import {
   MessageId,
   type ModelSelection,
   ProjectId,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { isAgentChat } from "@t3tools/shared/agentChats";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -33,6 +43,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -40,6 +51,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { localNow } from "../scheduling/LocalZone.ts";
+import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
+import * as AgentItemsStore from "./AgentItemsStore.ts";
+import * as AgentMemoryTidyUp from "./AgentMemoryTidyUp.ts";
 import * as AgentRegistryStore from "./AgentRegistryStore.ts";
 import { deriveUniqueAgentHandle, initialAgentDocuments } from "./AgentTemplates.ts";
 
@@ -95,11 +111,39 @@ function errorMessage(cause: unknown, fallback: string): string {
   return fallback;
 }
 
+interface ChatModes {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
+export interface AgentChatOpener {
+  readonly threadId: ThreadId;
+  readonly modes: ChatModes;
+  /** Starts the chat's first turn. */
+  readonly message?: string | undefined;
+}
+
 export interface AgentServiceShape {
   readonly getSnapshot: Effect.Effect<AgentsSnapshot>;
   readonly subscribe: () => Stream.Stream<AgentsSnapshot>;
   readonly createAgent: (input: AgentCreateInput) => Effect.Effect<AgentCreateResult, AgentError>;
   readonly updateAgent: (input: AgentUpdateInput) => Effect.Effect<AgentUpdateResult, AgentError>;
+  /** The agent whose chat this thread is. */
+  readonly agentOfThread: (threadId: ThreadId) => Effect.Effect<Option.Option<AgentProfile>>;
+  readonly listItems: (agentId: AgentId) => Effect.Effect<ReadonlyArray<AgentItem>>;
+  /** `opener` is the agent chat that asked for it, whose modes the new chat may not exceed. */
+  readonly startChat: (
+    input: AgentStartChatInput,
+    opener?: AgentChatOpener,
+  ) => Effect.Effect<AgentStartChatResult, AgentError>;
+  /** `threadId` names the chat that saved the item, when one did. */
+  readonly saveItem: (
+    input: AgentSaveItemInput,
+    threadId?: ThreadId,
+  ) => Effect.Effect<AgentSaveItemResult, AgentError>;
+  readonly tidyMemory: (
+    input: AgentTidyMemoryInput,
+  ) => Effect.Effect<AgentTidyMemoryResult, AgentError>;
   readonly deleteAgent: (input: AgentDeleteInput) => Effect.Effect<AgentDeleteResult, AgentError>;
   readonly readFiles: (input: AgentReadFilesInput) => Effect.Effect<AgentFilesSnapshot, AgentError>;
   readonly writeFile: (input: AgentWriteFileInput) => Effect.Effect<AgentFilesSnapshot, AgentError>;
@@ -130,6 +174,11 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const itemsStore = yield* AgentItemsStore.AgentItemsStore;
+  const memoryTidyUp = yield* AgentMemoryTidyUp.AgentMemoryTidyUp;
+  const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  // Two requests for a fresh Home Chat would otherwise each retire the other's.
+  const homeChatLock = yield* Semaphore.make(1);
   const serverSettingsService = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
 
   const nextUuid = () =>
@@ -142,6 +191,56 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
+  const requireAgent = (agentId: AgentId) =>
+    store.getAgent(agentId).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new AgentError({ reason: "not_found", message: `Agent "${agentId}" was not found.` }),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+
+  const launchChat = Effect.fn("AgentService.launchChat")(function* (input: {
+    readonly commandPrefix: string;
+    readonly agent: Pick<
+      AgentProfile,
+      "projectId" | "folderPath" | "modelSelection" | "runtimeMode"
+    >;
+    readonly title: string;
+    /** False lets the chat's first message name it. */
+    readonly titleRenamed: boolean;
+    readonly modes?: ChatModes | undefined;
+  }) {
+    const { agent } = input;
+    const launched = yield* threadLaunch
+      .launch({
+        commandId: CommandId.make(`${input.commandPrefix}:${yield* nextUuid()}`),
+        projectId: agent.projectId,
+        title: input.title,
+        ...(input.titleRenamed ? { titleRenamed: true } : {}),
+        modelSelection: agent.modelSelection,
+        runtimeMode: input.modes?.runtimeMode ?? agent.runtimeMode,
+        interactionMode: input.modes?.interactionMode ?? "default",
+        workspaceStrategy: { type: "existing_worktree", worktreePath: agent.folderPath },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new AgentError({
+              reason: "orchestration",
+              message: errorMessage(cause, "Could not create the agent's chat."),
+            }),
+        ),
+      );
+    return launched.threadId;
+  });
 
   const ensureAgentsProject = Effect.fn("AgentService.ensureAgentsProject")(function* () {
     const workspaceRoot = config.agentsDir;
@@ -247,33 +346,13 @@ const make = Effect.gen(function* () {
           soul: seed.soul,
           memory: seed.memory,
         });
-        const launchCommandId = CommandId.make(`agent-create:${yield* nextUuid()}`);
-        const launched = yield* threadLaunch
-          .launch({
-            commandId: launchCommandId,
-            projectId,
-            title: name,
-            titleRenamed: true,
-            modelSelection: input.modelSelection,
-            runtimeMode,
-            interactionMode: "default",
-            workspaceStrategy: {
-              type: "existing_worktree",
-              worktreePath: folderPath,
-            },
-            createdBy: "user",
-            creationSource: "web",
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new AgentError({
-                  reason: "orchestration",
-                  message: errorMessage(cause, "Could not create the agent's home chat."),
-                }),
-            ),
-          );
-        createdThreadId = launched.threadId;
+        const threadId = yield* launchChat({
+          commandPrefix: "agent-create",
+          agent: { projectId, folderPath, modelSelection: input.modelSelection, runtimeMode },
+          title: name,
+          titleRenamed: true,
+        });
+        createdThreadId = threadId;
         const now = DateTime.formatIso(yield* DateTime.now);
         const draft: Omit<AgentProfile, "handle"> = {
           id: AgentId.make(`agent:${yield* nextUuid()}`),
@@ -283,7 +362,7 @@ const make = Effect.gen(function* () {
           presetId,
           icon,
           projectId,
-          threadId: launched.threadId,
+          threadId,
           folderPath,
           modelSelection: input.modelSelection,
           runtimeMode,
@@ -299,14 +378,7 @@ const make = Effect.gen(function* () {
 
   const updateAgent: AgentServiceShape["updateAgent"] = Effect.fn("AgentService.updateAgent")(
     function* (input) {
-      const existingOpt = yield* store.getAgent(input.agentId);
-      if (Option.isNone(existingOpt)) {
-        return yield* new AgentError({
-          reason: "not_found",
-          message: `Agent "${input.agentId}" was not found.`,
-        });
-      }
-      const existing = existingOpt.value;
+      const existing = yield* requireAgent(input.agentId);
       const nextName = input.name === undefined ? existing.name : input.name.trim();
       if (nextName.length === 0) {
         return yield* new AgentError({ reason: "invalid", message: "Agent name cannot be empty." });
@@ -363,8 +435,18 @@ const make = Effect.gen(function* () {
         modelSelection: input.modelSelection ?? current.modelSelection,
         runtimeMode: input.runtimeMode ?? current.runtimeMode,
         onboardingPending: input.onboardingPending ?? current.onboardingPending,
+        ...(input.memoryTidyUp === undefined ? {} : { memoryTidyUp: input.memoryTidyUp }),
         updatedAt: now,
       }));
+      if (existing.memoryTidyUp === "off" && updated.memoryTidyUp !== "off") {
+        yield* memoryTidyUp
+          .clearFailures(existing.id)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not clear an agent's failed tidy-ups", { cause }),
+            ),
+          );
+      }
       if (nextName !== existing.name) {
         yield* threads
           .dispatch({
@@ -377,6 +459,8 @@ const make = Effect.gen(function* () {
       }
       return { agent: updated };
     },
+    // A fresh Home Chat in between would leave these changes on the old one.
+    homeChatLock.withPermits(1),
   );
 
   const deleteAgent: AgentServiceShape["deleteAgent"] = Effect.fn("AgentService.deleteAgent")(
@@ -394,45 +478,47 @@ const make = Effect.gen(function* () {
         return { deleted: false };
       }
       const agent = existingOpt.value;
-      const shell = yield* threads.getThreadShell(agent.threadId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AgentError({
-              reason: "orchestration",
-              message: errorMessage(
-                cause,
-                "Could not inspect home chat status before removing this agent.",
-              ),
-            }),
-        ),
-      );
-      if (shell !== null && shell.deletedAt === null) {
-        if ((shouldArchive || shouldDeleteFolder) && shell.activeRunId !== null) {
+      if (shouldArchive) {
+        const chats = yield* threads
+          .getShellSnapshot({ projectId: agent.projectId, worktreePath: agent.folderPath })
+          .pipe(
+            Effect.map((snapshot) => snapshot.threads.filter((shell) => shell.deletedAt === null)),
+            Effect.mapError(
+              (cause) =>
+                new AgentError({
+                  reason: "orchestration",
+                  message: errorMessage(cause, "Could not read this agent's chats."),
+                }),
+            ),
+          );
+        const running = chats.find((shell) => shell.activeRunId !== null);
+        if (running !== undefined) {
           return yield* new AgentError({
             reason: "conflict",
-            message: "Stop active runs in this agent's home chat before removing it.",
+            message: `Stop active runs in "${running.title}" before removing this agent.`,
           });
         }
-        if (shouldArchive && shell.archivedAt === null) {
-          yield* threads
-            .dispatch({
-              type: "thread.archive",
-              commandId: CommandId.make(`agent-archive:${yield* nextUuid()}`),
-              threadId: agent.threadId,
-            })
-            .pipe(
+        yield* Effect.forEach(
+          chats.filter((shell) => shell.archivedAt === null && isAgentChat(agent, shell)),
+          (shell) =>
+            nextUuid().pipe(
+              Effect.flatMap((uuid) =>
+                threads.dispatch({
+                  type: "thread.archive",
+                  commandId: CommandId.make(`agent-archive:${uuid}`),
+                  threadId: shell.id,
+                }),
+              ),
               Effect.mapError(
                 (cause) =>
                   new AgentError({
                     reason: "conflict",
-                    message: errorMessage(
-                      cause,
-                      "Could not archive home chat; stop active tasks before removing this agent.",
-                    ),
+                    message: errorMessage(cause, `Could not archive "${shell.title}".`),
                   }),
               ),
-            );
-        }
+            ),
+          { discard: true },
+        );
       }
       if (shouldDeleteFolder) {
         yield* store.removeAgentFolder(agent.folderPath);
@@ -441,9 +527,182 @@ const make = Effect.gen(function* () {
       if (Option.isNone(removed)) {
         return { deleted: false };
       }
+      yield* Effect.all([
+        itemsStore.removeAgent(input.agentId),
+        memoryTidyUp.removeAgent(input.agentId),
+      ]).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("A removed agent left items or tidy-up records behind", { cause }),
+        ),
+      );
       return { deleted: true };
     },
   );
+
+  const startHomeChat = Effect.fn("AgentService.startHomeChat")(function* (
+    agent: AgentProfile,
+    modes: ChatModes | undefined,
+  ) {
+    // The agent's schedules move to the new Home Chat, so it cannot run with less access.
+    if (
+      modes !== undefined &&
+      (modes.interactionMode === "plan" ||
+        runtimeModeRank(modes.runtimeMode) < runtimeModeRank(agent.runtimeMode))
+    ) {
+      return yield* new AgentError({
+        reason: "invalid",
+        message:
+          "This chat has less access than the agent's Home Chat, so it cannot replace it. The user can start a fresh one from the agent's menu.",
+      });
+    }
+    const previous = yield* threads
+      .getThreadShell(agent.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    // An unused Home Chat is already fresh.
+    if (
+      previous !== null &&
+      previous.deletedAt === null &&
+      previous.archivedAt === null &&
+      previous.latestRunId === null &&
+      previous.latestUserMessageAt === null &&
+      (modes === undefined ||
+        runtimeModeRank(previous.runtimeMode) <= runtimeModeRank(modes.runtimeMode))
+    ) {
+      return { agent, threadId: agent.threadId };
+    }
+    const threadId = yield* launchChat({
+      commandPrefix: "agent-home",
+      agent,
+      title: agent.name,
+      titleRenamed: true,
+    });
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    const updated = yield* store
+      .updateAgent(agent.id, (current) => ({ ...current, threadId, updatedAt }))
+      .pipe(
+        Effect.tapError(() =>
+          threads
+            .dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make(`agent-home-rollback:${threadId}`),
+              threadId,
+            })
+            .pipe(Effect.ignore),
+        ),
+      );
+    // The new Home Chat is in place, so what follows must not report the request as failed.
+    yield* scheduledTasks.rebindThreadTasks({ from: agent.threadId, to: threadId }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not move an agent's schedules to its new Home Chat", {
+          agentId: agent.id,
+          cause,
+        }),
+      ),
+    );
+    // A title the user gave it stays.
+    if (previous !== null && previous.deletedAt === null && previous.title === agent.name) {
+      const now = yield* localNow;
+      const two = (value: number) => String(value).padStart(2, "0");
+      const { hour, minute } = DateTime.toParts(now);
+      const day = `${DateTime.formatIsoDate(now)} ${two(hour)}:${two(minute)}`;
+      yield* threads
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`agent-home-retire:${threadId}`),
+          threadId: agent.threadId,
+          title: `${agent.name} · ${day}`,
+        })
+        .pipe(Effect.ignore);
+    }
+    return { agent: updated, threadId };
+  });
+
+  const openChat = Effect.fn("AgentService.openChat")(function* (
+    input: AgentStartChatInput,
+    modes: ChatModes | undefined,
+  ) {
+    if (input.kind === "home") {
+      return yield* requireAgent(input.agentId).pipe(
+        Effect.flatMap((agent) => startHomeChat(agent, modes)),
+        homeChatLock.withPermits(1),
+      );
+    }
+    const agent = yield* requireAgent(input.agentId);
+    const threadId = yield* launchChat({
+      commandPrefix: "agent-chat",
+      agent,
+      title: input.title ?? "New thread",
+      titleRenamed: input.title !== undefined,
+      modes,
+    });
+    return { agent, threadId };
+  });
+
+  const startChat: AgentServiceShape["startChat"] = Effect.fn("AgentService.startChat")(
+    function* (input, opener) {
+      const chat = yield* openChat(input, opener?.modes);
+      if (opener?.message === undefined) return chat;
+      const uuid = yield* nextUuid();
+      yield* threads
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`agent-chat-first:${uuid}`),
+          messageId: MessageId.make(`agent-chat-first:${uuid}`),
+          threadId: chat.threadId,
+          text: opener.message,
+          titleSeed: input.title ?? opener.message.slice(0, 80).trim(),
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          senderThreadId: opener.threadId,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentError({
+                reason: "orchestration",
+                message: `The chat is open (${chat.threadId}), but its first message was not sent: ${errorMessage(cause, "unknown error")}`,
+              }),
+          ),
+        );
+      return chat;
+    },
+  );
+
+  const agentOfThread: AgentServiceShape["agentOfThread"] = Effect.fn("AgentService.agentOfThread")(
+    function* (threadId) {
+      const { agents } = yield* store.getSnapshot;
+      if (agents.length === 0) return Option.none();
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+      return shell === null
+        ? Option.none()
+        : Option.fromUndefinedOr(agents.find((agent) => isAgentChat(agent, shell)));
+    },
+  );
+
+  const saveItem: AgentServiceShape["saveItem"] = Effect.fn("AgentService.saveItem")(
+    function* (input, threadId) {
+      yield* requireAgent(input.agentId);
+      return { item: yield* itemsStore.save({ ...input, threadId: threadId ?? null }) };
+    },
+  );
+
+  const tidyMemory: AgentServiceShape["tidyMemory"] = Effect.fn("AgentService.tidyMemory")(
+    function* ({ agentId, action }) {
+      const agent = yield* requireAgent(agentId);
+      const changedLines = yield* action === "run"
+        ? memoryTidyUp.run(agent)
+        : memoryTidyUp.undo(agent);
+      return { changedLines };
+    },
+  );
+
+  const getSnapshot: AgentServiceShape["getSnapshot"] = Effect.all([
+    store.getSnapshot,
+    itemsStore.snapshot,
+    memoryTidyUp.snapshot,
+  ]).pipe(Effect.map(([registry, items, tidyUps]) => ({ ...registry, items, tidyUps })));
 
   const upsertGroup: AgentServiceShape["upsertGroup"] = Effect.fn("AgentService.upsertGroup")(
     function* (input) {
@@ -606,19 +865,30 @@ const make = Effect.gen(function* () {
   const readFiles: AgentServiceShape["readFiles"] = Effect.fn("AgentService.readFiles")(function* ({
     agentId,
   }) {
-    return yield* store.readAgentFiles(agentId);
+    const files = yield* store.readAgentFiles(agentId);
+    return { ...files, tidied: yield* memoryTidyUp.lastMoved(agentId) };
   });
   const writeFile: AgentServiceShape["writeFile"] = Effect.fn("AgentService.writeFile")(
     function* (input) {
-      return yield* store.writeAgentFile(input);
+      const files = yield* store.writeAgentFile(input);
+      return { ...files, tidied: yield* memoryTidyUp.lastMoved(input.agentId) };
     },
   );
 
   return AgentService.of({
-    getSnapshot: store.getSnapshot,
-    subscribe: store.subscribe,
+    getSnapshot,
+    subscribe: () =>
+      Stream.mergeAll(
+        [store.subscribe().pipe(Stream.as(undefined)), itemsStore.changes, memoryTidyUp.changes],
+        { concurrency: "unbounded" },
+      ).pipe(Stream.mapEffect(() => getSnapshot)),
     createAgent,
     updateAgent,
+    agentOfThread,
+    listItems: itemsStore.list,
+    startChat,
+    saveItem,
+    tidyMemory,
     deleteAgent,
     readFiles,
     writeFile,

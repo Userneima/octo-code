@@ -34,6 +34,7 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { forkParked } from "../serverActivation.ts";
 import {
   findNewestLocalForkBuild,
   forkReleaseDir,
@@ -47,6 +48,7 @@ import {
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
+import { adoptLaunchAgentProgram } from "./launchAgentProgram.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
@@ -192,6 +194,26 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* (
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
   );
+  const unitPath =
+    platform === "darwin" && launcher.managed ? yield* bootServiceUnitPath() : undefined;
+  if (unitPath !== undefined) {
+    // Parked: a trial that rolls back must leave the launch agent as it was.
+    yield* forkParked(
+      Effect.promise(() =>
+        adoptLaunchAgentProgram({
+          baseDir: serverConfig.baseDir,
+          version: serverVersion,
+          unitPath,
+        }),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not move the launch agent to its unversioned program.", {
+            cause,
+          }),
+        ),
+      ),
+    );
+  }
 
   const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;

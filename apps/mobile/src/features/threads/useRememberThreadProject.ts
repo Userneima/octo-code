@@ -16,6 +16,7 @@ export function useRememberThreadProject(project: EnvironmentProject | null) {
   const remember =
     project !== null &&
     serverConfig !== null &&
+    !project.isAgents &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
 
   useFocusEffect(

@@ -375,5 +375,12 @@ describe("default project selection", () => {
         "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
+    expect(
+      resolveDefaultProjectRef(
+        [projects[0]!, { ...projects[1]!, isAgents: true }],
+        [],
+        "last-used:project",
+      ),
+    ).toEqual({ environmentId: "first", projectId: "project" });
   });
 });

@@ -327,6 +327,11 @@ it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches rea
 });
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(
+    ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-ws-replay-test-" }).pipe(
+      Layer.provide(NodeServices.layer),
+    ),
+  ),
 );
 
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>

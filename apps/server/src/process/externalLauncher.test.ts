@@ -4,6 +4,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -557,6 +558,104 @@ it.live.skipIf(!windowsHost)("opens Windows folders through the default shell ha
       "C:\\workspace [draft]\\author's ‘left’ ‚low‛ $media\\’; Write-Output injected; #",
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live.skipIf(windowsHost)(
+  "a Linux default-app launch reports failure and leaves the opened app running",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-default-app-" });
+      const document = path.join(root, "report.pdf");
+      const pidFile = path.join(root, "app.pid");
+      yield* fileSystem.writeFileString(document, "");
+      yield* fileSystem.writeFileString(
+        path.join(root, "xdg-open"),
+        // Like a desktop handler: the app stays in the launcher's process group.
+        `#!/bin/sh\n[ -e "$1" ] || exit 2\nsleep 30 &\necho $! > '${pidFile}'\n`,
+      );
+      yield* fileSystem.writeFileString(
+        path.join(root, "xdg-mime"),
+        "#!/bin/sh\necho files.desktop\n",
+      );
+      for (const name of ["xdg-open", "xdg-mime"]) {
+        yield* fileSystem.chmod(path.join(root, name), 0o755);
+      }
+      const env = { PATH: `${root}:/bin:/usr/bin`, DISPLAY: ":0" };
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        const missing = yield* launcher
+          .launchEditor({ editor: "file-manager", cwd: path.join(root, "gone.pdf") })
+          .pipe(Effect.flip);
+        assert.instanceOf(missing, ExternalLauncher.ExternalLauncherEditorSpawnError);
+        yield* launcher.launchEditor({ editor: "file-manager", cwd: document });
+        const app = Number(yield* fileSystem.readFileString(pidFile));
+        assert.doesNotThrow(() => process.kill(app, 0));
+        process.kill(app);
+      }).pipe(
+        Effect.provide(ExternalLauncher.layer),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "a default-app launch fails on Windows and WSL when nothing opens, not when the app stays open",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-default-app-" });
+      const systemRoot = path.join(root, "Windows");
+      const powerShell = `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+      for (const file of [
+        powerShell,
+        ...["explorer.exe", "xdg-open", "xdg-mime"].map((name) => path.join(root, name)),
+      ]) {
+        yield* fileSystem.writeFileString(file, "#!/bin/sh\n");
+        yield* fileSystem.chmod(file, 0o755);
+      }
+      const target = path.join(root, "gone.pdf");
+      const open = (input: Parameters<typeof layerTest>[0]) =>
+        ExternalLauncher.ExternalLauncher.use((launcher) =>
+          launcher.launchEditor({ editor: "file-manager", cwd: target }),
+        ).pipe(Effect.provide(layerTest(input)));
+
+      const windows = yield* open({
+        platform: "win32",
+        env: { PATH: root, PATHEXT: ".EXE", SYSTEMROOT: systemRoot },
+        spawnResult: () => ({ exitCode: 1 }),
+      }).pipe(Effect.flip);
+      assert.instanceOf(windows, ExternalLauncher.ExternalLauncherEditorSpawnError);
+
+      const wsl = yield* open({
+        platform: "linux",
+        env: { PATH: root, WSL_DISTRO_NAME: "Ubuntu", WSL_INTEROP: "/run/WSL/1_interop" },
+      }).pipe(Effect.flip);
+      assert.equal(wsl._tag, "ExternalLauncherRevealTargetMissingError");
+
+      let unrefs = 0;
+      const opened = Deferred.makeUnsafe<void>();
+      const running = yield* open({
+        platform: "linux",
+        env: { PATH: root, DISPLAY: ":0" },
+        onUnref: () => unrefs++,
+        onSpawn: (command) => {
+          if (command.command === "xdg-open") Deferred.doneUnsafe(opened, Effect.void);
+        },
+        spawnResult: (command) =>
+          command.command === "xdg-open" ? { stall: true } : { stdout: "files.desktop\n" },
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(opened);
+      yield* TestClock.adjust("1 second");
+      // A client that disconnects now must not take the opened app with it.
+      assert.equal(unrefs, 1);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(running);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.skipIf(windowsHost)(

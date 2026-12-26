@@ -983,9 +983,12 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         protocol: SERVICE_LAUNCHER_PROTOCOL,
         activeVersion: "1.2.3",
       });
+      // Outside versions/, so macOS keeps privacy grants across updates.
+      const program = path.join(plan.baseDir, "runtime", "service", "t3");
       expect(yield* fs.readFileString(plan.unitPath)).toContain(
-        `    <string>${runtime.entryPath}</string>\n    <string>__service-launcher</string>`,
+        `    <string>${program}</string>\n    <string>__service-launcher</string>`,
       );
+      expect(yield* fs.readFileString(program)).toBe(yield* fs.readFileString(runtime.entryPath));
       expect(yield* service.status).toMatchObject({
         current: true,
         installedVersion: "1.2.3",

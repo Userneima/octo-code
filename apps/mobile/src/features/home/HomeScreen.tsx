@@ -1,5 +1,5 @@
 import { threadGroupEnvironmentId } from "@t3tools/shared/threadGrouping";
-import { AgentShelf } from "./AgentShelf";
+import { AgentShelves } from "./AgentShelf";
 import { folderAwareMove } from "../threads/folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -602,12 +602,19 @@ export function HomeScreen(props: HomeScreenProps) {
     onEditThreadGroups: editThreadGroups,
   });
   const homeListItems = insertThreadListShelfSpacer(threadListV2Items);
+  // The agents section sits above the list and is where the first agent is made, so a connected
+  // environment keeps the list on screen without any threads.
+  const showsAgents =
+    searchEnvironmentIds.length > 0 || props.projects.some((project) => project.isAgents);
   const hasAnyThreads =
+    showsAgents ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0 ||
     (boringSidebarEnabled &&
-      (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
+      (props.projects.some(
+        (project) => !project.isAgents && project.pinnedAt != null && project.archivedAt == null,
+      ) ||
         v2ScopedProjectGroup !== null ||
         (threadListV2Layout.projectFolders?.length ?? 0) > 0));
   const listPaddingBottom = Math.max(
@@ -906,7 +913,11 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId === null
       ? null
       : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
-  const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
+  const emptyState = deriveHomeEmptyState(
+    props.catalogState,
+    props.projects.filter((project) => !project.isAgents).length,
+    m,
+  );
   const bottomNotice = (
     <ThreadUndoNotice
       visible={props.visible}
@@ -967,21 +978,21 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
+  const agentShelf =
+    !selectionMode && !props.searchQuery && !props.selectedProjectKey ? (
+      <AgentShelves
+        environments={props.environments}
+        connectedEnvironmentIds={searchEnvironmentIds}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        pane={sidebarSurface ? "sidebar" : "screen"}
+        selectedThreadKey={selectedThreadKey}
+        onOpenThread={props.onOpenThread}
+      />
+    ) : null;
   const v2ListHeader = (
     <>
       {listHeader}
-      {!selectionMode && !props.searchQuery && !props.selectedProjectKey
-        ? props.environments
-            .filter((env) => searchEnvironmentIds.includes(env.environmentId))
-            .map((env) => (
-              <AgentShelf
-                key={env.environmentId}
-                environmentId={env.environmentId}
-                label={searchEnvironmentIds.length > 1 ? env.label : ""}
-                onOpenThread={props.onOpenThread}
-              />
-            ))
-        : null}
+      {agentShelf}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -1045,8 +1056,8 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : (
       <EmptyState
-        title={gt`No threads yet`}
-        detail={gt`Create a task to start a new coding session.`}
+        title={emptyState.title}
+        detail={emptyState.detail}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     );
@@ -1055,12 +1066,14 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface="screen">
-          <View
-            className="flex-1 items-center justify-center px-4"
-            style={{ paddingBottom: insets.bottom }}
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, paddingBottom: listPaddingBottom }}
+            keyboardShouldPersistTaps="handled"
           >
-            {v2ListEmpty}
-          </View>
+            {listHeader}
+            {agentShelf}
+            <View className="flex-1 items-center justify-center px-4">{v2ListEmpty}</View>
+          </ScrollView>
         </ScreenContent>
         {bottomNotice}
       </View>

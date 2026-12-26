@@ -264,6 +264,15 @@ const PROMPT_REFUSAL_TAGS = [
   "ClaudeMcpRegistrationTimeoutError",
 ] as const;
 
+/** Drivers that record each compaction, so what a session still holds can be told. */
+const COMPACTION_REPORTING_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "codex",
+  "muse",
+  "opencode",
+  "pi",
+]);
+
 const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
@@ -2614,6 +2623,7 @@ export const layer: Layer.Layer<
       });
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
+      let forgetAgentContext = Effect.void;
       const inlineDeliveryLock = yield* Semaphore.make(1);
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
@@ -2622,15 +2632,38 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
-      const initialAgentContext =
-        slashCommand || (manualResume && unsentResumeMessage === undefined && userText === "")
-          ? ""
-          : ((yield* agentTurnContext
-              .resolveForThread({
-                threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
+      const carriesAgentContext = !(
+        slashCommand ||
+        (manualResume && unsentResumeMessage === undefined && userText === "")
+      );
+      // Compaction and rollback drop earlier turns from a session that keeps its id.
+      const heldContextKey = (nativeThreadId: string | null | undefined) =>
+        nativeThreadId == null || !COMPACTION_REPORTING_DRIVERS.has(session.driver)
+          ? Effect.succeed(null)
+          : projectionStore
+              .getThreadRecords(projection.thread.id, ["turnItems"], {
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["completed"],
               })
-              .pipe(Effect.orElseSucceed(() => undefined))) ?? "");
+              .pipe(
+                Effect.map(({ turnItems }) =>
+                  [
+                    nativeThreadId,
+                    turnItems.length,
+                    projection.runs.filter((source) => source.status === "rolled_back").length,
+                  ].join(":"),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+      const resolveAgentContext = (target: OrchestrationV2ProviderThread) =>
+        carriesAgentContext
+          ? agentTurnContext.resolveForThread({
+              thread: projection.thread,
+              modelSelection: run.modelSelection,
+              heldContextKey: heldContextKey(target.nativeThreadRef?.nativeId),
+            })
+          : Effect.undefined;
+      const initialAgentContext = yield* resolveAgentContext(runningProviderThread);
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -2669,11 +2702,13 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const activeAgentContext =
+          const agentContext =
             compact || slashCommand || (turnInput.resume && userText === "")
-              ? ""
-              : initialAgentContext;
-          const context = [activeAgentContext, delivery.context, sideChatContext, restartNote]
+              ? undefined
+              : targetThread === runningProviderThread
+                ? initialAgentContext
+                : yield* resolveAgentContext(targetThread);
+          const context = [agentContext?.text ?? "", delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2733,6 +2768,10 @@ export const layer: Layer.Layer<
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
               if (promptDroppedOnTerminal) return;
+              if (agentContext !== undefined) {
+                yield* agentContext.accepted;
+                forgetAgentContext = agentContext.dropped;
+              }
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
@@ -2895,7 +2934,7 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession =
-        carriesPendingContext || initialAgentContext !== ""
+        carriesPendingContext || initialAgentContext !== undefined
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       return runExecution.startRootRun({
@@ -2938,9 +2977,9 @@ export const layer: Layer.Layer<
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
-            Effect.sync(() => {
+            Effect.suspend(() => {
               promptDroppedOnTerminal = true;
-              return inlineDeliveredHandoffs;
+              return Effect.as(forgetAgentContext, inlineDeliveredHandoffs);
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,

@@ -393,6 +393,21 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
+  it("leaves untrimmed projects out of the cut and the counts", () => {
+    const result = omitOlderSettledShells({
+      threads: [row("b-new", 0), ...newest, row("old", 30), row("b-old", 40)],
+      snapshotSequence: 7,
+      now,
+      untrimmedProjectIds: new Set([ProjectId.make("project-b")]),
+    });
+    expect(result.threads.map((thread) => thread.id)).toEqual([
+      "b-new",
+      ...newest.map((thread) => thread.id),
+      "b-old",
+    ]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 1 }]);
+  });
+
   it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,

@@ -99,6 +99,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
       project.environmentId === environmentId &&
       project.archivedAt == null &&
       !project.isScratch &&
+      !project.isAgents &&
       (project.id === thread?.projectId
         ? thread.worktreePath !== null
         : thread && isListedThreadLineage(thread.lineage) && canMoveProject),

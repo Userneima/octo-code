@@ -5508,6 +5508,66 @@
       }
     ]
   ],
+  "a862f12a2890a61b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " item"],
+        "other": ["Updated ", ["count"], " items"]
+      }
+    ]
+  ],
+  "b62cd6cc4ce5e870": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " item"],
+        "other": ["Tried to update ", ["count"], " items"]
+      }
+    ]
+  ],
+  "ac063da72b2f24c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read its items ", ["count"], " time"],
+        "other": ["Read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6ec9674f6b780ada": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read its items ", ["count"], " time"],
+        "other": ["Tried to read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6980eda061b181ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened ", ["count"], " chat"],
+        "other": ["Opened ", ["count"], " chats"]
+      }
+    ]
+  ],
+  "a5b84a9ddb0b4a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open ", ["count"], " chat"],
+        "other": ["Tried to open ", ["count"], " chats"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -7783,6 +7843,11 @@
   ],
   "0c2ec130fcde3ee4": [["host"], " hat eine inkompatible Serverkonfiguration gesendet."],
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
+  "4b4347a583a51a97": "Offen",
+  "9f6c523d5c8281ea": "In progress",
+  "522d9cf03359e241": "Wartet",
+  "a9aa3cec035efa0b": "Planned",
+  "29dee37f2f93f5d4": "Canceled",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
   "355422b3b11276a5": [["size"], " KB"],
@@ -8212,7 +8277,6 @@
   "050c92d7ab3abe95": [["provider"], " wird gestartet"],
   "f000b56920d8deae": "Wird gestartet",
   "552052a11ae4c14c": "Inaktiv",
-  "522d9cf03359e241": "Wartet",
   "a9085ba0260e7e7b": "Abgeschlossen",
   "8faa4d870b9d92cd": "Unterbrochen",
   "50961c67ff831d25": "Abgebrochen",
@@ -10634,7 +10698,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Vorschau",
   "72204cfcf2944f48": "Mobile Steuerung für deine laufenden Coding-Umgebungen",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
+  "deb6f1340b69f7ec": "yuchao-code, Threads",
   "fef8fba3d31d6e90": ["Hochladen von ", ["name"], " wiederholen"],
   "c487d01b5d9e8bf4": [["name"], " wird hochgeladen, ", ["percent"], " %"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
@@ -11336,7 +11400,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über T3 Code > Diagnose ändern.",
+  "bdf59b403672997d": "Hilft dem T3 Code-Team, Verbindungsprobleme zu beheben. Traces enthalten Zeiten, Fehlertypen, eine ID für diese App-Sitzung und die App-Version, nie deine Threads, Prompts oder deinen Code. Du kannst das unter Einstellungen > Über yuchao-code > Diagnose ändern.",
   "53d86c6c1d6bd54c": "Füge ihn nur hinzu, wenn der Rechner diesen Code anzeigt.",
   "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
@@ -11503,8 +11567,11 @@
       "t": "s"
     }
   },
+  "58e83bf83d572348": "Letzte Abstürze",
   "464403aea87c6189": "Absturzprotokoll nicht verfügbar",
-  "7464b878a45eda77": "Aufzeichnungen über Abstürze beim Start werden nur in Store- und TestFlight-Builds gespeichert.",
+  "6e8bbc9e15291d91": "Absturzaufzeichnungen werden nur in Store- und TestFlight-Builds gespeichert.",
+  "239c40a7c898bc11": "Keine Abstürze in letzter Zeit",
+  "3e15934138a2a4d2": "Die App ist in den letzten 7 Tagen nicht abgestürzt.",
   "b769ecfb64585798": "Absturzberichte",
   "dc7bb245682702c3": "Absturzberichte senden",
   "e98d7b1583b5057c": [
@@ -11604,11 +11671,14 @@
     }
   ],
   "d5884c93f10c1b92": "Request failed",
-  "4b4347a583a51a97": "Offen",
-  "1e87bda69b6f79d8": "Question waiting",
-  "2d84f2abd5fe5225": "Plan ready",
+  "82314b249f26ba16": ["New chat with ", ["name"]],
+  "0ed0bda1484c3b9a": "Could not open a new chat",
+  "e0d632a049afcd94": "Agenten verwalten",
   "2e119a0603dfdba8": "New agent",
   "c2cb29128044e0d2": "New group",
+  "97979066245a093e": [["count"], " weitere anzeigen"],
+  "1e87bda69b6f79d8": "Question waiting",
+  "2d84f2abd5fe5225": "Plan ready",
   "063404cd5a667474": "Profile",
   "e0d88cd2b1394a36": "No longer available",
   "923433741e1c10a2": "Verbunden",
@@ -11630,9 +11700,32 @@
   "0325345a208bc875": "Active",
   "93efe2d31392f93f": "Pausiert",
   "eb40dfa3a3337ba2": ["Next run: ", ["time"]],
+  "eb7268008024350c": "Items",
+  "ce5d5ebb8d0e6dc4": "Add something for this agent to follow",
+  "92bee92e2bd7dca0": "Nothing to follow yet.",
+  "ece18b980053fdb9": ["Done when: ", ["condition"]],
+  "ffcfc3d5389fdadb": "Open chat",
+  "a881f20ee1d07f09": "Mark done",
+  "4643ae4259f66bbb": "Drop it",
+  "9f25feb90583ab95": "Reopen",
+  "7fea2e2a74bbe9c3": "Nightly",
+  "b3f11f03195b5d6b": "Weekly",
+  "0ec9a189efe7a6b2": "Off",
+  "8c849e0175b86948": "Memory tidy-up",
+  "6d006b68b2aa90e5": "Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.",
+  "18daafafb9064ac9": ["Turned off after repeated failures: ", ["error"]],
+  "6fe1059e2386d2d0": ["The last overnight tidy-up failed: ", ["error"]],
+  "9e9309a6e3de97a8": ["Last tidy-up: ", ["time"]],
+  "c1e34dbee6fcc5d3": "Undone",
+  "a5c0a787936ae294": "Show moved lines",
+  "b464f798aeda63f7": "Tidy now",
+  "9925b01f8443e755": "Undo last tidy-up",
+  "4697dcf8dd50063b": "Nothing to tidy right now.",
   "cd14b44cdc447ac6": "Bio",
   "bf1b016d3dbc62e4": "Save profile",
+  "52d1bd5d8c890463": "Start a fresh home chat",
   "4c3bdd0b505f5123": ["Remove ", ["name"], " from the agent list and its groups?"],
+  "809e5a874d1378c6": "Archive all of its chats",
   "3937b833b0e76421": "Archive home chat",
   "c4435978b4da77a4": "Also delete the agent folder and all its files",
   "1f268f4b4b95eb4b": [
@@ -12332,7 +12425,7 @@
   "06159fe223ae0433": "Codeblöcke überspringen",
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "c7b168008cac951d": "Das ist yuchao-code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
   "8ed56457c94b3078": "Läuft in der ausgewählten Umgebung, sodass Antworten vorgelesen werden, ohne sie zu verlassen.",
   "635dac88b4f0e978": ["Download von ", ["name"], " abbrechen"],
   "f3df412f1662e110": [["percent"], " % heruntergeladen"],
@@ -13132,8 +13225,9 @@
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
-  "3a05a057a6ed8da6": "Gruppieren unter…",
+  "8d3ea5354aa06b55": "Thread group",
   "5e4ba6ce03a0548c": "Group",
+  "3a05a057a6ed8da6": "Gruppieren unter…",
   "7f26d39b2e4645a9": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "d73cd70e658e4a02": "Drag to an edge to reorder, or to the middle to group or move projects.",
@@ -13214,6 +13308,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "a2195e7a986c1341": "Ausstehend",
   "c2cd1abeed1da46d": "Kontextkomprimierung",
+  "ad0e4a2bc2fa9c11": "Von yuchao-code gesendet",
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
   "afe99176d9110617": "Ab dieser Antwort forken",
@@ -13267,7 +13362,6 @@
   "7304ce075cc49112": "Audio abspielen",
   "470e06009bb38fb8": "Nicht verfügbar · tippe auf Abspielen, um es erneut zu versuchen",
   "f68c5caced2dc02b": "Set group…",
-  "8d3ea5354aa06b55": "Thread group",
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "Aus Gruppe entfernen",
   "4e7163b0a7635aae": "New thread group",
@@ -13488,8 +13582,8 @@
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
   "6f693ecaf1287ce7": "All projects and conversations will be kept.",
   "8b07d968baea353c": "Manage thread group",
-  "016a8894ec3445da": "Ungroup threads",
   "b9c6027a165afebd": "Rename thread group",
+  "016a8894ec3445da": "Ungroup threads",
   "cf920641a0a7268c": "All conversations will be kept.",
   "84efc629c189806a": [["project"], ", braucht dich"],
   "0b27c2ea7684e0ce": [["project"], ", fehlgeschlagen"],
@@ -13592,6 +13686,8 @@
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c222cb94d9e147e5": "Titel wird neu generiert",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
+  "9fc9c45ad6a9bd17": "Thread action unavailable",
+  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "8354df41546ca2a0": [
     [
       "term",
@@ -14080,7 +14176,6 @@
   "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "c40dd083ef2241c1": "Weniger anzeigen",
-  "97979066245a093e": [["count"], " weitere anzeigen"],
   "969c326dfa29e816": "Weitere Repositorys…",
   "81b1680c7d256484": ["Worktree von ", ["name"], " wird hinzugefügt…"],
   "391e76391af3a049": "Ein verfolgtes Repository zu diesem Thread hinzufügen",

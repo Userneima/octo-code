@@ -2585,6 +2585,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:agents:delete",
       tag: WS_METHODS.agentsDelete,
     }),
+    startAgentChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:start-chat",
+      tag: WS_METHODS.agentsStartChat,
+    }),
+    saveAgentItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:save-item",
+      tag: WS_METHODS.agentsSaveItem,
+    }),
+    tidyAgentMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agents:tidy-memory",
+      tag: WS_METHODS.agentsTidyMemory,
+    }),
     readAgentFiles: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agents:read-files",
       tag: WS_METHODS.agentsReadFiles,

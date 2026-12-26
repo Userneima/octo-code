@@ -45,11 +45,11 @@ const compareTimestamps = (left: string, right: string) =>
 
 export function withoutScratchProjectScope(
   controls: PullRequestListControls,
-  projects: readonly { id: string; environmentId: string; isScratch?: true }[],
+  projects: readonly { id: string; environmentId: string; isScratch?: true; isAgents?: true }[],
 ): PullRequestListControls {
   return projects.some(
     (project) =>
-      project.isScratch &&
+      (project.isScratch || project.isAgents) &&
       project.id === controls.projectId &&
       project.environmentId === controls.projectEnvironmentId,
   )
@@ -60,7 +60,7 @@ export function withoutScratchProjectScope(
 type FilterProject = Parameters<typeof pullRequestFilterProjects>[0][number];
 
 export function pullRequestProjectChoices<
-  Project extends FilterProject & { readonly isScratch?: true },
+  Project extends FilterProject & { readonly isScratch?: true; readonly isAgents?: true },
 >(
   projects: readonly Project[],
   input: {
@@ -77,6 +77,7 @@ export function pullRequestProjectChoices<
     projects.filter(
       (project) =>
         !project.isScratch &&
+        !project.isAgents &&
         (input.environmentId === null || project.environmentId === input.environmentId) &&
         (input.servesPullRequests(project.environmentId) || isSelected(project)),
     ),

@@ -588,7 +588,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
@@ -608,6 +608,8 @@ type SidebarThreadRowProps = {
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
+  joinGroup?: { name: string; blocked: boolean } | undefined;
+  leavingGroup?: boolean;
   /** The user is dragging another thread over this row's middle to nest it here. */
   groupDropTarget: boolean;
   /** This row is the hovered group target but cannot take the dragged thread. */
@@ -1230,7 +1232,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
-  const dragDestination = props.groupDropTarget ? (
+  const dragDestination = props.joinGroup ? (
+    <span
+      role="status"
+      className={cn(
+        "ml-auto inline-flex max-w-1/2 shrink-0 items-center gap-1 text-2xs",
+        props.joinGroup.blocked ? "text-destructive" : "text-primary",
+      )}
+    >
+      {props.joinGroup.blocked ? (
+        <T>Can't group</T>
+      ) : (
+        <>
+          <CornerDownRightIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{props.joinGroup.name}</span>
+        </>
+      )}
+    </span>
+  ) : props.leavingGroup ? (
+    <span role="status" className="ml-auto shrink-0 text-primary text-2xs">
+      <T>Remove from group</T>
+    </span>
+  ) : props.groupDropTarget ? (
     <span
       role="status"
       className={cn(
@@ -1868,7 +1891,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <T>Regenerating title</T>
               </span>
             ) : null}
-            {sortable?.isDragging || props.groupDropTarget ? (
+            {sortable?.isDragging ||
+            props.groupDropTarget ||
+            props.joinGroup ||
+            props.leavingGroup ? (
               dragDestination
             ) : (
               <span
@@ -2117,7 +2143,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ) : null}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>
-            {sortable?.isDragging || props.groupDropTarget ? (
+            {sortable?.isDragging ||
+            props.groupDropTarget ||
+            props.joinGroup ||
+            props.leavingGroup ? (
               dragDestination
             ) : (
               <span

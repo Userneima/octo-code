@@ -5291,6 +5291,66 @@
       }
     ]
   ],
+  "a862f12a2890a61b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " item"],
+        "other": ["Updated ", ["count"], " items"]
+      }
+    ]
+  ],
+  "b62cd6cc4ce5e870": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " item"],
+        "other": ["Tried to update ", ["count"], " items"]
+      }
+    ]
+  ],
+  "ac063da72b2f24c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read its items ", ["count"], " time"],
+        "other": ["Read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6ec9674f6b780ada": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read its items ", ["count"], " time"],
+        "other": ["Tried to read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6980eda061b181ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened ", ["count"], " chat"],
+        "other": ["Opened ", ["count"], " chats"]
+      }
+    ]
+  ],
+  "a5b84a9ddb0b4a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open ", ["count"], " chat"],
+        "other": ["Tried to open ", ["count"], " chats"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -7249,6 +7309,11 @@
   ],
   "0c2ec130fcde3ee4": [["host"], "에서 호환되지 않는 서버 구성을 보냈습니다."],
   "e64a058cde21bcdc": "클라이언트와 서버를 호환되는 버전으로 업데이트하세요.",
+  "4b4347a583a51a97": "처리할 일",
+  "9f6c523d5c8281ea": "In progress",
+  "522d9cf03359e241": "대기 중",
+  "a9aa3cec035efa0b": "Planned",
+  "29dee37f2f93f5d4": "Canceled",
   "2682ac8c9cb59733": "업로드에 실패했습니다. 탭하여 다시 시도하세요.",
   "e8e07f50232cd188": "0바이트",
   "355422b3b11276a5": [["size"], " KB"],
@@ -7670,7 +7735,6 @@
   "050c92d7ab3abe95": [["provider"], " 시작 중"],
   "f000b56920d8deae": "시작 중",
   "552052a11ae4c14c": "유휴",
-  "522d9cf03359e241": "대기 중",
   "a9085ba0260e7e7b": "완료됨",
   "8faa4d870b9d92cd": "중단됨",
   "50961c67ff831d25": "취소됨",
@@ -10016,7 +10080,7 @@
   "359a378d204fef31": "Dev",
   "5d4dcc8a1fbee6bf": "Preview",
   "72204cfcf2944f48": "실행 중인 코딩 환경을 위한 모바일 제어 화면",
-  "4dff75c6cde64b6e": "T3 Code, 스레드",
+  "deb6f1340b69f7ec": "yuchao-code, 스레드",
   "fef8fba3d31d6e90": [["name"], " 다시 업로드"],
   "c487d01b5d9e8bf4": [["name"], " 업로드 중, ", ["percent"], "%"],
   "b7fc3c8b11777d62": [["name"], " 열기"],
@@ -10618,7 +10682,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "T3 Code 팀이 연결 문제를 해결하는 데 도움이 됩니다. 트레이스에는 소요 시간, 오류 유형, 이 앱 세션의 ID, 앱 버전이 포함되며 스레드, 프롬프트, 코드는 포함되지 않습니다. 설정 > T3 Code 정보 > 진단에서 변경할 수 있습니다.",
+  "bdf59b403672997d": "T3 Code 팀이 연결 문제를 해결하는 데 도움이 됩니다. 트레이스에는 소요 시간, 오류 유형, 이 앱 세션의 ID, 앱 버전이 포함되며 스레드, 프롬프트, 코드는 포함되지 않습니다. 설정 > yuchao-code 정보 > 진단에서 변경할 수 있습니다.",
   "53d86c6c1d6bd54c": "컴퓨터에 이 코드가 표시될 때만 추가하세요.",
   "ed5a32eddd489a9d": "컴퓨터 연결을 기다리는 중",
   "60886391b6fa0380": "이 요청의 키가 일치하지 않습니다. 거부하세요.",
@@ -10776,8 +10840,11 @@
       "t": "s"
     }
   },
+  "58e83bf83d572348": "최근 충돌",
   "464403aea87c6189": "충돌 로그를 사용할 수 없음",
-  "7464b878a45eda77": "시작 시 충돌 기록은 스토어 및 TestFlight 빌드에서만 보관됩니다.",
+  "6e8bbc9e15291d91": "충돌 기록은 스토어 및 TestFlight 빌드에서만 보관됩니다.",
+  "239c40a7c898bc11": "최근 충돌 없음",
+  "3e15934138a2a4d2": "지난 7일 동안 앱이 충돌하지 않았습니다.",
   "b769ecfb64585798": "충돌 보고서",
   "dc7bb245682702c3": "충돌 보고서 보내기",
   "e98d7b1583b5057c": [
@@ -10876,11 +10943,14 @@
     }
   ],
   "d5884c93f10c1b92": "Request failed",
-  "4b4347a583a51a97": "처리할 일",
-  "1e87bda69b6f79d8": "Question waiting",
-  "2d84f2abd5fe5225": "Plan ready",
+  "82314b249f26ba16": ["New chat with ", ["name"]],
+  "0ed0bda1484c3b9a": "Could not open a new chat",
+  "e0d632a049afcd94": "에이전트 관리",
   "2e119a0603dfdba8": "New agent",
   "c2cb29128044e0d2": "New group",
+  "97979066245a093e": [["count"], "개 더 보기"],
+  "1e87bda69b6f79d8": "Question waiting",
+  "2d84f2abd5fe5225": "Plan ready",
   "063404cd5a667474": "Profile",
   "e0d88cd2b1394a36": "No longer available",
   "923433741e1c10a2": "연결됨",
@@ -10902,9 +10972,32 @@
   "0325345a208bc875": "Active",
   "93efe2d31392f93f": "일시 중지됨",
   "eb40dfa3a3337ba2": ["Next run: ", ["time"]],
+  "eb7268008024350c": "Items",
+  "ce5d5ebb8d0e6dc4": "Add something for this agent to follow",
+  "92bee92e2bd7dca0": "Nothing to follow yet.",
+  "ece18b980053fdb9": ["Done when: ", ["condition"]],
+  "ffcfc3d5389fdadb": "Open chat",
+  "a881f20ee1d07f09": "Mark done",
+  "4643ae4259f66bbb": "Drop it",
+  "9f25feb90583ab95": "Reopen",
+  "7fea2e2a74bbe9c3": "Nightly",
+  "b3f11f03195b5d6b": "Weekly",
+  "0ec9a189efe7a6b2": "Off",
+  "8c849e0175b86948": "Memory tidy-up",
+  "6d006b68b2aa90e5": "Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.",
+  "18daafafb9064ac9": ["Turned off after repeated failures: ", ["error"]],
+  "6fe1059e2386d2d0": ["The last overnight tidy-up failed: ", ["error"]],
+  "9e9309a6e3de97a8": ["Last tidy-up: ", ["time"]],
+  "c1e34dbee6fcc5d3": "Undone",
+  "a5c0a787936ae294": "Show moved lines",
+  "b464f798aeda63f7": "Tidy now",
+  "9925b01f8443e755": "Undo last tidy-up",
+  "4697dcf8dd50063b": "Nothing to tidy right now.",
   "cd14b44cdc447ac6": "Bio",
   "bf1b016d3dbc62e4": "Save profile",
+  "52d1bd5d8c890463": "Start a fresh home chat",
   "4c3bdd0b505f5123": ["Remove ", ["name"], " from the agent list and its groups?"],
+  "809e5a874d1378c6": "Archive all of its chats",
   "3937b833b0e76421": "Archive home chat",
   "c4435978b4da77a4": "Also delete the agent folder and all its files",
   "1f268f4b4b95eb4b": [
@@ -11552,7 +11645,7 @@
   "06159fe223ae0433": "코드 블록 건너뛰기",
   "95be9183d2878d55": "미리 듣기 중지",
   "92d17671e6a4dff8": "미리 듣기 재생",
-  "184c28e16922152d": "T3 Code입니다. 에이전트의 응답을 소리 내어 읽을 준비가 되었습니다.",
+  "c7b168008cac951d": "yuchao-code입니다. 에이전트의 응답을 소리 내어 읽을 준비가 되었습니다.",
   "8ed56457c94b3078": "선택한 환경에서 실행되므로 답변이 환경 밖으로 나가지 않고 읽힙니다.",
   "635dac88b4f0e978": [["name"], " 다운로드 취소"],
   "f3df412f1662e110": [["percent"], "% 다운로드됨"],
@@ -12316,8 +12409,9 @@
   "9f8dd2a1ed8088ef": [["title"], " 순서 변경"],
   "dc00611d101531f3": "위로 이동과 아래로 이동은 이 섹션 안에서 순서를 바꿉니다. 다른 작업은 섹션 간에 이동합니다.",
   "667bf02685203ecc": "스레드 정렬 닫기",
-  "3a05a057a6ed8da6": "다음 아래로 묶기…",
+  "8d3ea5354aa06b55": "Thread group",
   "5e4ba6ce03a0548c": "Group",
+  "3a05a057a6ed8da6": "다음 아래로 묶기…",
   "7f26d39b2e4645a9": "불러오는 중",
   "b655b62eded46c1a": "이전 스레드를 불러올 수 없습니다. 다시 시도",
   "d73cd70e658e4a02": "Drag to an edge to reorder, or to the middle to group or move projects.",
@@ -12385,6 +12479,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " 토큰"],
   "a2195e7a986c1341": "전송 대기 중",
   "c2cd1abeed1da46d": "컨텍스트 압축",
+  "ad0e4a2bc2fa9c11": "yuchao-code에서 보냄",
   "c37f986818531665": "전송 대기 중인 메시지 편집",
   "de5331276861cb54": "메시지 복사",
   "afe99176d9110617": "이 응답에서 포크",
@@ -12438,7 +12533,6 @@
   "7304ce075cc49112": "오디오 재생",
   "470e06009bb38fb8": "사용할 수 없음 · 재생을 탭하여 다시 시도",
   "f68c5caced2dc02b": "Set group…",
-  "8d3ea5354aa06b55": "Thread group",
   "f5abe37d221769d7": "New group…",
   "78b96e6088c4cb45": "그룹에서 제거",
   "4e7163b0a7635aae": "New thread group",
@@ -12644,8 +12738,8 @@
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
   "6f693ecaf1287ce7": "All projects and conversations will be kept.",
   "8b07d968baea353c": "Manage thread group",
-  "016a8894ec3445da": "Ungroup threads",
   "b9c6027a165afebd": "Rename thread group",
+  "016a8894ec3445da": "Ungroup threads",
   "cf920641a0a7268c": "All conversations will be kept.",
   "84efc629c189806a": [["project"], ", 응답 필요"],
   "0b27c2ea7684e0ce": [["project"], ", 실패"],
@@ -12744,6 +12838,8 @@
   "c28d4acb59f3bc45": "전송 대기 중인 메시지",
   "c222cb94d9e147e5": "제목 다시 생성 중",
   "2dc9aa6d357cd5bd": "대기열 메시지 제거",
+  "9fc9c45ad6a9bd17": "Thread action unavailable",
+  "c09ae2eda0c0bdb5": "This connection cannot change one or more selected threads.",
   "8354df41546ca2a0": [
     [
       "term",
@@ -13190,7 +13286,6 @@
   "649cf2b56d20bc6c": "이 스레드가 저장소를 변경하면 여기에 표시됩니다.",
   "712008dc3d24f18f": "이 스레드에는 아직 저장소 워크트리가 없습니다.",
   "c40dd083ef2241c1": "간략히 보기",
-  "97979066245a093e": [["count"], "개 더 보기"],
   "969c326dfa29e816": "다른 저장소…",
   "81b1680c7d256484": [["name"], "의 워크트리 추가 중…"],
   "391e76391af3a049": "추적 중인 저장소를 이 스레드에 추가",

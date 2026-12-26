@@ -62,7 +62,7 @@ export function useScheduledTaskEditor() {
   const draftForEnvironment = useCallback(
     (environmentId: EnvironmentId) => {
       const environmentProjects = projects.filter(
-        (project) => project.environmentId === environmentId,
+        (project) => project.environmentId === environmentId && !project.isAgents,
       );
       const project =
         environmentProjects.find((project) =>

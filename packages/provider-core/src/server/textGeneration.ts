@@ -121,7 +121,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+/** One operation on MEMORY.md lines; fields an operation does not use are empty. */
+export interface AgentMemoryTidyUpOperation {
+  readonly op: string;
+  readonly lines: ReadonlyArray<string>;
+  readonly keep: string;
+  readonly reason: string;
+  readonly topic: string;
+}
+
+export interface AgentMemoryTidyUpResult {
+  readonly operations: ReadonlyArray<AgentMemoryTidyUpOperation>;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateAgentMemoryTidyUp: (
+    input: TranscriptionPostProcessingInput,
+  ) => Effect.Effect<AgentMemoryTidyUpResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

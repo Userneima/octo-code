@@ -1174,6 +1174,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (
       historyControls &&
       next.state.phase === "idle" &&
+      // Following the end, a tall new message also leaves it below the viewport for a moment.
+      !liveFollowEnabled &&
       shouldLoadEarlierWhileReadingBack({
         // A new turn's pinned end space does not stop reading back; find, citation jumps and restores do.
         viewport: { ...viewport, suppressed: historyAutoLoadSuppressed && !onlyAnchorSuppresses },
@@ -1209,6 +1211,45 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
         ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
         : firstHistoryRow.id;
+  const followsEnd =
+    liveFollowEnabled &&
+    !anchoredEndSpace &&
+    !findActive &&
+    !citationPositioning &&
+    !restoringThreadPosition &&
+    fullscreenAppRowId === null;
+  // When an earlier page lands above a followed end, that commit snaps to the end: a smooth
+  // follow would glide back from old turns, and holding the position would fight an end scroll
+  // that is still settling.
+  const [laidOutLeading, setLaidOutLeading] = useState({
+    list: listIdentityKey,
+    itemId: historyLeadingItemId,
+  });
+  const landingAboveFollowedEnd =
+    followsEnd &&
+    laidOutLeading.list === listIdentityKey &&
+    laidOutLeading.itemId !== null &&
+    laidOutLeading.itemId !== historyLeadingItemId;
+  const settleFollowedEnd = useStableCallback((laidOutRows: typeof rows) => {
+    const list = listRef.current;
+    const scrollNode = list?.getScrollableNode();
+    if (followsEnd && scrollNode && list?.getState().data === laidOutRows) {
+      const end = scrollNode.scrollHeight - scrollNode.clientHeight;
+      // Smooth following suits a growing reply. Turns that arrive together, as when a cached
+      // thread catches up after a switch, would scroll past from top to bottom.
+      if (landingAboveFollowedEnd || end - scrollNode.scrollTop > scrollNode.clientHeight) {
+        scrollNode.scrollTop = end;
+      }
+    }
+    if (laidOutLeading.list !== listIdentityKey || laidOutLeading.itemId !== historyLeadingItemId) {
+      setLaidOutLeading({ list: listIdentityKey, itemId: historyLeadingItemId });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- snaps the list to its end before the frame that shows the new rows
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => settleFollowedEnd(rows));
+    return () => cancelAnimationFrame(frame);
+  }, [rows, settleFollowedEnd]);
   const historyGapsSignature =
     historyControls?.gaps?.map((gap) => `${gap.seamItemId}:${gap.ordinal}`).join(",") ?? "";
   const syncHistoryAutoLoadStable = useStableCallback(
@@ -1770,14 +1811,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 !liveFollowEnabled ||
                 fullscreenAppRowId !== null
                   ? false
-                  : isWorking && !syncing && !prefersReducedMotion && settlingListIdentity === null
+                  : isWorking &&
+                      !syncing &&
+                      !prefersReducedMotion &&
+                      settlingListIdentity === null &&
+                      !landingAboveFollowedEnd
                     ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
                     : TIMELINE_MAINTAIN_SCROLL_AT_END
               }
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                findActive ||
+                citationPositioning ||
+                restoringThreadPosition ||
+                landingAboveFollowedEnd
                   ? false
                   : maintainVisibleContentPosition
               }

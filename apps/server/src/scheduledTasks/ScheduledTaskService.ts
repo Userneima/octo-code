@@ -316,6 +316,11 @@ export class ScheduledTaskService extends Context.Service<
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
     /** Deletes only tasks that still target this thread, including their webhook deliveries. */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
+    /** Binds one thread's tasks to another thread, which then receives their runs. */
+    readonly rebindThreadTasks: (input: {
+      readonly from: ThreadId;
+      readonly to: ThreadId;
+    }) => Effect.Effect<void, ScheduledTaskError>;
     /**
      * Points tasks bound to these threads at the project the threads moved to. With
      * `pauseTasksWithChecks`, tasks with a check command are paused (it would run in the new
@@ -2244,6 +2249,21 @@ export const layer = Layer.effect(
       return { pausedTasks: paused.map((row) => ({ id: row.task_id, title: row.title })) };
     });
 
+    const rebindThreadTasks: ScheduledTaskService["Service"]["rebindThreadTasks"] = Effect.fn(
+      "ScheduledTaskService.rebindThreadTasks",
+    )(function* ({ from, to }) {
+      const nowIso = iso(yield* localNow);
+      const rebound = yield* sql<{ task_id: ScheduledTaskId }>`
+        UPDATE scheduled_tasks SET thread_id = ${to}, updated_at = ${nowIso}
+        WHERE thread_id = ${from} RETURNING task_id
+      `.pipe(
+        Effect.mapError((cause) =>
+          taskError("Could not move the schedule tasks to the new chat.", { cause }),
+        ),
+      );
+      if (rebound.length > 0) yield* notifyChanged;
+    });
+
     const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
       "ScheduledTaskService.runNow",
     )(function* (input: ScheduledTaskRunNowInput) {
@@ -3181,6 +3201,7 @@ export const layer = Layer.effect(
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,
+      rebindThreadTasks,
       runNow,
       rotateWebhookToken,
       listWebhookDeliveries,

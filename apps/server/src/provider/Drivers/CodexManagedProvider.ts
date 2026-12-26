@@ -292,6 +292,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
+    generateAgentMemoryTidyUp: (value) =>
+      protect("generateAgentMemoryTidyUp", nativeGeneration.generateAgentMemoryTidyUp(value)),
   };
   return {
     instanceId,

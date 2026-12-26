@@ -350,10 +350,10 @@ export function NewTaskFlowProvider(
     (selectedEnvironmentIdOverride !== null &&
     projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
       ? selectedEnvironmentIdOverride
-      : (projects[0]?.environmentId ?? null));
+      : (projects.find((project) => !project.isAgents)?.environmentId ?? null));
   const projectsForEnvironment = pipe(
     projects,
-    Arr.filter((project) => project.environmentId === selectedEnvironmentId),
+    Arr.filter((project) => project.environmentId === selectedEnvironmentId && !project.isAgents),
   );
 
   // A route draft still waiting for its environment, or for a project to replace
@@ -623,7 +623,7 @@ export function NewTaskFlowProvider(
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
     const match = resolveEnvironmentProjectMatch(
-      projects.filter((project) => project.environmentId === environmentId),
+      projects.filter((project) => project.environmentId === environmentId && !project.isAgents),
       selectedProject,
     );
     updateFlow({

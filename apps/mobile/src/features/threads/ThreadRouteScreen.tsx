@@ -51,6 +51,8 @@ import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
 import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draft";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { isAgentChat } from "@t3tools/shared/agentChats";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
@@ -393,7 +395,9 @@ function UnavailableThreadDraftRedirect(props: { readonly environmentId: Environ
   const openDraft = useEffectEvent(() => {
     // A retained copy of this route in another tab can see focus in the same commit.
     if (!navigation.isFocused()) return;
-    const project = projects.find((candidate) => candidate.environmentId === props.environmentId);
+    const project = projects.find(
+      (candidate) => candidate.environmentId === props.environmentId && !candidate.isAgents,
+    );
     navigation.dispatch(
       StackActions.replace("Thread", {
         draft: project
@@ -665,9 +669,20 @@ function ThreadRouteHeader(
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
-  const projectTitle = project
-    ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
-    : null;
+  const { thread } = headerProps;
+  const agents = useEnvironmentQuery(
+    project?.isAgents && thread
+      ? serverEnvironment.agentsLive({ environmentId: thread.environmentId, input: {} })
+      : null,
+  ).data?.agents;
+  // The internal project behind an agent's chats says nothing. Its Home Chat is titled with the
+  // agent's name; its other chats name the agent here.
+  const projectTitle = project?.isAgents
+    ? agents?.find((agent) => thread && agent.threadId !== thread.id && isAgentChat(agent, thread))
+        ?.name
+    : project
+      ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
+      : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return <ThreadHeader {...headerProps} subtitle={subtitle} />;

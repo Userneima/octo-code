@@ -861,17 +861,20 @@ const sortSettledThreadsReusingLast = createMemoizedSettledThreadSorter<Environm
 const threadShellKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
 
 // Fork: grouped threads nest under their parent inside the section the sort put them in, as on web.
+// A named group lists its active members flat, so those neither nest nor hold others.
 function nestGroupedThreads(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   depthByKey: Map<string, number>,
+  namedKeys?: ReadonlySet<string>,
 ): ReadonlyArray<EnvironmentThreadShell> {
   const arranged = arrangeGroupedThreads({
     threads,
     keyOf: threadShellKey,
-    parentKeyOf: (thread) =>
-      isGroupedThreadLineage(thread.lineage)
-        ? `${thread.environmentId}:${thread.lineage.groupParentThreadId}`
-        : null,
+    parentKeyOf: (thread) => {
+      if (!isGroupedThreadLineage(thread.lineage)) return null;
+      const parent = `${thread.environmentId}:${thread.lineage.groupParentThreadId}`;
+      return namedKeys?.has(threadShellKey(thread)) || namedKeys?.has(parent) ? null : parent;
+    },
   });
   for (const [key, depth] of arranged.depthByKey) depthByKey.set(key, depth);
   return arranged.threads;
@@ -1003,6 +1006,8 @@ export function buildThreadListV2Items(input: {
   const groupDepthByKey = new Map<string, number>();
   const groupDepthOf = (thread: EnvironmentThreadShell) =>
     groupDepthByKey.get(threadShellKey(thread)) ?? 0;
+  const threadGroups = input.threadGroups ?? [];
+  const namedKeys = new Set(threadGroups.flatMap((group) => group.threadKeys));
   const orderedPinned = nestGroupedThreads(
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
     groupDepthByKey,
@@ -1016,9 +1021,9 @@ export function buildThreadListV2Items(input: {
             ? partition.activeThreads
             : applyPendingThreadOrder(partition.activeThreads, "active", pending),
           groupDepthByKey,
+          namedKeys,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
-  const threadGroups = input.threadGroups ?? [];
   const collapsedThreadGroupIds = input.collapsedThreadGroupIds ?? new Set<string>();
   const activeThreadKeys = new Set(orderedActive.map(threadShellKey));
   const shelves = deriveThreadListShelves({
@@ -1121,6 +1126,7 @@ export function buildThreadListV2Items(input: {
           ? sortActiveThreadsByOrderKey(buckets[index]!)
           : buckets[index]!,
         groupDepthByKey,
+        namedKeys,
       );
       if (ordered.length === 0 && !group.keepEmpty) continue;
       const collapsed = projectFolders.collapsedKeys.has(group.key);

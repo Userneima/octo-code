@@ -643,6 +643,8 @@ export type ActiveThreadListEntry = Pick<
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  /** Root of a project whose threads the snapshot never leaves out, so no page or count has them. */
+  readonly untrimmedWorkspaceRoot?: string | undefined;
   readonly limit: number;
 }
 
@@ -12080,7 +12082,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, untrimmedWorkspaceRoot, limit }) {
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
@@ -12094,6 +12096,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
+          }${
+            untrimmedWorkspaceRoot === undefined
+              ? sql``
+              : sql` AND t.project_id NOT IN (
+                  SELECT project_id FROM projection_projects
+                  WHERE workspace_root = ${untrimmedWorkspaceRoot}
+                )`
           }
       `;
       const belowCursor =

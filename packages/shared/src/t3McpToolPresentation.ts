@@ -41,6 +41,9 @@ export type T3McpToolSummaryAction =
   | "question-read"
   | "question-respond"
   | "secret-request"
+  | "agent-item-save"
+  | "agent-item-list"
+  | "agent-chat-start"
   | "worktree-handoff"
   | "worktree-list"
   | "worktree-status"
@@ -260,6 +263,9 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
     "thread-interrupt",
   ),
+  agent_save_item: tool(["Update", "Updating", "Updated", "an item"], "agent-item-save"),
+  agent_list_items: tool(["Read", "Reading", "Read", "its items"], "agent-item-list"),
+  agent_start_chat: tool(["Open", "Opening", "Opened", "a new chat"], "agent-chat-start"),
   t3_worktree_handoff: tool(
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",

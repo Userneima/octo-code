@@ -57,7 +57,7 @@ function settingsProjectGroups(
     groups = [
       ...buildProjectGroups(
         {
-          projects,
+          projects: projects.filter((project) => !project.isAgents),
           settings: {
             sidebarProjectGroupingMode: groupingMode,
             sidebarProjectGroupingOverrides: {},

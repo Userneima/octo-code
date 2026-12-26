@@ -178,8 +178,9 @@ export function pickDroppedFileMatch(
   }>,
 ): string | null {
   const sameSize = candidates.filter((candidate) => candidate.size === input.sizeBytes);
-  if (sameSize.length <= 1) return sameSize[0]?.path ?? null;
-  if (input.lastModifiedMs === undefined) return null;
+  if (input.lastModifiedMs === undefined) {
+    return sameSize.length === 1 ? sameSize[0]!.path : null;
+  }
   const sameTime = sameSize.filter(
     (candidate) =>
       Math.abs(candidate.mtimeMs - input.lastModifiedMs!) <= DROPPED_FILE_MTIME_TOLERANCE_MS,

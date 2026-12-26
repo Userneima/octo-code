@@ -1,5 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  isGroupedThreadLineage,
+} from "@t3tools/contracts";
 import {
   editNamedThreadGroups,
   filterNamedThreadGroupsForEnvironment,
@@ -10,17 +19,23 @@ import {
   type NamedThreadGroupEdit,
 } from "@t3tools/shared/threadGrouping";
 import { AsyncResult } from "effect/reactivity";
+import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo } from "react";
 
+import * as Dialog from "../../components/ui/Dialog";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { searchThreadShellsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function useThreadListV2ShelfPreferences() {
+  const gt = useGT();
+  const m = useMessages();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const loaded = AsyncResult.isSuccess(preferencesResult);
@@ -71,6 +86,9 @@ export function useThreadListV2ShelfPreferences() {
   const updateThreadGroupsSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save thread groups",
   });
+  const setThreadParent = useAtomCommand(threadEnvironment.setLineageParent, {
+    reportFailure: false,
+  });
   const writableEnvironmentIds = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
   const serverThreadGroupsJson = JSON.stringify(
     environments.map((environment) => ({
@@ -103,9 +121,58 @@ export function useThreadListV2ShelfPreferences() {
     },
     [environments, writableEnvironmentIds],
   );
-  const editThreadGroups = (edit: NamedThreadGroupEdit) => {
+  // As on web: a display parent outlives named membership, so a membership change clears it first.
+  // Otherwise taking a thread out of its group would bring old nesting back.
+  // Everything is checked before the first write; false means the groups did not change.
+  const editThreadGroups = async (edit: NamedThreadGroupEdit): Promise<boolean> => {
+    const plan = planThreadGroupEdit(edit);
+    const keys = new Set(
+      edit.type === "delete"
+        ? plan?.prev.find((group) => group.id === edit.id)?.threadKeys
+        : edit.type === "rename"
+          ? []
+          : edit.threadKeys,
+    );
+    const linked = appAtomRegistry
+      .get(searchThreadShellsAtom)
+      .filter(
+        (shell) =>
+          isGroupedThreadLineage(shell.lineage) &&
+          keys.has(scopedThreadKey(shell.environmentId, shell.id)),
+      );
+    if (
+      plan === null ||
+      linked.some(
+        (shell) => !readEnvironmentScope(shell.environmentId, AuthOrchestrationOperateScope),
+      )
+    ) {
+      Dialog.alert(
+        gt`Thread action unavailable`,
+        gt`This connection cannot change one or more selected threads.`,
+      );
+      return false;
+    }
+    for (const shell of linked) {
+      const result = await setThreadParent({
+        environmentId: shell.environmentId,
+        input: { threadId: shell.id, parentThreadId: null },
+      });
+      if (result._tag === "Success") continue;
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(
+          gt`Could not remove thread from its group`,
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Request failed`,
+        );
+      }
+      return false;
+    }
+    saveThreadGroupEdit(edit);
+    return true;
+  };
+  /** The edit applied to the latest groups, or null when they are not loaded or may not be written. */
+  const planThreadGroupEdit = (edit: NamedThreadGroupEdit) => {
     const latestPrefs = appAtomRegistry.get(mobilePreferencesAtom);
-    if (!AsyncResult.isSuccess(latestPrefs)) return;
+    if (!AsyncResult.isSuccess(latestPrefs)) return null;
     const latestPresentationById = appAtomRegistry.get(environmentPresentations.presentationsAtom);
     const latestEnvs = [...latestPresentationById.entries()].map(
       ([environmentId, presentation]) => ({
@@ -121,7 +188,6 @@ export function useThreadListV2ShelfPreferences() {
       localGroups: latestPrefs.value.sidebarThreadGroups ?? [],
     });
     const next = editNamedThreadGroups(prev, edit);
-    if (sameNamedThreadGroups(prev, next)) return;
     for (const environment of latestEnvs) {
       const prevForEnv = filterNamedThreadGroupsForEnvironment(prev, environment.environmentId);
       const nextForEnv = filterNamedThreadGroupsForEnvironment(next, environment.environmentId);
@@ -129,9 +195,15 @@ export function useThreadListV2ShelfPreferences() {
         !sameNamedThreadGroups(prevForEnv, nextForEnv) &&
         !readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope)
       ) {
-        return;
+        return null;
       }
     }
+    return { latestEnvs, prev, next };
+  };
+  const saveThreadGroupEdit = (edit: NamedThreadGroupEdit) => {
+    const plan = planThreadGroupEdit(edit);
+    if (plan === null || sameNamedThreadGroups(plan.prev, plan.next)) return;
+    const { latestEnvs, prev, next } = plan;
     const validIds = new Set(next.map((group) => group.id));
     const autoExpandId = edit.type === "create" || edit.type === "add" ? edit.id : null;
     void savePreferences({

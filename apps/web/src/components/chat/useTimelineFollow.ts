@@ -303,20 +303,15 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current?.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
-  const scrollToEnd = (animated: boolean = false) => {
-    // Stops a running position restore; follow itself is re-armed below.
-    viewportRef.current?.navigate({ releasesFollow: false });
-    followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
-    setShowScrollToBottom(false);
-    setTimelineAnchor(releaseChatTimelineAnchor);
-    // The anchored end space must be gone before the scroll measures, or the
-    // list lands short of the real end.
+  /** Moves the list to its end after the commit in progress; the caller has armed follow. */
+  const scrollListToEnd = (animated: boolean) => {
     requestAnimationFrame(() => {
       const list = legendListRef.current;
       // The list is reused across threads; a frame that outlived its visit
       // would scroll the next thread.
       if (!list || readCurrentVisit() !== visit) return;
+      // The reader scrolled away before this frame.
+      if (readCurrentFollow().mode !== "following") return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -329,6 +324,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
         ),
       );
     });
+  };
+  const scrollToEnd = (animated: boolean = false) => {
+    // Stops a running position restore; follow itself is re-armed below.
+    viewportRef.current?.navigate({ releasesFollow: false });
+    followStore.dispatch(visit, { type: "followEnd" });
+    visitScroll().showScrollDebouncer.cancel();
+    setShowScrollToBottom(false);
+    // The anchored end space must be gone before the scroll measures, or the
+    // list lands short of the real end.
+    setTimelineAnchor(releaseChatTimelineAnchor);
+    scrollListToEnd(animated);
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
@@ -531,6 +537,18 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
     setTimelineAnchor({ threadKey, messageId });
+    // Only a thread's first message is pinned near the top. A later one is read at the end, and
+    // the list does not go there by itself once the reader has scrolled away.
+    const rows = legendListRef.current?.getState().data as
+      | ReadonlyArray<MessagesTimelineRow>
+      | undefined;
+    if (rows?.some((row) => row.kind === "message" && row.message.role === "user")) {
+      scrollListToEnd(false);
+    }
+  };
+  /** A queued message waits below the running turn, which keeps its own anchor. */
+  const followQueuedTurn = () => {
+    if (readFollow().mode === "released") scrollToEnd();
   };
 
   return {
@@ -545,6 +563,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
     anchorNewTurn,
+    followQueuedTurn,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
   };

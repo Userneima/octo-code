@@ -475,6 +475,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         slashCommands: expectedCommands,
       });
       yield* harness.provider.onConfigOptionsUpdated([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toHaveLength(3);
+      yield* harness.provider.onConfigOptionsUpdated([{ ...modelConfig, options: [] }]);
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
     }),
   );
@@ -646,6 +648,30 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           updatedAfterFresh.models.find((model) => model.slug === "carbon")?.aliases,
         ).toContain(ANTIGRAVITY_DEFAULT_MODEL);
       }),
+  );
+
+  it.effect("distinguishes missing model metadata from an explicitly empty catalog", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started);
+      const previous = yield* harness.provider.snapshot.getSnapshot;
+      const missing = { ...started, sessionSetupResult: { sessionId: started.sessionId } };
+      yield* harness.provider.onSessionStarted(missing);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual(previous.models);
+      const restarted = yield* makeHarness();
+      yield* restarted.initialize;
+      yield* restarted.provider.onSessionStarted(missing);
+      const incomplete = yield* restarted.provider.snapshot.getSnapshot;
+      expect(mergeProviderSnapshot(previous, incomplete).models).toEqual(previous.models);
+      yield* restarted.provider.onConfigOptionsUpdated([{ ...modelConfig, options: [] }]);
+      const empty = yield* restarted.provider.snapshot.getSnapshot;
+      expect(mergeProviderSnapshot(previous, empty).models).toEqual([]);
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(missing);
+      const switched = yield* harness.provider.snapshot.getSnapshot;
+      expect(mergeProviderSnapshot(previous, switched).models).toEqual([]);
+    }),
   );
 
   it.effect("retains known account metadata when a local health check fails", () =>

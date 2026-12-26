@@ -48,6 +48,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { HttpRouter, HttpServer } from "effect/http";
 import { Rpc, RpcGroup, RpcServer, RpcSerialization } from "effect/rpc";
+import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
@@ -711,7 +712,14 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             staleTodoColdOpen,
           } satisfies TransferBudgetRun;
         }).pipe(
-          Effect.provide(Layer.fresh(layerServices).pipe(Layer.provideMerge(NodeServices.layer))),
+          Effect.provide(
+            Layer.fresh(layerServices).pipe(
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-transfer-budget-" }),
+              ),
+              Layer.provideMerge(NodeServices.layer),
+            ),
+          ),
           Effect.withTracer(counter.tracer),
         ),
       );

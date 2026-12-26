@@ -17,7 +17,7 @@ const COMPOSER_THREAD_RESULT_LIMIT = 5;
 
 export type ComposerProjectCandidate = Pick<
   EnvironmentProject,
-  "id" | "environmentId" | "title" | "workspaceRoot" | "archivedAt" | "isScratch"
+  "id" | "environmentId" | "title" | "workspaceRoot" | "archivedAt" | "isScratch" | "isAgents"
 >;
 
 export function matchComposerProjectItems(input: {
@@ -33,6 +33,7 @@ export function matchComposerProjectItems(input: {
         project.environmentId === input.environmentId &&
         !project.archivedAt &&
         !project.isScratch &&
+        !project.isAgents &&
         // Match the project's own folder; its parent folders are shared with every other project.
         (foldSearchQuery(project.title).includes(query) ||
           foldSearchQuery(fileBasename(project.workspaceRoot)).includes(query)),

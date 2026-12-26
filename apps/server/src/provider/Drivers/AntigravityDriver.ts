@@ -90,6 +90,7 @@ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeL
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
+  hasAntigravityModelCatalog,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
@@ -1200,6 +1201,13 @@ export const AntigravityDriver: ProviderDriver<
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
+              if (!hasAntigravityModelCatalog(started.sessionSetupResult)) {
+                return yield* new ProviderDriverError({
+                  driver: DRIVER,
+                  instanceId,
+                  detail: REFRESH_FAILED,
+                });
+              }
               yield* publishCatalog(started, runtime);
             }),
           )

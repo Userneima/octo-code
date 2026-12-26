@@ -7,6 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { launchAgentProgramPath, syncLaunchAgentProgram } from "./cloud/launchAgentProgram.ts";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -1670,6 +1671,33 @@ export interface LauncherOptions {
   readonly serviceUnit?: string | undefined;
 }
 
+/**
+ * Remote updates leave the launch agent's program at the version it was installed from. Before
+ * starting a server, bring it to the active one; true asks the caller to exit, and launchd
+ * (KeepAlive) starts the new program.
+ */
+export async function refreshLaunchAgentProgram(
+  baseDir: string,
+  state: ServiceState,
+  executablePath = process.execPath,
+): Promise<boolean> {
+  if (state.update?.status === "pending") return false;
+  try {
+    const [running, program] = await Promise.all(
+      [executablePath, launchAgentProgramPath(baseDir)].map((path) => NodeFSP.realpath(path)),
+    );
+    if (running !== program) return false;
+    return await syncLaunchAgentProgram(baseDir, state.activeVersion);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+      process.stderr.write(
+        `[service-launcher] Could not refresh the launch agent's program: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+      );
+    }
+    return false;
+  }
+}
+
 export async function main(options: LauncherOptions = {}): Promise<void> {
   const baseDir = options.baseDir ?? process.env.T3CODE_HOME;
   if (baseDir === undefined || baseDir.trim() === "") {
@@ -1704,6 +1732,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
         throw new Error(`Selected t3@${state.activeVersion} runtime is missing or incomplete.`);
       }
     }
+    if (await refreshLaunchAgentProgram(baseDir, state)) return;
     const logPath = await serviceLogPath(options, serviceUnit);
     if (logPath !== undefined) {
       await boundServiceLog(logPath);

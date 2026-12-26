@@ -674,6 +674,51 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
 });
 
+it.each(["desktop", "browser"])(
+  "references local %s drops by original path without staging images or files",
+  async (host) => {
+    const thread = threadWithHistory(`local-drop-${host}`, 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+    await userEvent.click(editor);
+    await insertText("inspect");
+    using _locate = answerRpc(WS_METHODS.filesystemLocateDroppedFile, (input: { name: string }) =>
+      Effect.succeed({ path: `/tmp/${input.name}` }),
+    );
+    using _bridge =
+      host === "browser"
+        ? undefined
+        : stubGlobal("desktopBridge", {
+            getLocalEnvironmentEnabled: () => true,
+            getLocalEnvironmentBootstraps: () => [],
+            getPathForFile: (file: File) => `/tmp/${file.name}`,
+            getWindowZoomFactor: () => 1,
+          });
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["raw"], "photo 1.JPG", { type: "image/jpeg" }));
+    dataTransfer.items.add(new File(["hello"], "note.txt", { type: "text/plain" }));
+    await act(() => {
+      editor
+        .element()
+        .dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    });
+    await vi.waitFor(() =>
+      expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))?.trim()).toBe(
+        "inspect [photo 1.JPG](/tmp/photo%201.JPG) [note.txt](/tmp/note.txt)",
+      ),
+    );
+  },
+);
+
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
   const thread = threadWithHistory("oversized-local-paste", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });

@@ -871,6 +871,66 @@
       }
     ]
   ],
+  "a862f12a2890a61b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " item"],
+        "other": ["Updated ", ["count"], " items"]
+      }
+    ]
+  ],
+  "b62cd6cc4ce5e870": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " item"],
+        "other": ["Tried to update ", ["count"], " items"]
+      }
+    ]
+  ],
+  "ac063da72b2f24c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read its items ", ["count"], " time"],
+        "other": ["Read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6ec9674f6b780ada": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read its items ", ["count"], " time"],
+        "other": ["Tried to read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6980eda061b181ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened ", ["count"], " chat"],
+        "other": ["Opened ", ["count"], " chats"]
+      }
+    ]
+  ],
+  "a5b84a9ddb0b4a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open ", ["count"], " chat"],
+        "other": ["Tried to open ", ["count"], " chats"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -3156,6 +3216,12 @@
   ],
   "0c2ec130fcde3ee4": [["host"], " hat eine inkompatible Serverkonfiguration gesendet."],
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
+  "4b4347a583a51a97": "Offen",
+  "9f6c523d5c8281ea": "In progress",
+  "522d9cf03359e241": "Wartet",
+  "a9aa3cec035efa0b": "Planned",
+  "0a85b907cb9dc873": "Fertig",
+  "29dee37f2f93f5d4": "Canceled",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
   "355422b3b11276a5": [["size"], " KB"],
@@ -3578,7 +3644,6 @@
   "f5655e9e3559a718": "Arbeitet",
   "8f87dd57633cf866": "Genehmigung nötig",
   "775c4a4f12684201": "Braucht deine Eingabe",
-  "0a85b907cb9dc873": "Fertig",
   "7648cd8201317d85": "Fehlgeschlagen",
   "cfc3f175863ddf0f": "Gestoppt",
   "914c456caa0095e0": [["provider"], "-Plugins werden geladen"],
@@ -3590,7 +3655,6 @@
   "050c92d7ab3abe95": [["provider"], " wird gestartet"],
   "f000b56920d8deae": "Wird gestartet",
   "552052a11ae4c14c": "Inaktiv",
-  "522d9cf03359e241": "Wartet",
   "a9085ba0260e7e7b": "Abgeschlossen",
   "8faa4d870b9d92cd": "Unterbrochen",
   "50961c67ff831d25": "Abgebrochen",
@@ -6332,6 +6396,7 @@
   "d4891938718928e2": "Kalender",
   "04e089ce24112062": "Brain",
   "e656320ba55dca04": "Terminal",
+  "0ed0bda1484c3b9a": "Could not open a new chat",
   "97b85134b9d73306": "Responsiv",
   "03728d59d210ff9e": "Browser-Gerätesymbolleiste",
   "1d68e640c7feba0c": "Browser-Gerätevorlage",
@@ -6807,7 +6872,7 @@
   "5e80a98bcdfca4b7": "WSL-Ordner öffnen",
   "62b66356b58cb841": "Pull Requests öffnen",
   "6e63446be265174c": "Issues öffnen",
-  "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
+  "101cc8bdeb1ccdd6": "yuchao-code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
@@ -7975,6 +8040,7 @@
   "f5abe37d221769d7": "New group…",
   "e383e5fef833243b": "Rename group",
   "271a68d16e86b149": "Delete group",
+  "3b57079752081ff7": "Could not remove thread from its group",
   "b9c6027a165afebd": "Rename thread group",
   "f871bbe3acab5bf4": "Ungroup",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -8043,7 +8109,6 @@
   "d83ad0e030e11756": "Projekt erstellt",
   "34a59f5a86403a52": "Thread konnte nicht in ein Projekt umgewandelt werden",
   "47ceb9578c6420dc": "Automatisches Erledigen konnte nicht aktualisiert werden",
-  "3b57079752081ff7": "Could not remove thread from its group",
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
@@ -9425,19 +9490,57 @@
   "379b86e7c5e88a37": "Run failed before completing. Open home chat to inspect.",
   "a1465abc09bcc06b": "Run failed. Open home chat to inspect.",
   "76c7db717571ae61": "Thinking…",
+  "291b0f0d9c450225": "A separate chat for one topic. It shares SOUL.md, MEMORY.md and items with the home chat, and starts without its conversation.",
   "b8e8f829870778dd": "Ready to start: tell me what we should work on first. I'll help with one small step and write my own SOUL.md so I remember how you work.",
   "8a135e63b19b5636": "Settings",
+  "d3d33f75f6f7dc12": "Could not save the item.",
+  "497f18b69052d466": "New item",
+  "ce5d5ebb8d0e6dc4": "Add something for this agent to follow",
+  "ece18b980053fdb9": ["Done when: ", ["condition"]],
+  "fe0362a12f91a3de": "Work this agent is following for you. All of its chats see this list, and the agent updates it as things move.",
+  "2c5c798252f91fdc": "Hinzufügen",
+  "2e97cb7dd29eb8eb": "Nothing to follow yet.",
+  "a2aaca7ff8310186": "Chat öffnen",
+  "d196bbded33998b4": "Mark done",
+  "7daf1715b4773627": "Drop it",
+  "182049c015041be2": "Reopen",
+  "e3e5a8c79fb5ea3f": "Could not update agent.",
+  "db97e660711b0f1b": "Could not tidy the memory.",
+  "4697dcf8dd50063b": "Nothing to tidy right now.",
+  "0a637535e94cc05b": "How often to tidy the memory",
+  "18daafafb9064ac9": ["Turned off after repeated failures: ", ["error"]],
+  "6fe1059e2386d2d0": ["The last overnight tidy-up failed: ", ["error"]],
+  "9a97f0f69170cfbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved ", ["count"], " line"],
+        "other": ["Moved ", ["count"], " lines"]
+      }
+    ],
+    " · ",
+    ["time"]
+  ],
+  "98fbdfe164d978dd": "Memory tidy-up",
+  "d11af4516971b0d5": "Nightly",
+  "72e9658f41c00064": "Weekly",
+  "4aa15a2af32a4314": "Off",
+  "5dc9a57b98e848bc": "Tidy now",
+  "315e744f1d667caf": "Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.",
+  "eb2762ced90b31fa": "Undone",
+  "a0d21e8610f40e42": "Undo",
   "1e87bda69b6f79d8": "Question waiting",
   "c473aaf93dfb864c": "Plan prüfen",
   "72dba8a6224b38cf": "Ausführung fehlgeschlagen",
+  "6dbe8930905acc4c": "Your decision",
   "1b7c524fccf06537": "Needs you",
-  "fd9facf5b70236b1": "Agents waiting for your approval, answer, plan review, or error recovery.",
+  "3eb8f75f65e77174": "Chats waiting for your approval, answer, plan review, or error recovery, and items that need your decision.",
   "5a494bd445c1c4da": "All agents are caught up. Nothing needs your attention right now.",
   "cb4ddccbbb18a9b9": "Could not load agent files.",
   "1ecdd180b408470f": "Could not save document.",
   "e76a4fff31f5beab": ["Saved ", ["file"]],
   "7ce99637109fac9a": "Agent name cannot be empty.",
-  "e3e5a8c79fb5ea3f": "Could not update agent.",
   "625c0a722530bbc6": ["Updated ", ["name"]],
   "979ae8ed40932e3a": "Could not delete agent.",
   "61eb4b3061c7057d": ["Removed ", ["name"]],
@@ -9451,6 +9554,7 @@
   "d07454aa6a323228": "This agent is no longer available.",
   "7d2a7e68d954e401": "Open folder",
   "afb8bba375e0ff0e": "Copy path",
+  "a8fc6ea2136520ab": "Items",
   "9fd9847d4045e662": "Defines this agent's identity, working style, and boundaries. Both you and the agent can edit this file directly; it persists across provider and model switches.",
   "1f1105f53dc7dd81": "Stores durable user preferences, context, and decisions learned across conversations.",
   "b69cb626bde675d7": "Loading local file…",
@@ -9471,6 +9575,7 @@
     }
   ],
   "f26da431a845dc5e": "Remove agent",
+  "181d72cfa9925e5b": "Archive all of its chats",
   "67e83595cb424fda": "Archive home chat thread",
   "c2c3deaf310630d0": "Also delete local folder (SOUL.md and MEMORY.md)",
   "09f5d2f30ff01b17": "Click again to confirm removing this agent.",
@@ -9588,8 +9693,8 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
+  "8cf0e5ee7068601b": [
+    "Hol dir einen über „yuchao-code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
@@ -10311,6 +10416,7 @@
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
   "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "c0da2587fc795ced": "Medienvorschau",
+  "dc739255cb39d311": "Im Dateibetrachter öffnen",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
   "ca2745d6d9c14356": ["Dateioptionen für ", ["label"]],
@@ -10453,6 +10559,7 @@
   "3cd02de4e4cc8443": "Zu Favoriten hinzufügen",
   "5c07d8f2e865bc06": "Nicht verfügbar",
   "d0caab10e0d663f5": ["Modell ", ["label"]],
+  "a75d7b59cdac8aa8": "Für diesen Anbieter wurden noch keine Modelle gemeldet.",
   "fb5da2e7b41533ea": [["provider"], " einrichten"],
   "b89a621d9a9fe022": "Anbietereinrichtung öffnen",
   "d410bd202b803e05": "Favoriten",
@@ -10598,6 +10705,9 @@
   "459bdd06ca72b5c2": "Für diesen Anbieter sind keine Modelle verfügbar.",
   "76b7c1e02f8274aa": ["Der Anbieter ", ["provider"], " ist nicht verfügbar."],
   "41d6c5d93adb0138": ["Der Anbieter ", ["provider"], " ist eingeschränkt verfügbar."],
+  "05815aeb9e23e98e": ["Status des Anbieters ", ["provider"], " aktualisieren"],
+  "c275e5918cdc607e": "Wird aktualisiert...",
+  "91d4bb5c268624f3": "Aktualisieren",
   "5361d09fdf72c0cd": "dieser Computer",
   "54fa0bbc8be95432": [["provider"], " ist auf ", ["computer"], " nicht eingerichtet"],
   "6b73fbb752c59656": [["provider"], " ist auf ", ["computer"], " nicht angemeldet"],
@@ -10608,9 +10718,6 @@
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ist bekanntermaßen defekt"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " wird nicht unterstützt"],
   "c92235c56e643800": ["Status des Anbieters ", ["provider"]],
-  "05815aeb9e23e98e": ["Status des Anbieters ", ["provider"], " aktualisieren"],
-  "c275e5918cdc607e": "Wird aktualisiert...",
-  "91d4bb5c268624f3": "Aktualisieren",
   "26138075430fb558": ["Fehler des Anbieters ", ["provider"], " schließen"],
   "03535c54a4d73230": ["Warnung des Anbieters ", ["provider"], " schließen"],
   "b929b38be4ab615e": ["Bereitschaftshinweis des Anbieters ", ["provider"], " schließen"],
@@ -11420,7 +11527,6 @@
     }
   ],
   "91aadfc843c600de": "Google-Konto bestätigen",
-  "a2aaca7ff8310186": "Chat öffnen",
   "3a02a2fef4bc8115": "Aktivität",
   "2e3883e61e916493": "Bild",
   "ba2e438fdf4bed98": "Tool-Aufrufe",
@@ -13390,7 +13496,6 @@
   "8a46b319e4725444": "Bilder können nicht kopiert werden. Verwende eine sichere Browserverbindung oder speichere das Bild.",
   "312240945c4480cd": "Medienmenü konnte nicht geöffnet werden",
   "e3c66e03f487e479": "URL kopieren",
-  "dc739255cb39d311": "Im Dateibetrachter öffnen",
   "e5d6452f7cc33d19": "Bild speichern",
   "aaa8d2ef5b9ce1ab": "Video speichern",
   "3fc4fa1f4a620f24": "Bild kopieren",
@@ -16667,10 +16772,10 @@
   "73e395d4cb08ad28": "Codex wird installiert.",
   "2d911c334e9f2a0d": "Codex wird geprüft.",
   "cbbe7293960a5d6f": ["Verwendet dein installiertes Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Verwaltet von T3 Code · v", ["version"], "."],
+  "afb8216aad99d1ce": ["Verwaltet von yuchao-code · v", ["version"], "."],
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
-  "971ac9e4c3a1fbad": "Verwaltet von T3 Code.",
-  "76b43259ce12e1d7": "T3 Code lädt Codex für dich herunter und verwaltet es.",
+  "7adcdceb93bbdfee": "Verwaltet von yuchao-code.",
+  "4024f289ecb66b43": "yuchao-code lädt Codex für dich herunter und verwaltet es.",
   "66f98835467ce801": "Anmeldung wird abgeschlossen...",
   "222f13f4adfb81ed": ["Fahre bei OpenAI als ", ["email"], " fort."],
   "ba40572040ee5f0f": "Schließe die Anmeldung in deinem Browser ab.",
@@ -16691,7 +16796,7 @@
   "06356117a40f80ea": "Konto neu verbinden",
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "9a12ec418f919ea5": "Programmpfad",
-  "1e1898a41b16669f": "Von T3 Code ausgewählt.",
+  "e10bf47e0848a8d5": "Von yuchao-code ausgewählt.",
   "5154ad8f04662671": "Codex-Programmpfad",
   "3dade534f028d632": "Laufzeitpfad konnte nicht gelesen werden",
   "9fe8ab688d5a67b8": "CODEX_HOME-Pfad",
@@ -16713,7 +16818,7 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "Wenn die Anmeldung nicht zu T3 Code zurückkehrt, füge die URL der letzten localhost-Seite ein.",
+  "65df976cc4129d7b": "Wenn die Anmeldung nicht zu yuchao-code zurückkehrt, füge die URL der letzten localhost-Seite ein.",
   "90f46dbf8782cfde": "Verbinden",
   "2c2103f711ffceb5": "Anmeldung im Browser versuchen",
   "f2400365e53495c3": "Andere Verbindungswege",
@@ -17606,9 +17711,9 @@
   "82af8a0e0d14fc69": "Benutzerdefinierte Such-URL",
   "31d7676b713825e4": "Setze %s an die Stelle der Suchbegriffe.",
   "a34a786b38317a5a": "Gib eine http- oder https-URL mit %s ein. Bis dahin wird DuckDuckGo verwendet.",
-  "990d57f287b68a18": "Ein Klick auf einen Pull-Request-Link öffnet ihn in T3 Code. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
-  "7db68e9926f245ec": "Pull Requests in T3 Code öffnen auf Standard zurücksetzen",
-  "90aa1603550454ad": "Pull Requests in T3 Code öffnen",
+  "caa52785dc0f87c0": "Ein Klick auf einen Pull-Request-Link öffnet ihn in yuchao-code. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
+  "fcbe0602f17296ec": "Pull Requests in yuchao-code öffnen auf Standard zurücksetzen",
+  "6ddb0adda59a22d8": "Pull Requests in yuchao-code öffnen",
   "62017ef7b25bf4cd": "Geräteeinstellungen nicht in allen Umgebungen gespeichert",
   "1fa14cc049b3d8bc": [["environments"], " konnte nicht aktualisiert werden."],
   "b54d5742ca89d371": "Aktualisieren",
@@ -18156,7 +18261,7 @@
       "c": "Mehr Infos"
     }
   ],
-  "b98758fde5f1896b": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
+  "a563d8db199595bf": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange yuchao-code geöffnet ist.",
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
@@ -18164,7 +18269,7 @@
   "75d104c5531c40e6": "Could not change open at login",
   "c4fa48398bada9ed": "Update the desktop app to use this setting.",
   "d81b5097a4c7958d": "Works only in the installed macOS and Windows app.",
-  "7b325be8217a0eb4": "Start T3 Code when you sign in to this computer.",
+  "6ac999cddb59b920": "Start yuchao-code when you sign in to this computer.",
   "e63f5a9b370d030a": "Open at login",
   "09b131a81b2a523b": "Die Anmeldung bei OpenRouter konnte nicht gestartet werden. Versuche es erneut.",
   "02157f2744ed96c4": "OpenRouter hat diese Anmeldung nicht akzeptiert. Melde dich erneut an.",
@@ -18312,7 +18417,6 @@
   "b7820a37d8ff1918": "Repositorys in diesem Ordner gehören zum Projekt, sobald sie dort liegen. Füge einen Ordner hinzu, um eines von woanders einzubinden.",
   "111a44209dc6e701": "Entfernen",
   "daafb41c2b3c066f": "In Arbeitsbereichsdatei",
-  "2c5c798252f91fdc": "Hinzufügen",
   "7e4d1ce9725c2327": "Verfolge ein Repository oder einen Ordner an beliebiger Stelle auf dem Rechner dieses Projekts.",
   "477d4252dc7c3df4": "Ordnerpfad",
   "d00aa47a947923ee": "Ordner werden geladen…",
@@ -18577,7 +18681,6 @@
     ]
   ],
   "984d1a8ef47aef2a": "Keine passenden Modelle.",
-  "a75d7b59cdac8aa8": "Für diesen Anbieter wurden noch keine Modelle gemeldet.",
   "3771eea5f0948aef": "Alle",
   "b6fe0eff47b6e3ff": "In der Auswahl ausgeblendet",
   "97b6b88a5ee56086": "Hinzufügen",
@@ -18869,7 +18972,7 @@
   "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
   "c4bc14284dfb850e": "Vorschau",
   "327315889483ee44": "Spielt ein kurzes Beispiel mit dem ausgewählten Sprachanbieter ab.",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "c7b168008cac951d": "Das ist yuchao-code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
   "41713934f94f2521": [
@@ -21867,7 +21970,11 @@
   "f34631dc72469d74": ["Needs you (", ["count"], ")"],
   "579545fd31e608a0": "Add agent or group",
   "48fd5559566d388a": "Hinweis ausblenden",
-  "4b4347a583a51a97": "Offen",
+  "f2c2d92538d121a6": "Fehlgeschlagen",
+  "3289313a9cc92802": "Fertig",
+  "a64bf8a49e0b84ca": "Arbeitet",
+  "9842880493c5d4b3": "Wartet",
+  "82314b249f26ba16": ["New chat with ", ["name"]],
   "b83ae9118902361e": ["Agent options for ", ["name"]],
   "0c03bc558e0e0f29": ["Edit ", ["file"]],
   "db46cb1c86731dbc": "Agents now live in local folders with SOUL.md and MEMORY.md. Previous browser bindings are no longer used.",
@@ -21876,6 +21983,8 @@
   "e1c1a27cc4859d60": "Agents unavailable right now.",
   "4e9ba7fe9baec5cd": "Agents registry could not be loaded. Fix registry.json before creating agents.",
   "b899b9176cdfc951": "Create your first agent",
+  "da9ea5b042584463": "New chat",
+  "cbc9f4990b30e1ca": "Start a fresh home chat",
   "3056f36a80c1dde2": "Settings & schedules",
   "598c6413fa2ce598": ", braucht dich",
   "b5b648668b1c567b": ", fehlgeschlagen",
@@ -21988,15 +22097,11 @@
   "5b43574dce682f85": "Fehler aufgetreten",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
-  "a64bf8a49e0b84ca": "Arbeitet",
-  "9842880493c5d4b3": "Wartet",
   "4e36ecfa529e06a6": "Genehmigung",
   "853f8ef3cf7eddc8": "Eingabe",
   "6a2627f2d443b9d1": "Anfrage",
   "4e2cda7e59c8b279": "Limitiert",
-  "f2c2d92538d121a6": "Fehlgeschlagen",
   "615d2fdc0a93bb24": "Aufgeweckt",
-  "3289313a9cc92802": "Fertig",
   "5a16521760474a77": "Group parent archived",
   "2e2e901882e8b1ea": ["Under ", ["parent"]],
   "915c92ecde05b381": "Ausstehend",
@@ -22494,8 +22599,8 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Nach ", ["minutes"], " Minuten nicht zurück"],
   "2d7f09fb99b5c4a9": "Update wurde nicht angewendet",
-  "03deefc7f37055c1": [
-    "T3 Code ist noch auf ",
+  "d0bf0a44bfeee193": [
+    "yuchao-code ist noch auf ",
     ["current"],
     ". Installiere ",
     ["version"],

@@ -17,6 +17,10 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import {
+  resolveProjectFolderDot,
+  type ProjectFolderDot,
+} from "@t3tools/client-runtime/state/thread-list";
 import { msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 
@@ -131,6 +135,15 @@ export function agentStatusTone(
   if (agentAttentionKind(thread) !== null) return "needs-you";
   if (threadRuntimeIsActive(thread.runtime)) return "working";
   return "idle";
+}
+
+/** Folder dots do not count a plan waiting for approval; an agent's row has to. */
+export function agentThreadsDot(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ProjectFolderDot | null {
+  return threads.some((thread) => agentAttentionKind(thread) === "plan")
+    ? "attention"
+    : resolveProjectFolderDot(threads);
 }
 
 function mergeDocSnapshots(

@@ -1,18 +1,37 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AgentGroup, AgentProfile, EnvironmentId } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type AgentGroup,
+  type AgentProfile,
+  type AgentsSnapshot,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  agentChats,
+  agentHasItemForUser,
+  agentNeeds,
+  agentsSupportChats,
+  type AgentChats,
+} from "@t3tools/client-runtime/state/agents";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import { isAgentChat } from "@t3tools/shared/agentChats";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   BellRingIcon,
   BotIcon,
   ChevronDownIcon,
   FileTextIcon,
+  ListChecksIcon,
   MoreHorizontalIcon,
   NotebookPenIcon,
   PlusIcon,
+  RotateCcwIcon,
   Settings2Icon,
+  SquarePenIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
@@ -20,7 +39,7 @@ import { useState } from "react";
 
 import {
   agentAttentionKind,
-  agentStatusTone,
+  agentThreadsDot,
   clearLegacyAgentRooms,
   dismissLegacyNotice,
   isLegacyNoticeDismissed,
@@ -33,18 +52,26 @@ import {
   openCreateAgentDialog,
   useAgentsSnapshot,
   usePrimaryAgentsEnvironmentId,
+  useStartAgentChat,
 } from "../../agents/useAgents";
+import { contextMenuSourceOf } from "../../contextMenuSource";
+import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
 import { useConnectedEnvironmentIds, useEnvironment } from "../../state/environments";
-import { useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
+import { useUiStateStore } from "../../uiStateStore";
 import { AgentAvatar } from "../agents/AgentIcon";
+import { canShareWithGuestAtom } from "../chat/guestShareAvailability";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { useSidebarMobile } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { FOLDER_DOT_CLASS_NAME, FOLDER_DOT_LABEL } from "./SidebarProjectFolderHeader";
+import { TopStatusIcon } from "./SidebarThreadRow";
 
 const SOUL_LABEL = "SOUL.md";
 const MEMORY_LABEL = "MEMORY.md";
@@ -65,6 +92,7 @@ export function SidebarAgentsSection({
     serverEnvironment.upsertAgentGroup.permissionAtom(environmentId),
   );
   const threads = useVisibleThreadShells();
+  const projects = useProjects();
 
   const [expanded, setExpanded] = useState(true);
   const [legacySummary, setLegacySummary] = useState(() =>
@@ -77,17 +105,19 @@ export function SidebarAgentsSection({
   const canCreate = canCreateAgent && loadError === null;
   const canCreateGroup = canManageGroups && loadError === null && snapshot.agents.length >= 2;
 
-  const threadByKey = new Map<string, EnvironmentThreadShell>(
-    threads.map((thread) => [
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      thread,
-    ]),
-  );
+  const needsYouCount = agentNeeds(environmentId, snapshot, threads).length;
 
-  const needsYouCount = snapshot.agents.reduce((count, agent) => {
-    const key = scopedThreadKey(scopeThreadRef(environmentId, agent.threadId));
-    return agentAttentionKind(threadByKey.get(key)) !== null ? count + 1 : count;
-  }, 0);
+  const agentProjectKeys = new Set(
+    projects
+      .filter((project) => project.isAgents)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
+  const agentThreads = threads.filter(
+    (thread) =>
+      agentProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+      thread.archivedAt === null &&
+      isListedThreadLineage(thread.lineage),
+  );
 
   const closeMobileSidebar = () => {
     if (isMobile) setOpenMobile(false);
@@ -118,6 +148,7 @@ export function SidebarAgentsSection({
               {snapshot.agents.length}
             </span>
           ) : null}
+          {expanded ? null : <CollapsedAgentsDot threads={agentThreads} />}
         </button>
 
         {needsYouCount > 0 ? (
@@ -272,9 +303,9 @@ export function SidebarAgentsSection({
           ) : (
             <SidebarAgentRowsList
               environmentId={environmentId}
-              agents={snapshot.agents}
+              snapshot={snapshot}
               activeThreadKey={activeThreadKey}
-              threadByKey={threadByKey}
+              threads={threads}
               closeMobileSidebar={closeMobileSidebar}
             />
           )}
@@ -294,125 +325,429 @@ export function SidebarAgentsSection({
               key={otherEnvironmentId}
               environmentId={otherEnvironmentId}
               activeThreadKey={activeThreadKey}
-              threadByKey={threadByKey}
+              threads={threads}
               closeMobileSidebar={closeMobileSidebar}
             />
           ))}
+
+          {projects
+            .filter((project) => project.isAgents)
+            .map((project) => (
+              <UnlistedAgentThreads
+                key={`${project.environmentId}:${project.id}`}
+                environmentId={project.environmentId}
+                projectId={project.id}
+                activeThreadKey={activeThreadKey}
+                threads={threads}
+                closeMobileSidebar={closeMobileSidebar}
+              />
+            ))}
         </div>
       ) : null}
     </section>
   );
 }
 
-function SidebarAgentRowsList({
+/**
+ * The thread list leaves out every thread in the agents' project, so the ones the registry does
+ * not name are listed here: all of them while it is offline or unreadable, and otherwise the chat
+ * a removed agent left behind.
+ */
+function UnlistedAgentThreads({
   environmentId,
-  agents,
+  projectId,
   activeThreadKey,
-  threadByKey,
+  threads,
   closeMobileSidebar,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly agents: ReadonlyArray<AgentProfile>;
+  readonly projectId: ProjectId;
   readonly activeThreadKey: string | null;
-  readonly threadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly closeMobileSidebar: () => void;
+}) {
+  const { snapshot, loading } = useAgentsSnapshot(environmentId);
+  if (loading) return null;
+  const unlisted = threads.filter(
+    (thread) =>
+      thread.environmentId === environmentId &&
+      thread.projectId === projectId &&
+      thread.archivedAt === null &&
+      !snapshot.agents.some((agent) => isAgentChat(agent, thread)) &&
+      isListedThreadLineage(thread.lineage),
+  );
+  if (unlisted.length === 0) return null;
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {unlisted.map((thread) => (
+        <AgentChatRow
+          key={thread.id}
+          thread={thread}
+          isActive={activeThreadKey === scopedThreadKey(scopeThreadRef(environmentId, thread.id))}
+          closeMobileSidebar={closeMobileSidebar}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** An agent's chat is in no thread list, so its row says what a thread row would. */
+function AgentStatusMark({
+  thread,
+  hasItemForUser = false,
+}: {
+  readonly thread: EnvironmentThreadShell | undefined;
+  readonly hasItemForUser?: boolean;
+}) {
+  const gt = useGT();
+  const localLastVisitedAt = useUiStateStore((state) =>
+    thread
+      ? state.threadLastVisitedAtById[
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+        ]
+      : undefined,
+  );
+  const visited =
+    !thread || thread.deletedAt || thread.archivedAt
+      ? null
+      : {
+          ...thread,
+          lastVisitedAt:
+            resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt) ?? null,
+        };
+  const dot = hasItemForUser ? "attention" : visited && agentThreadsDot([visited]);
+  const mark =
+    dot === "attention"
+      ? { label: gt`Needs you`, icon: "input" as const, className: "text-warning-foreground" }
+      : dot === "failed"
+        ? {
+            label: gt({ context: "thread status" })`Failed`,
+            icon: "failed" as const,
+            className: "text-error-foreground",
+          }
+        : dot === "unread"
+          ? {
+              label: gt({ context: "thread status" })`Done`,
+              icon: "done" as const,
+              className: "text-success-foreground",
+            }
+          : dot === "working"
+            ? {
+                label: gt({ context: "thread status" })`Working`,
+                icon: "working" as const,
+                className: "text-info-foreground",
+              }
+            : visited && resolveThreadListRowStatus(visited) === "waiting"
+              ? {
+                  label: gt({ context: "thread status" })`Waiting`,
+                  icon: "waiting" as const,
+                  className: "text-muted-foreground",
+                }
+              : null;
+  if (mark === null) return null;
+  return (
+    <span
+      className={cn("inline-flex shrink-0 items-center gap-1 text-xs font-medium", mark.className)}
+    >
+      <TopStatusIcon icon={mark.icon} className="size-3" />
+      {mark.label}
+    </span>
+  );
+}
+
+/** Stands in for the rows' status while the section is collapsed. */
+function CollapsedAgentsDot({
+  threads,
+}: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+}) {
+  const m = useMessages();
+  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const dot = agentThreadsDot(
+    threads.map((thread) => ({
+      ...thread,
+      lastVisitedAt:
+        resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+        ) ?? null,
+    })),
+  );
+  if (dot === null) return null;
+  return (
+    <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
+      <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
+    </span>
+  );
+}
+
+/** How many of an agent's chats show before "Show more"; ones that want the user always show. */
+const VISIBLE_CHAT_COUNT = 5;
+
+function SidebarAgentRowsList({
+  environmentId,
+  snapshot,
+  activeThreadKey,
+  threads,
+  closeMobileSidebar,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: AgentsSnapshot;
+  readonly activeThreadKey: string | null;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly closeMobileSidebar: () => void;
+}) {
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {snapshot.agents.map((agent) => (
+        <SidebarAgentRow
+          key={agent.id}
+          environmentId={environmentId}
+          agent={agent}
+          hasItemForUser={agentHasItemForUser(snapshot, agent.id)}
+          canStartChats={agentsSupportChats(snapshot)}
+          activeThreadKey={activeThreadKey}
+          chats={agentChats(environmentId, agent, threads)}
+          closeMobileSidebar={closeMobileSidebar}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** An agent's Home Chat with its other chats under it. */
+function SidebarAgentRow({
+  environmentId,
+  agent,
+  hasItemForUser,
+  canStartChats,
+  activeThreadKey,
+  chats,
+  closeMobileSidebar,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly agent: AgentProfile;
+  readonly hasItemForUser: boolean;
+  readonly canStartChats: boolean;
+  readonly activeThreadKey: string | null;
+  readonly chats: AgentChats;
   readonly closeMobileSidebar: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const { permitted, start } = useStartAgentChat(environmentId);
+  const [showAll, setShowAll] = useState(false);
+  const threadRef = scopeThreadRef(environmentId, agent.threadId);
+  const isActive = activeThreadKey === scopedThreadKey(threadRef);
+  const canStart = canStartChats && permitted;
+
+  const isShown = (thread: EnvironmentThreadShell) =>
+    showAll ||
+    agentAttentionKind(thread) !== null ||
+    activeThreadKey === scopedThreadKey(scopeThreadRef(environmentId, thread.id));
+  const shown = [
+    ...chats.active.filter((thread, index) => index < VISIBLE_CHAT_COUNT || isShown(thread)),
+    ...chats.settled.filter(isShown),
+  ];
+  const hiddenCount = chats.active.length + chats.settled.length - shown.length;
 
   return (
-    <ul className="flex flex-col gap-0.5">
-      {agents.map((agent) => {
-        const threadRef = scopeThreadRef(environmentId, agent.threadId);
-        const threadKey = scopedThreadKey(threadRef);
-        const shell = threadByKey.get(threadKey);
-        const tone = agentStatusTone(shell);
-        const isActive = activeThreadKey === threadKey;
+    <li>
+      <div
+        className={cn(
+          "group/agent-row relative flex items-center rounded-md transition-colors",
+          isActive
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : "text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        <button
+          type="button"
+          data-sidebar-agent-id={agent.id}
+          onClick={() => {
+            closeMobileSidebar();
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(threadRef),
+            });
+          }}
+          className={cn(
+            "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1.5 ps-2 text-left text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            canStart ? "pe-13" : "pe-7",
+          )}
+        >
+          <AgentAvatar icon={agent.icon} size="xs" />
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{agent.name}</span>
+          <AgentStatusMark thread={chats.home} hasItemForUser={hasItemForUser} />
+        </button>
 
-        return (
-          <li
-            key={agent.id}
-            className={cn(
-              "group/agent-row relative flex items-center rounded-md transition-colors",
-              isActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-            )}
-          >
-            <button
+        <div className="absolute end-1 flex items-center opacity-0 transition-opacity group-focus-within/agent-row:opacity-100 group-hover/agent-row:opacity-100">
+          {canStart ? (
+            <Button
               type="button"
-              data-sidebar-agent-id={agent.id}
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`New chat with ${{ name: agent.name }}`}
+              title={gt`New chat with ${{ name: agent.name }}`}
               onClick={() => {
                 closeMobileSidebar();
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(threadRef),
-                });
+                void start(agent, "side");
               }}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1.5 ps-2 pe-7 text-left text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
-              <AgentAvatar icon={agent.icon} size="xs" />
-              <span className="min-w-0 flex-1 truncate text-xs font-medium">{agent.name}</span>
-              {tone === "working" ? (
-                <Spinner size="xs" className="shrink-0" />
-              ) : tone === "needs-you" ? (
-                <span
-                  aria-label={gt`Needs you`}
-                  className="size-2 shrink-0 rounded-full bg-warning"
+              <SquarePenIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Agent options for ${{ name: agent.name }}`}
                 />
-              ) : null}
-            </button>
-
-            <div className="absolute end-1 flex items-center opacity-0 transition-opacity group-focus-within/agent-row:opacity-100 group-hover/agent-row:opacity-100">
-              <Menu>
-                <MenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost"
-                      aria-label={gt`Agent options for ${{ name: agent.name }}`}
-                    />
-                  }
-                >
-                  <MoreHorizontalIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup align="end" side="bottom">
+              }
+            >
+              <MoreHorizontalIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end" side="bottom">
+              {canStart ? (
+                <>
                   <MenuItem
                     onClick={() => {
                       closeMobileSidebar();
-                      openAgentProfileDialog(environmentId, agent.id, "soul");
+                      void start(agent, "side");
                     }}
                   >
-                    <FileTextIcon />
-                    {gt`Edit ${{ file: SOUL_LABEL }}`}
+                    <SquarePenIcon />
+                    <T>New chat</T>
                   </MenuItem>
                   <MenuItem
                     onClick={() => {
                       closeMobileSidebar();
-                      openAgentProfileDialog(environmentId, agent.id, "memory");
+                      void start(agent, "home");
                     }}
                   >
-                    <NotebookPenIcon />
-                    {gt`Edit ${{ file: MEMORY_LABEL }}`}
+                    <RotateCcwIcon />
+                    <T>Start a fresh home chat</T>
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem
                     onClick={() => {
                       closeMobileSidebar();
-                      openAgentProfileDialog(environmentId, agent.id, "settings");
+                      openAgentProfileDialog(environmentId, agent.id, "items");
                     }}
                   >
-                    <Settings2Icon />
-                    <T>Settings & schedules</T>
+                    <ListChecksIcon />
+                    <T>Items</T>
                   </MenuItem>
-                </MenuPopup>
-              </Menu>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+                </>
+              ) : null}
+              <MenuItem
+                onClick={() => {
+                  closeMobileSidebar();
+                  openAgentProfileDialog(environmentId, agent.id, "soul");
+                }}
+              >
+                <FileTextIcon />
+                {gt`Edit ${{ file: SOUL_LABEL }}`}
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  closeMobileSidebar();
+                  openAgentProfileDialog(environmentId, agent.id, "memory");
+                }}
+              >
+                <NotebookPenIcon />
+                {gt`Edit ${{ file: MEMORY_LABEL }}`}
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() => {
+                  closeMobileSidebar();
+                  openAgentProfileDialog(environmentId, agent.id, "settings");
+                }}
+              >
+                <Settings2Icon />
+                <T>Settings & schedules</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+      </div>
+
+      {shown.length > 0 || hiddenCount > 0 ? (
+        <ul className="ms-4 flex flex-col gap-0.5 border-s border-sidebar-border/60 ps-1.5 pt-0.5">
+          {shown.map((thread) => (
+            <AgentChatRow
+              key={thread.id}
+              thread={thread}
+              isActive={
+                activeThreadKey === scopedThreadKey(scopeThreadRef(environmentId, thread.id))
+              }
+              closeMobileSidebar={closeMobileSidebar}
+            />
+          ))}
+          {hiddenCount > 0 || showAll ? (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAll((current) => !current)}
+                className="w-full cursor-pointer rounded-md px-2 py-1 text-left text-2xs text-sidebar-muted-foreground transition-colors hover:text-sidebar-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                {showAll ? gt`Show less` : gt`Show ${{ count: hiddenCount }} more`}
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** One chat in an agent's list, with the thread menu on right-click. */
+function AgentChatRow({
+  thread,
+  isActive,
+  closeMobileSidebar,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly isActive: boolean;
+  readonly closeMobileSidebar: () => void;
+}) {
+  const navigate = useNavigate();
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(thread.environmentId));
+  const { openMenu } = useThreadActionMenu({ threadRef, projectCwd: null, canShareWithGuest });
+  return (
+    <li>
+      <button
+        type="button"
+        data-sidebar-agent-chat={thread.id}
+        onClick={() => {
+          closeMobileSidebar();
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(threadRef),
+          });
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+        }}
+        className={cn(
+          "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          isActive
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : thread.settledOverride === "settled"
+              ? "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              : "text-sidebar-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+        <AgentStatusMark thread={thread} />
+      </button>
+    </li>
   );
 }
 
@@ -454,12 +789,12 @@ function SidebarAgentGroupsList({
 function SecondaryEnvironmentAgentsBlock({
   environmentId,
   activeThreadKey,
-  threadByKey,
+  threads,
   closeMobileSidebar,
 }: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadKey: string | null;
-  readonly threadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly closeMobileSidebar: () => void;
 }) {
   const gt = useGT();
@@ -471,10 +806,7 @@ function SecondaryEnvironmentAgentsBlock({
   );
 
   const loadError = snapshot.loadError ?? null;
-  const needsYouCount = snapshot.agents.reduce((count, agent) => {
-    const key = scopedThreadKey(scopeThreadRef(environmentId, agent.threadId));
-    return agentAttentionKind(threadByKey.get(key)) !== null ? count + 1 : count;
-  }, 0);
+  const needsYouCount = agentNeeds(environmentId, snapshot, threads).length;
 
   if (snapshot.agents.length === 0 && snapshot.groups.length === 0 && loadError === null) {
     return null;
@@ -562,9 +894,9 @@ function SecondaryEnvironmentAgentsBlock({
       {snapshot.agents.length > 0 ? (
         <SidebarAgentRowsList
           environmentId={environmentId}
-          agents={snapshot.agents}
+          snapshot={snapshot}
           activeThreadKey={activeThreadKey}
-          threadByKey={threadByKey}
+          threads={threads}
           closeMobileSidebar={closeMobileSidebar}
         />
       ) : null}

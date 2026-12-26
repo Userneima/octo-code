@@ -220,12 +220,17 @@ interface ShellTrimFacts {
   readonly nestedSubagentAncestorIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
+  readonly isOlderSettled: (row: ShellTrimRow) => boolean;
   readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
 const NEWEST_SETTLED_KEPT = 25;
 
-function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
+/** `untrimmedProjectIds` keep every settled thread and take no part in the cut or the counts. */
+function shellTrimFacts(
+  rows: ReadonlyArray<ShellTrimRow>,
+  untrimmedProjectIds: ReadonlySet<ProjectId> = new Set(),
+): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
@@ -238,7 +243,8 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     } else if (
       isListedThreadLineage(row.lineage) &&
       row.settledOverride === "settled" &&
-      row.settledAt !== null
+      row.settledAt !== null &&
+      !untrimmedProjectIds.has(row.projectId)
     ) {
       settledTimes.push(DateTime.toEpochMillis(row.settledAt));
     }
@@ -246,13 +252,14 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   settledTimes.sort((left, right) => right - left);
   // With fewer than 25, the oldest one is the cut, so nothing is older.
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+  const isOlderSettled = (row: ShellTrimRow) =>
+    olderSettledBeforeMs !== undefined &&
+    !untrimmedProjectIds.has(row.projectId) &&
+    isOlderSettledThreadShell(row, olderSettledBeforeMs);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
   for (const row of rows) {
-    if (
-      olderSettledBeforeMs !== undefined &&
-      isOlderSettledThreadShell(row, olderSettledBeforeMs)
-    ) {
+    if (isOlderSettled(row)) {
       counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
     }
     if (row.lineage.relationshipToParent === "subagent" && subagentParentIds.has(row.id)) {
@@ -265,6 +272,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     remoteTaskParentIds,
     nestedSubagentAncestorIds,
     olderSettledBeforeMs,
+    isOlderSettled,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
   };
 }
@@ -325,6 +333,7 @@ function omitOlderSettledShellsWith(
   facts: Pick<
     ShellTrimFacts,
     | "olderSettledBeforeMs"
+    | "isOlderSettled"
     | "olderSettledCounts"
     | "remoteTaskParentIds"
     | "nestedSubagentAncestorIds"
@@ -338,7 +347,7 @@ function omitOlderSettledShellsWith(
   const ancestorIds = hiddenChildAncestorIds(input.threads);
   const threads = input.threads.filter(
     (thread) =>
-      !isOlderSettledThreadShell(thread, beforeMs) ||
+      !facts.isOlderSettled(thread) ||
       thread.pinnedAt != null ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
@@ -377,11 +386,15 @@ export function omitOlderSettledShells(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly snapshotSequence: number;
   readonly now: DateTime.Utc;
+  readonly untrimmedProjectIds?: ReadonlySet<ProjectId>;
 }): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly olderSettled: OrchestrationV2OlderSettledThreads;
 } {
-  return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
+  return omitOlderSettledShellsWith(
+    input,
+    shellTrimFacts(input.threads, input.untrimmedProjectIds),
+  );
 }
 
 interface ShellSubscriberOptions {
@@ -411,9 +424,9 @@ function trimShellSnapshot(
  */
 function shellSubscriberThreadIds(
   index: ReadonlyArray<ActiveShellIndexEntry>,
+  facts: ShellTrimFacts,
   options: ShellSubscriberOptions,
 ): ReadonlyArray<ThreadId> {
-  const facts = shellTrimFacts(index);
   const keptSubagentIds = subagentChainIds(
     index,
     (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,
@@ -421,15 +434,13 @@ function shellSubscriberThreadIds(
   const ancestorIds = hiddenChildAncestorIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
-  const beforeMs = facts.olderSettledBeforeMs;
   return index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
       : !options.omitOlderSettled ||
-          beforeMs === undefined ||
-          !isOlderSettledThreadShell(entry, beforeMs) ||
+          !facts.isOlderSettled(entry) ||
           entry.pinnedAt != null ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||
@@ -454,6 +465,8 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
     readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E4>;
     readonly latestSequence: Effect.Effect<number, E5>;
+    /** Root of the project whose threads the agents section lists, which has no older pages. */
+    readonly agentsWorkspaceRoot: string;
     readonly options: ShellSubscriberOptions;
   }) {
     const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
@@ -461,12 +474,26 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       .withTransaction(
         Effect.gen(function* () {
           const index = trims ? yield* input.listShellIndex : null;
+          const projects = yield* input.listProjects;
+          const factsOf = (rows: ReadonlyArray<ShellTrimRow>) =>
+            shellTrimFacts(
+              rows,
+              new Set(
+                projects
+                  .filter((project) => project.workspaceRoot === input.agentsWorkspaceRoot)
+                  .map((project) => project.id),
+              ),
+            );
+          const indexFacts = index === null ? null : factsOf(index);
           return {
-            index,
+            factsOf,
+            indexFacts,
             decodeThreads: yield* input.readThreads(
-              index === null ? undefined : shellSubscriberThreadIds(index, input.options),
+              index === null || indexFacts === null
+                ? undefined
+                : shellSubscriberThreadIds(index, indexFacts, input.options),
             ),
-            projects: yield* input.listProjects,
+            projects,
             snapshotSequence: yield* input.latestSequence,
           };
         }),
@@ -477,7 +504,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       threads: yield* read.decodeThreads,
       snapshotSequence: read.snapshotSequence,
     });
-    const facts = shellTrimFacts(read.index ?? base.threads);
+    const facts = read.indexFacts ?? read.factsOf(base.threads);
     return {
       snapshot: trimShellSnapshot(base, facts, { ...input.options, now: yield* DateTime.now }),
       subagentThreadIds: facts.subagentThreadIds,

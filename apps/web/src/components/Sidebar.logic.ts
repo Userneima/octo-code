@@ -252,6 +252,8 @@ export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  fullActive?: { keys: readonly string[]; groups: readonly { threadKeys: readonly string[] }[] },
+  after?: boolean,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -274,6 +276,30 @@ export function resolveSidebarDropTarget(
         break;
     } else if (currentSection === "pinned") pinnedOrder.push(item.key);
     else activeOrder.push(item.key);
+  }
+  // Returning from a shelf: the rendered rows omit collapsed members and put
+  // interleaved members together. Insert beside the block's first underlying key.
+  if (fullActive && section === "active" && sectionAtSidebarSlot(items, activeIndex) !== "active") {
+    const { keys, groups } = fullActive;
+    const group = groups.find((item) => item.threadKeys.includes(overId));
+    const anchor = group
+      ? keys.findIndex((key) => group.threadKeys.includes(key))
+      : keys.indexOf(overId);
+    const over = items[overIndex];
+    const gap =
+      anchor >= 0
+        ? anchor + Number(after ?? activeIndex < overIndex)
+        : over?.kind === "marker" &&
+            (over.marker === "working-header" ||
+              over.marker === "snoozed-header" ||
+              over.marker === "settled-header")
+          ? keys.length
+          : 0;
+    return {
+      section,
+      pinnedOrder,
+      activeOrder: [...keys.slice(0, gap), activeKey, ...keys.slice(gap)],
+    };
   }
   return { section, pinnedOrder, activeOrder };
 }
@@ -362,7 +388,25 @@ export function resolveSidebarReorderableThreadKeys(input: {
   return draggableThreadKeys;
 }
 
+// A nested row may have a completely different stored position. Only sibling keys
+// bound the insertion interval, even though the preview shows the entire tree.
+export function sidebarSiblingOrder(
+  order: readonly string[],
+  activeKey: string,
+  parentByKey: ReadonlyMap<string, string> | undefined,
+) {
+  if (!parentByKey?.size) return order;
+  const keys = new Set(order);
+  const parentOf = (key: string) => {
+    const parent = parentByKey.get(key);
+    return parent && keys.has(parent) ? parent : null;
+  };
+  const parent = parentOf(activeKey);
+  return order.filter((key) => parentOf(key) === parent);
+}
+
 export function planSidebarThreadDrop(input: {
+  readonly parentByKey?: ReadonlyMap<string, string>;
   readonly activeKey: string;
   readonly activeSection: SidebarSection;
   readonly activePinned?: boolean;
@@ -396,8 +440,9 @@ export function planSidebarThreadDrop(input: {
     keysById: ReadonlyMap<string, string | null | undefined>,
   ) => {
     if (!writable.has(activeKey)) return null;
+    const siblings = sidebarSiblingOrder(order, activeKey, input.parentByKey);
     const assignments = planPinnedReorder({
-      orderedIds: order.filter((key) => writable.has(key) || keysById.get(key) != null),
+      orderedIds: siblings.filter((key) => writable.has(key) || keysById.get(key) != null),
       keysById,
       movedId: activeKey,
       writableIds: writable,
@@ -411,7 +456,7 @@ export function planSidebarThreadDrop(input: {
     const assignedIds = new Set(assignments.map(({ id }) => id));
     let hasFrozenKeylessBefore = false;
     let hasAssignedBefore = false;
-    for (const id of order) {
+    for (const id of siblings) {
       const isFrozenKeyless = !writable.has(id) && keysById.get(id) == null;
       const isAssigned = assignedIds.has(id);
       if (

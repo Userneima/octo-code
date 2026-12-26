@@ -53,8 +53,11 @@ export function buildHomeProjectScopes(
   },
   resolve: M = mFallback,
 ): ReadonlyArray<HomeProjectScope> {
+  // Agents have their own section, so their internal project is never a folder or a choice.
   const projects = input.projects.filter(
-    (project) => input.environmentId === null || project.environmentId === input.environmentId,
+    (project) =>
+      !project.isAgents &&
+      (input.environmentId === null || project.environmentId === input.environmentId),
   );
   return buildProjectGroups(
     {

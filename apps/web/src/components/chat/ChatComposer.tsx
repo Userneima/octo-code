@@ -269,6 +269,7 @@ import {
 } from "./composerSubmission";
 import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation";
 import { pendingDraftWork } from "./pendingDraftWork";
+import { isLoopbackHostname } from "../../environments/primary/target";
 import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
@@ -3231,7 +3232,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? (file: File) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)
       : null;
 
-  const findServerCopyOfDroppedFile = async (entry: LocalFilePathFallbackEntry) => {
+  const findServerCopyOfDroppedFile = async (
+    entry: Pick<LocalFilePathFallbackEntry, "name" | "sizeBytes" | "lastModifiedMs">,
+  ) => {
     const result = await locateDroppedFileOnServer({
       environmentId,
       input: {
@@ -3385,6 +3388,52 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!inserted && sameDraft) focusComposer();
     });
   };
+
+  const finishFileDrop = useStableCallback(
+    (files: File[], paths: (string | null)[], originTargetKey: string) => {
+      if (!composerMountedRef.current || attachmentTargetKeyRef.current !== originTargetKey) return;
+      const local = paths.filter((path): path is string => path !== null);
+      const inserted = local.length > 0 && commitLocalFileFallbackPaths(local, { originTargetKey });
+      const remaining = inserted ? files.filter((_, index) => paths[index] === null) : files;
+      if (remaining.length > 0) addComposerAttachmentsAndFocus(remaining);
+    },
+  );
+
+  const addDroppedFiles = useStableCallback((files: File[]) => {
+    if (
+      !activeThreadId ||
+      isRevertingCheckpointRef.current ||
+      needsReattachFileCount > 0 ||
+      resolveFolderTarget() !== "local" ||
+      !canUseLocalFileFallback()
+    ) {
+      addComposerAttachmentsAndFocus(files);
+      return;
+    }
+    const key = attachmentTargetKeyRef.current;
+    if (window.desktopBridge || !isLoopbackHostname(window.location.hostname)) {
+      finishFileDrop(
+        files,
+        files.map((file) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)),
+        key,
+      );
+      return;
+    }
+    pendingDraftWork.begin(key);
+    void Promise.all(
+      files.map((file) =>
+        file.lastModified > 0
+          ? findServerCopyOfDroppedFile({
+              name: file.name,
+              sizeBytes: file.size,
+              lastModifiedMs: file.lastModified,
+            }).catch(() => null)
+          : null,
+      ),
+    )
+      .then((paths) => finishFileDrop(files, paths, key))
+      .finally(() => pendingDraftWork.end(key));
+  });
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
@@ -3828,7 +3877,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);
       },
-      addDroppedFiles: addComposerAttachmentsAndFocus,
+      addDroppedFiles,
       attachFilesToThread: (threadRef, files, options) => {
         if (!composerBelongsToThread(threadRef)) return null;
         const draftKey = attachmentTargetKeyRef.current;
@@ -4095,6 +4144,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       fileStagingLimit,
       gt,
       addComposerFoldersStable,
+      addDroppedFiles,
       canInsertComposerText,
       foldPastedText,
       composerDraftTarget,

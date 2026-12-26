@@ -1,37 +1,67 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  AGENT_ITEM_STATUS_LABELS,
   agentAttentionKind,
+  agentChats,
+  agentHasItemForUser,
+  agentNeeds,
+  agentsSupportChats,
+  isUnusedAgentChat,
   parseGroupMentions,
   resolveDefaultAgentModelSelection,
   toggleMemberMention,
 } from "@t3tools/client-runtime/state/agents";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AGENT_ITEM_TITLE_MAX_LENGTH,
   AgentGroupPostId,
+  type AgentChatKind,
   type AgentGroup,
   type AgentGroupDelivery,
   type AgentId,
+  type AgentItem,
+  type AgentMemoryTidyUp,
   type AgentProfile,
   type AgentPresetId,
   type EnvironmentId,
   type ThreadId,
   type AgentFilesSnapshot,
+  type AgentIconId,
+  type ProjectIconColor,
+  isListedThreadLineage,
 } from "@t3tools/contracts";
+import { compareAgentItems, isAgentChat, isOpenAgentItem } from "@t3tools/shared/agentChats";
+import {
+  resolveProjectFolderDot,
+  type ProjectFolderDot,
+} from "@t3tools/client-runtime/state/thread-list";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
 import { describeSchedule } from "../settings/scheduledTaskPresentation";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Modal, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
+import { cn } from "../../lib/cn";
+import { projectIconColorClassNames } from "../../lib/projectIcon";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { uuidv4 } from "../../lib/uuid";
-import { useVisibleThreadShells, useEnvironmentServerConfig } from "../../state/entities";
+import {
+  useEnvironmentServerConfig,
+  useProjects,
+  useVisibleThreadShells,
+} from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment as server } from "../../state/server";
 import { threadEnvironment, environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { FOLDER_DOT_CLASS_NAME } from "../threads/thread-list-v2-row-appearance";
 import type { OpenThread } from "./HostPressurePill";
 
 function Action({
@@ -78,15 +108,18 @@ function Field({
   label,
   multi = false,
   disabled = false,
+  maxLength,
 }: {
   value: string;
   set: (s: string) => void;
   label: string;
   multi?: boolean;
   disabled?: boolean;
+  maxLength?: number;
 }) {
   return (
     <TextInput
+      maxLength={maxLength}
       accessibilityLabel={label}
       placeholder={label}
       value={value}
@@ -127,43 +160,392 @@ type Page =
   | { kind: "home" | "tools" | "create" | "newGroup" }
   | { kind: "profile"; id: AgentId }
   | { kind: "room"; id: AgentGroup["id"] };
-export function AgentShelf({
+const ICONS: Record<
+  AgentIconId,
+  { readonly symbol: AppSymbolName; readonly color: ProjectIconColor }
+> = {
+  bot: { symbol: "robot", color: "blue" },
+  compass: { symbol: "safari", color: "sky" },
+  "code-2": { symbol: "chevron.left.forwardslash.chevron.right", color: "violet" },
+  wrench: { symbol: "wrench.and.screwdriver", color: "amber" },
+  "book-open": { symbol: "book", color: "emerald" },
+  "calendar-check": { symbol: "calendar", color: "rose" },
+  brain: { symbol: "brain", color: "cyan" },
+  terminal: { symbol: "terminal", color: "fuchsia" },
+};
+
+/** How many of an agent's chats show before "Show more"; ones that want the user always show. */
+const VISIBLE_CHAT_COUNT = 3;
+const LEFTOVER_CHAT = { symbol: "text.bubble", color: "gray" } as const;
+
+function ShelfRow(props: {
+  name: string;
+  symbol: AppSymbolName;
+  color: ProjectIconColor;
+  dot?: ProjectFolderDot | null;
+  detail?: string | undefined;
+  selected?: boolean;
+  sidebar: boolean;
+  /** One of an agent's other chats: indented, without an icon. */
+  nested?: boolean;
+  onPress: () => void;
+  onLongPress?: (() => void) | undefined;
+  /** Adds a compose button at the end of the row. */
+  onCompose?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const color = projectIconColorClassNames(props.color);
+  const muted = props.sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const status =
+    props.dot === "attention"
+      ? gt`Needs you`
+      : props.dot === "failed"
+        ? gt`Failed`
+        : props.dot === "unread"
+          ? gt`Done`
+          : props.dot === "working"
+            ? gt`Working`
+            : props.detail;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[props.name, status].filter(Boolean).join(", ")}
+      accessibilityState={{ selected: props.selected === true }}
+      onPress={props.onPress}
+      onLongPress={props.onLongPress}
+      className={cn(
+        "flex-row items-center gap-3 rounded-xl active:opacity-60",
+        props.nested ? "min-h-10" : "min-h-12",
+        props.sidebar ? "mx-1 px-2" : "mx-3 px-2",
+        props.nested && "pl-13",
+        props.selected && "bg-subtle",
+      )}
+    >
+      {props.nested ? null : (
+        <View className={cn("size-8 items-center justify-center rounded-lg", color.background)}>
+          <SymbolView
+            name={props.symbol}
+            size={17}
+            tintColorClassName={color.tint}
+            type="monochrome"
+          />
+        </View>
+      )}
+      <Text
+        numberOfLines={1}
+        className={cn(
+          "min-w-0 flex-1",
+          props.nested ? "text-sm" : "font-t3-medium text-base",
+          props.sidebar ? "text-drawer-foreground" : "text-foreground",
+        )}
+      >
+        {props.name}
+      </Text>
+      {status ? <Text className={cn("shrink-0 text-xs", muted)}>{status}</Text> : null}
+      {props.dot ? (
+        <View className={cn("size-2 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
+      ) : null}
+      {props.onCompose ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`New chat with ${{ name: props.name }}`}
+          onPress={props.onCompose}
+          className="-mr-1 size-10 items-center justify-center active:opacity-60"
+        >
+          <SymbolView
+            name="square.and.pencil"
+            size={16}
+            tintColorClassName={
+              props.sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+            }
+            type="monochrome"
+          />
+        </Pressable>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** The agents above the thread list. A disconnected environment keeps its saved agent chats. */
+export function AgentShelves({
+  environments,
+  connectedEnvironmentIds,
+  selectedEnvironmentId,
+  ...shelf
+}: {
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>;
+  connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  selectedEnvironmentId: EnvironmentId | null;
+  pane: "screen" | "sidebar";
+  selectedThreadKey: string | null;
+  onOpenThread: OpenThread;
+}) {
+  const projects = useProjects();
+  const shown = environments.filter(
+    ({ environmentId }) =>
+      (selectedEnvironmentId === null || environmentId === selectedEnvironmentId) &&
+      (connectedEnvironmentIds.includes(environmentId) ||
+        projects.some((p) => p.isAgents && p.environmentId === environmentId)),
+  );
+  return shown.map((env) => (
+    <AgentShelf
+      key={env.environmentId}
+      environmentId={env.environmentId}
+      label={shown.length > 1 ? env.label : ""}
+      {...shelf}
+    />
+  ));
+}
+
+/** One environment's agents: tap one to open its chat. */
+function AgentShelf({
   environmentId,
   label,
+  pane,
+  selectedThreadKey,
   onOpenThread,
 }: {
   environmentId: EnvironmentId;
   label: string;
+  pane: "screen" | "sidebar";
+  selectedThreadKey: string | null;
   onOpenThread: OpenThread;
 }) {
   const gt = useGT();
   const [page, set] = useState<Page | null>(null);
-  const query = useEnvironmentQuery(
-    page && page.kind !== "tools" ? server.agentsLive({ environmentId, input: {} }) : null,
-  );
+  const [collapsed, setCollapsed] = useState(false);
+  const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<AgentId>>(new Set());
+  const canStartChat = useAtomValue(server.startAgentChat.permissionAtom(environmentId));
+  const startAgentChat = useAtomCommand(server.startAgentChat, { reportFailure: false });
+  const starting = useRef(false);
+  const query = useEnvironmentQuery(server.agentsLive({ environmentId, input: {} }));
   const threads = useVisibleThreadShells();
+  const projects = useProjects();
   const agents = query.data?.agents ?? [];
   const groups = query.data?.groups ?? [];
   const profile = page?.kind === "profile" ? agents.find((a) => a.id === page.id) : undefined;
   const room = page?.kind === "room" ? groups.find((g) => g.id === page.id) : undefined;
-  const pending = agents.flatMap((agent) => {
-    const kind = agentAttentionKind(
-      threads.find((t) => t.environmentId === environmentId && t.id === agent.threadId),
-    );
-    return kind ? [{ agent, kind }] : [];
-  });
+  const pending = query.data ? agentNeeds(environmentId, query.data, threads) : [];
+  const supportsChats = query.data !== null && agentsSupportChats(query.data);
+  const agentsProject = projects.find((p) => p.environmentId === environmentId && p.isAgents);
+  // The thread list leaves out every thread in the agents' project, so any the registry does not
+  // name are listed here: all of them while it is offline or unreadable, and otherwise the chat a
+  // removed agent left behind.
+  const known = query.data && !query.data.loadError;
+  const leftovers = threads.filter(
+    (t) =>
+      t.environmentId === environmentId &&
+      t.projectId === agentsProject?.id &&
+      t.archivedAt === null &&
+      isListedThreadLineage(t.lineage) &&
+      !agents.some((agent) => isAgentChat(agent, t)),
+  );
+  const rows = agents.map((agent) => ({ agent, chats: agentChats(environmentId, agent, threads) }));
+  // Folder dots do not count a plan waiting for approval; an agent's row has to.
+  const dotOf = (shells: ReadonlyArray<EnvironmentThreadShell>) =>
+    shells.some((t) => agentAttentionKind(t) === "plan")
+      ? "attention"
+      : resolveProjectFolderDot(shells);
+  const homeDotOf = (agentId: AgentId, home: EnvironmentThreadShell | undefined) =>
+    query.data && agentHasItemForUser(query.data, agentId)
+      ? "attention"
+      : dotOf(home ? [home] : []);
+  /** As on web, only where nothing more pressing shows. */
+  const waitingOf = (thread: EnvironmentThreadShell | undefined) =>
+    thread && resolveThreadListRowStatus(thread) === "waiting"
+      ? gt({ context: "thread status" })`Waiting`
+      : undefined;
+  const isSelected = (threadId: ThreadId) =>
+    selectedThreadKey === scopedThreadKey(environmentId, threadId);
+  const collapsedDot = !collapsed
+    ? null
+    : pending.length > 0
+      ? "attention"
+      : dotOf([
+          ...rows.flatMap(({ chats }) => [
+            ...(chats.home ? [chats.home] : []),
+            ...chats.active,
+            ...chats.settled,
+          ]),
+          ...leftovers,
+        ]);
   const back = () => set({ kind: "home" });
   const open = (threadId: ThreadId) => {
     set(null);
     onOpenThread({ environmentId, threadId });
   };
+  const startChat = async (agent: AgentProfile, kind: AgentChatKind) => {
+    const unused =
+      kind === "side"
+        ? agentChats(environmentId, agent, threads).active.find(isUnusedAgentChat)
+        : undefined;
+    if (unused) return open(unused.id);
+    if (starting.current) return;
+    starting.current = true;
+    const result = await startAgentChat({ environmentId, input: { agentId: agent.id, kind } });
+    starting.current = false;
+    if (result._tag === "Success") return open(result.value.threadId);
+    const error = squashAtomCommandFailure(result);
+    Alert.alert(
+      gt`Could not open a new chat`,
+      error instanceof Error ? error.message : gt`Request failed`,
+    );
+  };
   const ctx = { environmentId, back, open };
+  const sidebar = pane === "sidebar";
+  const muted = sidebar ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const mutedTint = sidebar ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
+  const pages: Record<string, Page> = {
+    create: { kind: "create" },
+    group: { kind: "newGroup" },
+    manage: { kind: "home" },
+    tools: { kind: "tools" },
+  };
   return (
-    <View className="px-3">
-      <View className="flex-row items-center justify-between">
-        <Action label={[label, gt`Agents`].filter(Boolean).join(" · ")} onPress={back} />
-        <Action label="MCP" onPress={() => set({ kind: "tools" })} />
+    <View className="pb-2">
+      <View className={cn("flex-row items-center", sidebar ? "pl-3 pr-1" : "pl-5 pr-3")}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !collapsed }}
+          onPress={() => setCollapsed(!collapsed)}
+          className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-60"
+        >
+          <Text numberOfLines={1} className={cn("shrink font-t3-medium text-sm", muted)}>
+            {[gt`Agents`, label].filter(Boolean).join(" · ")}
+          </Text>
+          <SymbolView
+            name="chevron.down"
+            size={11}
+            tintColorClassName={mutedTint}
+            type="monochrome"
+            style={{ transform: [{ rotate: collapsed ? "-90deg" : "0deg" }] }}
+          />
+          {collapsedDot ? (
+            <View className={cn("size-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[collapsedDot])} />
+          ) : null}
+        </Pressable>
+        <Menu
+          accessibilityRole="button"
+          accessibilityLabel={gt`Manage agents`}
+          actions={[
+            { id: "create", title: gt`New agent`, image: "plus" },
+            {
+              id: "group",
+              title: gt`New group`,
+              image: "person.2",
+              attributes: { disabled: !agents.length },
+            },
+            { id: "manage", title: gt`Manage agents`, image: "gearshape" },
+            { id: "tools", title: "MCP", image: "cable.connector" },
+          ]}
+          onPressAction={({ nativeEvent }) => set(pages[nativeEvent.event] ?? null)}
+        >
+          <View className="size-10 items-center justify-center">
+            <SymbolView
+              name="ellipsis"
+              size={16}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+            />
+          </View>
+        </Menu>
       </View>
+      {collapsed ? null : (
+        <>
+          {rows.map(({ agent, chats }) => {
+            const showAll = expandedAgents.has(agent.id);
+            const isShown = (thread: EnvironmentThreadShell) =>
+              showAll || agentAttentionKind(thread) !== null || isSelected(thread.id);
+            const shown = [
+              ...chats.active.filter((t, index) => index < VISIBLE_CHAT_COUNT || isShown(t)),
+              ...chats.settled.filter(isShown),
+            ];
+            const hiddenCount = chats.active.length + chats.settled.length - shown.length;
+            return (
+              <View key={agent.id}>
+                <ShelfRow
+                  name={agent.name}
+                  {...ICONS[agent.icon]}
+                  dot={homeDotOf(agent.id, chats.home)}
+                  detail={waitingOf(chats.home)}
+                  selected={isSelected(agent.threadId)}
+                  sidebar={sidebar}
+                  onPress={() => open(agent.threadId)}
+                  onLongPress={() => set({ kind: "profile", id: agent.id })}
+                  onCompose={
+                    supportsChats && canStartChat ? () => void startChat(agent, "side") : undefined
+                  }
+                />
+                {shown.map((thread) => (
+                  <ShelfRow
+                    key={thread.id}
+                    nested
+                    name={thread.title}
+                    {...LEFTOVER_CHAT}
+                    dot={dotOf([thread])}
+                    detail={waitingOf(thread)}
+                    selected={isSelected(thread.id)}
+                    sidebar={sidebar}
+                    onPress={() => open(thread.id)}
+                  />
+                ))}
+                {hiddenCount > 0 || showAll ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      setExpandedAgents((current) => {
+                        const next = new Set(current);
+                        if (!next.delete(agent.id)) next.add(agent.id);
+                        return next;
+                      })
+                    }
+                    className={cn(
+                      "min-h-10 justify-center pl-13 active:opacity-60",
+                      sidebar ? "mx-1" : "mx-3",
+                    )}
+                  >
+                    <Text className={cn("text-xs", muted)}>
+                      {showAll ? gt`Show less` : gt`Show ${{ count: hiddenCount }} more`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
+          {leftovers.map((thread) => (
+            <ShelfRow
+              key={thread.id}
+              name={thread.title}
+              {...(known ? LEFTOVER_CHAT : ICONS.bot)}
+              dot={dotOf([thread])}
+              detail={waitingOf(thread)}
+              selected={isSelected(thread.id)}
+              sidebar={sidebar}
+              onPress={() => open(thread.id)}
+            />
+          ))}
+          {groups.map((group) => (
+            <ShelfRow
+              key={group.id}
+              name={group.name}
+              symbol="person.2"
+              color="gray"
+              detail={String(group.memberIds.length)}
+              sidebar={sidebar}
+              onPress={() => set({ kind: "room", id: group.id })}
+            />
+          ))}
+          {query.data && !query.data.loadError && rows.length + leftovers.length === 0 ? (
+            <ShelfRow
+              name={gt`New agent`}
+              symbol="plus"
+              color="gray"
+              sidebar={sidebar}
+              onPress={() => set({ kind: "create" })}
+            />
+          ) : null}
+        </>
+      )}
       {page ? (
         <Modal animationType="slide" onRequestClose={() => set(null)}>
           <SafeAreaProvider style={{ flex: 1 }}>
@@ -203,22 +585,34 @@ export function AgentShelf({
                         <Text className="font-t3-semibold">
                           {gt`Needs you`} · {pending.length}
                         </Text>
-                        {pending.map(({ agent, kind }) => (
-                          <Action
-                            key={agent.id}
-                            label={
-                              agent.name +
-                              " · " +
-                              {
-                                approval: gt`Approval needed`,
-                                question: gt`Question waiting`,
-                                plan: gt`Plan ready`,
-                                error: gt`Failed`,
-                              }[kind]
-                            }
-                            onPress={() => open(agent.threadId)}
-                          />
-                        ))}
+                        {pending.map((need) =>
+                          need.type === "item" ? (
+                            <Action
+                              key={need.agent.id + ":" + need.item.number}
+                              label={[need.agent.name, need.item.title, need.item.note]
+                                .filter(Boolean)
+                                .join(" · ")}
+                              onPress={() => open(need.threadId)}
+                            />
+                          ) : (
+                            <Action
+                              key={need.thread.id}
+                              label={
+                                (need.thread.id === need.agent.threadId
+                                  ? need.agent.name
+                                  : need.agent.name + " · " + need.thread.title) +
+                                " · " +
+                                {
+                                  approval: gt`Approval needed`,
+                                  question: gt`Question waiting`,
+                                  plan: gt`Plan ready`,
+                                  error: gt`Failed`,
+                                }[need.kind]
+                              }
+                              onPress={() => open(need.thread.id)}
+                            />
+                          ),
+                        )}
                         <View className="flex-row flex-wrap">
                           <Action label={gt`New agent`} onPress={() => set({ kind: "create" })} />
                           <Action
@@ -252,7 +646,28 @@ export function AgentShelf({
                     ) : page.kind === "create" ? (
                       <Create {...ctx} />
                     ) : profile ? (
-                      <Profile {...ctx} agent={profile} />
+                      <Profile
+                        {...ctx}
+                        agent={profile}
+                        chatIds={
+                          new Set([
+                            profile.threadId,
+                            ...threads
+                              .filter(
+                                (t) => t.environmentId === environmentId && isAgentChat(profile, t),
+                              )
+                              .map((t) => t.id),
+                          ])
+                        }
+                        items={(query.data.items ?? []).filter((i) => i.agentId === profile.id)}
+                        tidyUp={query.data.tidyUps?.find((t) => t.agentId === profile.id)}
+                        supportsChats={supportsChats}
+                        startChat={
+                          supportsChats && canStartChat
+                            ? (kind) => void startChat(profile, kind)
+                            : undefined
+                        }
+                      />
                     ) : room ? (
                       <Room {...ctx} agents={agents} group={room} />
                     ) : page.kind === "newGroup" ? (
@@ -383,16 +798,17 @@ function Create({ environmentId, open }: Context) {
 
 function BoundTasks({
   environmentId,
-  threadId,
+  chatIds,
 }: {
   environmentId: EnvironmentId;
-  threadId: ThreadId;
+  chatIds: ReadonlySet<ThreadId>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const query = useEnvironmentQuery(server.scheduledTasksLive({ environmentId, input: {} }));
-  const tasks = query.data?.tasks.filter((task) => task.threadId === threadId) ?? [];
+  const tasks =
+    query.data?.tasks.filter((task) => task.threadId !== null && chatIds.has(task.threadId)) ?? [];
   return (
     <View className="gap-2 border-t border-border py-3">
       <Text className="font-t3-semibold">{gt`Scheduled tasks`}</Text>
@@ -423,7 +839,233 @@ function BoundTasks({
   );
 }
 
-function Profile({ environmentId, agent, back }: Context & { agent: AgentProfile }) {
+/** What the agent owes the user. The agent keeps these up to date; the user can add and close them. */
+function Items({
+  environmentId,
+  agent,
+  chatIds,
+  items,
+  open,
+}: Pick<Context, "environmentId" | "open"> & {
+  agent: AgentProfile;
+  chatIds: ReadonlySet<ThreadId>;
+  items: ReadonlyArray<AgentItem>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const save = useAtomCommand(server.saveAgentItem, { reportFailure: false });
+  const canSave = useAtomValue(server.saveAgentItem.permissionAtom(environmentId));
+  const op = useOperation();
+  const [title, setTitle] = useState("");
+  const close = (number: number, status: "done" | "canceled" | "planned") =>
+    void op.run(
+      () => save({ environmentId, input: { agentId: agent.id, number, status } }),
+      () => {},
+    );
+  return (
+    <View className="gap-2 border-t border-border py-3">
+      <Text className="font-t3-semibold">{gt`Items`}</Text>
+      {canSave ? (
+        <>
+          <Field
+            label={gt`Add something for this agent to follow`}
+            value={title}
+            set={setTitle}
+            maxLength={AGENT_ITEM_TITLE_MAX_LENGTH}
+          />
+          <View className="-ml-2 flex-row">
+            <Action
+              label={gt`Add`}
+              disabled={op.busy || !title.trim()}
+              onPress={() =>
+                void op.run(
+                  () => save({ environmentId, input: { agentId: agent.id, title: title.trim() } }),
+                  () => setTitle(""),
+                )
+              }
+            />
+          </View>
+        </>
+      ) : null}
+      {items.length === 0 ? (
+        <Text className="text-foreground-muted">{gt`Nothing to follow yet.`}</Text>
+      ) : null}
+      {[...items].sort(compareAgentItems).map((item) => {
+        // The chat it came from may be archived by now.
+        const threadId =
+          item.threadId === null || chatIds.has(item.threadId) ? item.threadId : agent.threadId;
+        return (
+          <View key={item.number} className="gap-1">
+            <Text className={isOpenAgentItem(item) ? "" : "text-foreground-muted"}>
+              {item.title}
+            </Text>
+            <Text className="text-sm text-foreground-muted">
+              {[m(AGENT_ITEM_STATUS_LABELS[item.status]), item.note].filter(Boolean).join(" · ")}
+            </Text>
+            {isOpenAgentItem(item) && item.description ? (
+              <Text className="text-sm text-foreground-muted">{item.description}</Text>
+            ) : null}
+            {isOpenAgentItem(item) && item.doneMeans ? (
+              <Text className="text-sm text-foreground-muted">
+                {gt`Done when: ${{ condition: item.doneMeans }}`}
+              </Text>
+            ) : null}
+            <View className="-ml-2 flex-row flex-wrap">
+              {threadId ? <Action label={gt`Open chat`} onPress={() => open(threadId)} /> : null}
+              {!canSave ? null : isOpenAgentItem(item) ? (
+                <>
+                  <Action
+                    label={gt`Mark done`}
+                    disabled={op.busy}
+                    onPress={() => close(item.number, "done")}
+                  />
+                  <Action
+                    label={gt`Drop it`}
+                    disabled={op.busy}
+                    onPress={() => close(item.number, "canceled")}
+                  />
+                </>
+              ) : (
+                <Action
+                  label={gt`Reopen`}
+                  disabled={op.busy}
+                  onPress={() => close(item.number, "planned")}
+                />
+              )}
+            </View>
+          </View>
+        );
+      })}
+      {op.notice}
+    </View>
+  );
+}
+
+function MemoryTidyUp({
+  environmentId,
+  agent,
+  tidyUp,
+}: {
+  environmentId: EnvironmentId;
+  agent: AgentProfile;
+  tidyUp: AgentMemoryTidyUp | undefined;
+}) {
+  const gt = useGT();
+  const last = tidyUp?.last ?? null;
+  const failure = tidyUp?.failure ?? null;
+  const update = useAtomCommand(server.updateAgent, { reportFailure: false });
+  const tidy = useAtomCommand(server.tidyAgentMemory, { reportFailure: false });
+  const canUpdate = useAtomValue(server.updateAgent.permissionAtom(environmentId));
+  const canTidy = useAtomValue(server.tidyAgentMemory.permissionAtom(environmentId));
+  const op = useOperation();
+  const [nothing, setNothing] = useState(false);
+  const readFiles = useAtomCommand(server.readAgentFiles, { reportFailure: false });
+  const canRead = useAtomValue(server.readAgentFiles.permissionAtom(environmentId));
+  const [lines, setLines] = useState<AgentFilesSnapshot["tidied"]>(null);
+  const agentId = agent.id;
+  const run = (action: "run" | "undo") => {
+    setNothing(false);
+    void op.run(
+      () => tidy({ environmentId, input: { agentId, action } }),
+      (result) => setNothing(action === "run" && result.changedLines === 0),
+    );
+  };
+  const schedules = [
+    ["nightly", gt`Nightly`],
+    ["weekly", gt`Weekly`],
+    ["off", gt({ context: "setting" })`Off`],
+  ] as const;
+  return (
+    <View className="gap-2 border-t border-border py-3">
+      <Text className="font-t3-semibold">{gt`Memory tidy-up`}</Text>
+      <Text className="text-sm text-foreground-muted">{gt`Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.`}</Text>
+      <View className="-ml-2 flex-row flex-wrap">
+        {schedules.map(([value, label]) => (
+          <Action
+            key={value}
+            label={label}
+            selected={(agent.memoryTidyUp ?? "nightly") === value}
+            disabled={!canUpdate || op.busy}
+            onPress={() =>
+              void op.run(
+                () => update({ environmentId, input: { agentId, memoryTidyUp: value } }),
+                () => {},
+              )
+            }
+          />
+        ))}
+      </View>
+      {failure ? (
+        <Text className="text-sm text-danger-foreground">
+          {failure.turnedOff
+            ? gt`Turned off after repeated failures: ${{ error: failure.message }}`
+            : gt`The last overnight tidy-up failed: ${{ error: failure.message }}`}
+        </Text>
+      ) : null}
+      {last && last.movedLines > 0 ? (
+        <>
+          <Text className="text-sm">
+            {[
+              gt`Last tidy-up: ${{ time: new Date(last.finishedAt).toLocaleString() }}`,
+              last.undone ? gt`Undone` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+          {lines?.id === last.id ? (
+            <Text className="text-sm text-foreground-muted">{lines.lines.join("\n")}</Text>
+          ) : canRead ? (
+            <View className="-ml-2 flex-row">
+              <Action
+                label={gt`Show moved lines` + ` · ${last.movedLines}`}
+                disabled={op.busy}
+                onPress={() =>
+                  void op.run(
+                    () => readFiles({ environmentId, input: { agentId } }),
+                    (files) => setLines(files.tidied),
+                  )
+                }
+              />
+            </View>
+          ) : null}
+        </>
+      ) : null}
+      <View className="-ml-2 flex-row flex-wrap">
+        <Action label={gt`Tidy now`} disabled={!canTidy || op.busy} onPress={() => run("run")} />
+        {last && last.movedLines > 0 && !last.undone ? (
+          <Action
+            label={gt`Undo last tidy-up`}
+            disabled={!canTidy || op.busy}
+            onPress={() => run("undo")}
+          />
+        ) : null}
+      </View>
+      {nothing ? (
+        <Text className="text-foreground-muted">{gt`Nothing to tidy right now.`}</Text>
+      ) : null}
+      {op.notice}
+    </View>
+  );
+}
+
+function Profile({
+  environmentId,
+  agent,
+  back,
+  open,
+  chatIds,
+  items,
+  tidyUp,
+  supportsChats,
+  startChat,
+}: Context & {
+  agent: AgentProfile;
+  chatIds: ReadonlySet<ThreadId>;
+  items: ReadonlyArray<AgentItem>;
+  tidyUp: AgentMemoryTidyUp | undefined;
+  supportsChats: boolean;
+  startChat: ((kind: AgentChatKind) => void) | undefined;
+}) {
   const gt = useGT();
   const agentId = agent.id;
   const remove = useAtomCommand(server.deleteAgent, { reportFailure: false });
@@ -500,13 +1142,35 @@ function Profile({ environmentId, agent, back }: Context & { agent: AgentProfile
           <Action label={gt`Cancel`} onPress={() => setDoc(null)} />
         </>
       ) : null}
-      <BoundTasks environmentId={environmentId} threadId={agent.threadId} />
+      {doc ? null : (
+        <>
+          {startChat ? (
+            <View className="-ml-2 flex-row flex-wrap border-t border-border">
+              <Action label={gt`New chat`} onPress={() => startChat("side")} />
+              <Action label={gt`Start a fresh home chat`} onPress={() => startChat("home")} />
+            </View>
+          ) : null}
+          {supportsChats ? (
+            <>
+              <Items
+                environmentId={environmentId}
+                agent={agent}
+                chatIds={chatIds}
+                items={items}
+                open={open}
+              />
+              <MemoryTidyUp environmentId={environmentId} agent={agent} tidyUp={tidyUp} />
+            </>
+          ) : null}
+        </>
+      )}
+      <BoundTasks environmentId={environmentId} chatIds={chatIds} />
       {canRemove && !doc ? (
         confirming ? (
           <View className="gap-2 border-t border-border py-2">
             <Text>{gt`Remove ${{ name: agent.name }} from the agent list and its groups?`}</Text>
             <Action
-              label={gt`Archive home chat`}
+              label={supportsChats ? gt`Archive all of its chats` : gt`Archive home chat`}
               selected={archive}
               disabled={op.busy || (canWrite && erase)}
               onPress={() => setArchive(!archive)}

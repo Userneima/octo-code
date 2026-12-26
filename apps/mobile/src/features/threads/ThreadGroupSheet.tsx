@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { namedThreadGroupForKey } from "@t3tools/shared/threadGrouping";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -16,9 +17,11 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadShell, useVisibleThreadShells } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 
 type GroupTarget = {
   readonly environmentId: EnvironmentId;
@@ -34,6 +37,7 @@ export function ThreadGroupSheet({ route }: StaticScreenProps<GroupTarget>) {
   const insets = useSafeAreaInsets();
   const thread = useThreadShell({ environmentId, threadId });
   const shells = useVisibleThreadShells();
+  const { threadGroups } = useThreadListV2ShelfPreferences();
   const setParent = useAtomCommand(threadEnvironment.setLineageParent, { reportFailure: false });
   const [pending, setPending] = useState<ThreadId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +75,8 @@ export function ThreadGroupSheet({ route }: StaticScreenProps<GroupTarget>) {
         shell.id !== threadId &&
         shell.id !== currentParentId &&
         isListedThreadLineage(shell.lineage) &&
+        // A named group lists its members flat, so nothing nests under one.
+        !namedThreadGroupForKey(threadGroups, scopedThreadKey(environmentId, shell.id)) &&
         !isBelowThread(shell.id),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));

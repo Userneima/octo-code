@@ -88,6 +88,9 @@ import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+import * as AgentHandlers from "./toolkits/agent/handlers.ts";
+import { AgentToolkit } from "./toolkits/agent/tools.ts";
+import * as AgentService from "../agents/AgentService.ts";
 import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
@@ -346,6 +349,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const agents = yield* Effect.serviceOption(AgentService.AgentService);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -386,6 +390,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             ),
             Effect.orElseSucceed(() => undefined),
           ),
+  });
+  // An agent's chat is one from its launch, and every request of an ordinary thread asks.
+  const isAgentThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.minutes(1),
+    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+      Option.isNone(agents)
+        ? Effect.succeed(false)
+        : agents.value.agentOfThread(threadId).pipe(Effect.map(Option.isSome)),
   });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -442,6 +455,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      ...(limited.thread === undefined
+        ? {}
+        : { agentChat: yield* Cache.get(isAgentThread, limited.thread.threadId) }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1080,6 +1096,7 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
  * steer it, or move context into it. Their events name the receiving agent too.
  */
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
+  "agent_start_chat",
   "delegate_task",
   "create_threads",
   "t3_thread_launch",
@@ -1618,6 +1635,8 @@ export const layerPullRequestsToolkit = toolkitRegistration(
   PullRequestsHandlers.layer,
 ).pipe(Layer.provide(PullRequestWatchService.layer));
 
+const layerAgentToolkit = toolkitRegistration(AgentToolkit, AgentHandlers.layer);
+
 const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
@@ -1679,6 +1698,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
+  layerAgentToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,

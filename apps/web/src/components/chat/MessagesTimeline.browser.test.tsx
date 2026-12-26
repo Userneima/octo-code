@@ -1806,24 +1806,36 @@ describe("MessagesTimeline thread find", () => {
       );
     const onLoadEarlier = vi.fn();
     const props = baseProps();
-    const timeline = (entries: ReturnType<typeof reply>[], loading = false) => (
+    const timeline = (
+      entries: ReturnType<typeof reply>[],
+      loading = false,
+      liveFollowEnabled = false,
+    ) => (
       <div style={{ height: 480, width: 720 }}>
         <MessagesTimeline
           {...props}
           routeThreadKey="environment-local:thread-rest-top"
           timelineEntries={entries}
+          liveFollowEnabled={liveFollowEnabled}
           historyControls={{ hasMoreHistory: true, loading, error: null, onLoadEarlier }}
         />
       </div>
     );
     const page = Array.from({ length: 16 }, (_, index) => reply(index + 10));
-    await using screen = await renderElement(timeline(page));
+    await using screen = await renderElement(timeline(page, false, true));
     const scroller = await vi.waitFor(() => {
       const node = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll");
       expect(node).not.toBeNull();
       expect(node!.scrollTop).toBeGreaterThan(200);
       return node!;
     });
+    // A tall new message or reply also leaves the end below the view while it is followed.
+    await act(() => {
+      scroller.scrollTop -= 400;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await screen.rerender(timeline(page));
     await act(() => {
       scroller.scrollTop = 0;
       scroller.dispatchEvent(new Event("scroll"));
@@ -1840,6 +1852,91 @@ describe("MessagesTimeline thread find", () => {
       await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(loaded + 1));
     }
   });
+  it("sending returns to the end from earlier turns and stays there as a page lands", async () => {
+    setup();
+    const turns = (from: number, count: number) =>
+      Array.from({ length: count }, (_, index) => [
+        message(`Question ${from + index}`, {}, `send-user-${from + index}`),
+        message("body line\n\n".repeat(8), { role: "assistant" }, `send-reply-${from + index}`),
+      ]).flat();
+    const onLoadEarlier = vi.fn();
+    const sentId = MessageId.make("send-new");
+    let send = () => {};
+    const routeThreadKey = `environment-local:thread-send-${Math.random().toString(36).slice(2)}`;
+    function SendTimeline({
+      entries,
+      isWorking = false,
+    }: {
+      entries: Entry[];
+      isWorking?: boolean;
+    }) {
+      const [staticProps] = useState(baseProps);
+      const listRef = useRef<LegendListRef | null>(null);
+      const [anchor, setTimelineAnchor] = useState<{
+        readonly threadKey: string | null;
+        readonly messageId: MessageId | null;
+      }>({ threadKey: routeThreadKey, messageId: null });
+      const follow = useTimelineFollow({
+        legendListRef: listRef,
+        composerTimelineInset: 0,
+        routeThreadKey,
+        activeThreadKey: routeThreadKey,
+        isServerThread: false,
+        serverProjection: null,
+        threadStatus: "live",
+        activeActivityRun: null,
+        activeRunningTurnId: null,
+        timelineEntries: entries,
+        timelineAnchorMessageId: anchor.messageId,
+        setTimelineAnchor,
+      });
+      send = () => follow.anchorNewTurn(routeThreadKey, sentId);
+      return (
+        <div className="flex h-120 w-[720px] flex-col">
+          <MessagesTimeline
+            {...staticProps}
+            listRef={listRef}
+            routeThreadKey={routeThreadKey}
+            timelineEntries={entries}
+            isWorking={isWorking}
+            anchorMessageId={anchor.messageId}
+            liveFollowEnabled={follow.timelineLiveFollowEnabled}
+            onIsAtEndChange={follow.onIsAtEndChangeStable}
+            onViewportAttach={follow.attachTimelineViewport}
+            historyControls={{ hasMoreHistory: true, loading: false, error: null, onLoadEarlier }}
+          />
+        </div>
+      );
+    }
+    const loaded = turns(10, 16);
+    await using screen = await renderElement(<SendTimeline entries={loaded} />);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(1_500);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    await act(() => {
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1_500, bubbles: true }));
+      viewport.scrollTop -= 1_500;
+    });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    await act(() => send());
+    const sent = [...loaded, message("Pasted line\n\n".repeat(40), {}, sentId)];
+    await screen.rerender(<SendTimeline entries={sent} isWorking />);
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    // The page that was still loading lands above the followed end.
+    await screen.rerender(<SendTimeline entries={[...turns(4, 6), ...sent]} isWorking />);
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(5_000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+  });
+
   it("prefetches a detached history gap when scrolling down toward it", async () => {
     setup();
     const entries = Array.from({ length: 16 }, (_, index) =>

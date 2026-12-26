@@ -819,6 +819,66 @@
       }
     ]
   ],
+  "a862f12a2890a61b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated ", ["count"], " item"],
+        "other": ["Updated ", ["count"], " items"]
+      }
+    ]
+  ],
+  "b62cd6cc4ce5e870": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update ", ["count"], " item"],
+        "other": ["Tried to update ", ["count"], " items"]
+      }
+    ]
+  ],
+  "ac063da72b2f24c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read its items ", ["count"], " time"],
+        "other": ["Read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6ec9674f6b780ada": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read its items ", ["count"], " time"],
+        "other": ["Tried to read its items ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6980eda061b181ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened ", ["count"], " chat"],
+        "other": ["Opened ", ["count"], " chats"]
+      }
+    ]
+  ],
+  "a5b84a9ddb0b4a3b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open ", ["count"], " chat"],
+        "other": ["Tried to open ", ["count"], " chats"]
+      }
+    ]
+  ],
   "f228a8b0988c3d29": [
     [
       "count",
@@ -2832,6 +2892,12 @@
   ],
   "0c2ec130fcde3ee4": [["host"], " から互換性のないサーバー設定が送信されました。"],
   "e64a058cde21bcdc": "クライアントとサーバーを互換性のあるバージョンに更新してください。",
+  "4b4347a583a51a97": "要対応",
+  "9f6c523d5c8281ea": "In progress",
+  "522d9cf03359e241": "待機中",
+  "a9aa3cec035efa0b": "Planned",
+  "0a85b907cb9dc873": "完了",
+  "29dee37f2f93f5d4": "Canceled",
   "2682ac8c9cb59733": "アップロードに失敗しました。タップして再試行してください。",
   "e8e07f50232cd188": "0 バイト",
   "355422b3b11276a5": [["size"], " KB"],
@@ -3257,7 +3323,6 @@
   "f5655e9e3559a718": "作業中",
   "8f87dd57633cf866": "承認が必要",
   "775c4a4f12684201": "入力が必要",
-  "0a85b907cb9dc873": "完了",
   "7648cd8201317d85": "失敗",
   "cfc3f175863ddf0f": "停止",
   "914c456caa0095e0": [["provider"], " のプラグインを読み込み中"],
@@ -3269,7 +3334,6 @@
   "050c92d7ab3abe95": [["provider"], " を起動中"],
   "f000b56920d8deae": "起動中",
   "552052a11ae4c14c": "アイドル",
-  "522d9cf03359e241": "待機中",
   "a9085ba0260e7e7b": "完了",
   "8faa4d870b9d92cd": "中断",
   "50961c67ff831d25": "キャンセル済み",
@@ -5938,6 +6002,7 @@
   "d4891938718928e2": "カレンダー",
   "04e089ce24112062": "Brain",
   "e656320ba55dca04": "ターミナル",
+  "0ed0bda1484c3b9a": "Could not open a new chat",
   "97b85134b9d73306": "レスポンシブ",
   "03728d59d210ff9e": "ブラウザーのデバイスツールバー",
   "1d68e640c7feba0c": "ブラウザーのデバイスプリセット",
@@ -6385,7 +6450,7 @@
   "5e80a98bcdfca4b7": "WSL のフォルダーを開く",
   "62b66356b58cb841": "プルリクエストを開く",
   "6e63446be265174c": "Issue を開く",
-  "c239ef746faef305": "他のアプリで T3 Code を使用 (MCP)",
+  "101cc8bdeb1ccdd6": "他のアプリで yuchao-code を使用 (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
   "cb786d50180baabf": "使用量を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
@@ -7535,6 +7600,7 @@
   "f5abe37d221769d7": "New group…",
   "e383e5fef833243b": "Rename group",
   "271a68d16e86b149": "Delete group",
+  "3b57079752081ff7": "Could not remove thread from its group",
   "b9c6027a165afebd": "Rename thread group",
   "f871bbe3acab5bf4": "Ungroup",
   "98fc8937fe327596": "スレッドのタイトルは空にできません",
@@ -7601,7 +7667,6 @@
   "d83ad0e030e11756": "プロジェクトを作成しました",
   "34a59f5a86403a52": "スレッドをプロジェクトに変換できませんでした",
   "47ceb9578c6420dc": "自動対応済みの設定を更新できませんでした",
-  "3b57079752081ff7": "Could not remove thread from its group",
   "d496164500ab1b6d": "パスを利用できません",
   "aed3c03f29d8a756": "このスレッドにはコピーできるワークスペースのパスがありません。",
   "5e26a7ec14a66804": ["スレッド「", ["title"], "」を削除しますか？"],
@@ -8853,19 +8918,57 @@
   "379b86e7c5e88a37": "Run failed before completing. Open home chat to inspect.",
   "a1465abc09bcc06b": "Run failed. Open home chat to inspect.",
   "76c7db717571ae61": "Thinking…",
+  "291b0f0d9c450225": "A separate chat for one topic. It shares SOUL.md, MEMORY.md and items with the home chat, and starts without its conversation.",
   "b8e8f829870778dd": "Ready to start: tell me what we should work on first. I'll help with one small step and write my own SOUL.md so I remember how you work.",
   "8a135e63b19b5636": "Settings",
+  "d3d33f75f6f7dc12": "Could not save the item.",
+  "497f18b69052d466": "New item",
+  "ce5d5ebb8d0e6dc4": "Add something for this agent to follow",
+  "ece18b980053fdb9": ["Done when: ", ["condition"]],
+  "fe0362a12f91a3de": "Work this agent is following for you. All of its chats see this list, and the agent updates it as things move.",
+  "2c5c798252f91fdc": "追加",
+  "2e97cb7dd29eb8eb": "Nothing to follow yet.",
+  "a2aaca7ff8310186": "チャットを開く",
+  "d196bbded33998b4": "Mark done",
+  "7daf1715b4773627": "Drop it",
+  "182049c015041be2": "Reopen",
+  "e3e5a8c79fb5ea3f": "Could not update agent.",
+  "db97e660711b0f1b": "Could not tidy the memory.",
+  "4697dcf8dd50063b": "Nothing to tidy right now.",
+  "0a637535e94cc05b": "How often to tidy the memory",
+  "18daafafb9064ac9": ["Turned off after repeated failures: ", ["error"]],
+  "6fe1059e2386d2d0": ["The last overnight tidy-up failed: ", ["error"]],
+  "9a97f0f69170cfbd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Moved ", ["count"], " line"],
+        "other": ["Moved ", ["count"], " lines"]
+      }
+    ],
+    " · ",
+    ["time"]
+  ],
+  "98fbdfe164d978dd": "Memory tidy-up",
+  "d11af4516971b0d5": "Nightly",
+  "72e9658f41c00064": "Weekly",
+  "4aa15a2af32a4314": "Off",
+  "5dc9a57b98e848bc": "Tidy now",
+  "315e744f1d667caf": "Moves outdated dated notes out of MEMORY.md into this agent's memory folder so every chat starts with less. Your rules and preferences stay. Uses the text generation model.",
+  "eb2762ced90b31fa": "Undone",
+  "a0d21e8610f40e42": "Undo",
   "1e87bda69b6f79d8": "Question waiting",
   "c473aaf93dfb864c": "プランを確認",
   "72dba8a6224b38cf": "実行に失敗しました",
+  "6dbe8930905acc4c": "Your decision",
   "1b7c524fccf06537": "Needs you",
-  "fd9facf5b70236b1": "Agents waiting for your approval, answer, plan review, or error recovery.",
+  "3eb8f75f65e77174": "Chats waiting for your approval, answer, plan review, or error recovery, and items that need your decision.",
   "5a494bd445c1c4da": "All agents are caught up. Nothing needs your attention right now.",
   "cb4ddccbbb18a9b9": "Could not load agent files.",
   "1ecdd180b408470f": "Could not save document.",
   "e76a4fff31f5beab": ["Saved ", ["file"]],
   "7ce99637109fac9a": "Agent name cannot be empty.",
-  "e3e5a8c79fb5ea3f": "Could not update agent.",
   "625c0a722530bbc6": ["Updated ", ["name"]],
   "979ae8ed40932e3a": "Could not delete agent.",
   "61eb4b3061c7057d": ["Removed ", ["name"]],
@@ -8879,6 +8982,7 @@
   "d07454aa6a323228": "This agent is no longer available.",
   "7d2a7e68d954e401": "Open folder",
   "afb8bba375e0ff0e": "Copy path",
+  "a8fc6ea2136520ab": "Items",
   "9fd9847d4045e662": "Defines this agent's identity, working style, and boundaries. Both you and the agent can edit this file directly; it persists across provider and model switches.",
   "1f1105f53dc7dd81": "Stores durable user preferences, context, and decisions learned across conversations.",
   "b69cb626bde675d7": "Loading local file…",
@@ -8899,6 +9003,7 @@
     }
   ],
   "f26da431a845dc5e": "Remove agent",
+  "181d72cfa9925e5b": "Archive all of its chats",
   "67e83595cb424fda": "Archive home chat thread",
   "c2c3deaf310630d0": "Also delete local folder (SOUL.md and MEMORY.md)",
   "09f5d2f30ff01b17": "Click again to confirm removing this agent.",
@@ -9016,8 +9121,8 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "33194f3e1b80f838": [
-    "[他のアプリで T3 Code を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
+  "8cf0e5ee7068601b": [
+    "[他のアプリで yuchao-code を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
     " ",
     {
       "t": "code",
@@ -9724,6 +9829,7 @@
   "62464c2e857ca14f": "フルパスをコピーできませんでした",
   "b0f0eb1ac68d5dc8": "Clipboard API を利用できません。",
   "c0da2587fc795ced": "メディアをプレビュー",
+  "dc739255cb39d311": "ファイルビューアーで開く",
   "ca22903258f8a238": "統合ブラウザーで開く",
   "46377bad527326ed": "ダウンロード",
   "ca2745d6d9c14356": [["label"], " のファイルオプション"],
@@ -9861,6 +9967,7 @@
   "3cd02de4e4cc8443": "お気に入りに追加",
   "5c07d8f2e865bc06": "利用不可",
   "d0caab10e0d663f5": ["モデル ", ["label"]],
+  "a75d7b59cdac8aa8": "このプロバイダーから報告されたモデルはまだありません。",
   "fb5da2e7b41533ea": [["provider"], " をセットアップ"],
   "b89a621d9a9fe022": "プロバイダーのセットアップを開く",
   "d410bd202b803e05": "お気に入り",
@@ -10001,6 +10108,9 @@
   "459bdd06ca72b5c2": "このプロバイダーで利用できるモデルはありません。",
   "76b7c1e02f8274aa": [["provider"], " プロバイダーを利用できません。"],
   "41d6c5d93adb0138": [["provider"], " プロバイダーの利用は制限されています。"],
+  "05815aeb9e23e98e": [["provider"], " プロバイダーの状態を更新"],
+  "c275e5918cdc607e": "更新しています...",
+  "91d4bb5c268624f3": "更新",
   "5361d09fdf72c0cd": "このコンピューター",
   "54fa0bbc8be95432": [["provider"], " は ", ["computer"], " でセットアップされていません"],
   "6b73fbb752c59656": [["provider"], " は ", ["computer"], " でサインインしていません"],
@@ -10011,9 +10121,6 @@
   "cb0e108b39b89905": [["provider"], " ", ["version"], " には既知の不具合があります"],
   "a7c80eb2a41fc8e0": [["provider"], " ", ["version"], " はサポートされていません"],
   "c92235c56e643800": [["provider"], " プロバイダーの状態"],
-  "05815aeb9e23e98e": [["provider"], " プロバイダーの状態を更新"],
-  "c275e5918cdc607e": "更新しています...",
-  "91d4bb5c268624f3": "更新",
   "26138075430fb558": [["provider"], " プロバイダーのエラーを閉じる"],
   "03535c54a4d73230": [["provider"], " プロバイダーの警告を閉じる"],
   "b929b38be4ab615e": [["provider"], " プロバイダーの準備完了の通知を閉じる"],
@@ -10781,7 +10888,6 @@
     }
   ],
   "91aadfc843c600de": "Google アカウントを確認",
-  "a2aaca7ff8310186": "チャットを開く",
   "3a02a2fef4bc8115": "アクティビティ",
   "2e3883e61e916493": "画像",
   "ba2e438fdf4bed98": "ツール呼び出し",
@@ -12694,7 +12800,6 @@
   "8a46b319e4725444": "画像をコピーできません。安全なブラウザー接続を使用するか、画像を保存してください。",
   "312240945c4480cd": "メディアメニューを開けませんでした",
   "e3c66e03f487e479": "URL をコピー",
-  "dc739255cb39d311": "ファイルビューアーで開く",
   "e5d6452f7cc33d19": "画像を保存",
   "aaa8d2ef5b9ce1ab": "動画を保存",
   "3fc4fa1f4a620f24": "画像をコピー",
@@ -15762,10 +15867,10 @@
   "73e395d4cb08ad28": "Codex をインストールしています。",
   "2d911c334e9f2a0d": "Codex を確認しています。",
   "cbbe7293960a5d6f": ["インストール済みの Codex を使用中 · v", ["version"], "。"],
-  "8ab39dcbb580141d": ["T3 Code が管理 · v", ["version"], "。"],
+  "afb8216aad99d1ce": ["yuchao-code が管理 · v", ["version"], "。"],
   "ce84e0c74d921247": "インストール済みの Codex を使用中。",
-  "971ac9e4c3a1fbad": "T3 Code が管理しています。",
-  "76b43259ce12e1d7": "T3 Code が Codex をダウンロードして管理します。",
+  "7adcdceb93bbdfee": "yuchao-code が管理しています。",
+  "4024f289ecb66b43": "yuchao-code が Codex をダウンロードして管理します。",
   "66f98835467ce801": "サインインを完了しています...",
   "222f13f4adfb81ed": ["OpenAI で ", ["email"], " として続行してください。"],
   "ba40572040ee5f0f": "ブラウザーでサインインを完了してください。",
@@ -15786,7 +15891,7 @@
   "06356117a40f80ea": "アカウントを再接続",
   "564d9e9e3de4ea8d": "Codex のセットアップの状態を読み取れませんでした。再接続して、もう一度お試しください。",
   "9a12ec418f919ea5": "バイナリのパス",
-  "1e1898a41b16669f": "T3 Code が選択しました。",
+  "e10bf47e0848a8d5": "yuchao-code が選択しました。",
   "5154ad8f04662671": "Codex のバイナリのパス",
   "3dade534f028d632": "ランタイムのパスを読み取れませんでした",
   "9fe8ab688d5a67b8": "CODEX_HOME のパス",
@@ -15806,7 +15911,7 @@
     },
     " としてサインインしています。"
   ],
-  "631ca7968ee42f73": "サインイン後に T3 Code に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "65df976cc4129d7b": "サインイン後に yuchao-code に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
   "90f46dbf8782cfde": "接続",
   "2c2103f711ffceb5": "ブラウザーでサインインを試す",
   "f2400365e53495c3": "その他の接続方法",
@@ -16669,9 +16774,9 @@
   "82af8a0e0d14fc69": "カスタム検索 URL",
   "31d7676b713825e4": "検索語句が入る位置に %s を使用します。",
   "a34a786b38317a5a": "%s を含む http または https の URL を入力してください。それまでは DuckDuckGo で検索します。",
-  "990d57f287b68a18": "プルリクエストのリンクをクリックすると T3 Code で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
-  "7db68e9926f245ec": "「プルリクエストを T3 Code で開く」をデフォルトにリセット",
-  "90aa1603550454ad": "プルリクエストを T3 Code で開く",
+  "caa52785dc0f87c0": "プルリクエストのリンクをクリックすると yuchao-code で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
+  "fcbe0602f17296ec": "「プルリクエストを yuchao-code で開く」をデフォルトにリセット",
+  "6ddb0adda59a22d8": "プルリクエストを yuchao-code で開く",
   "62017ef7b25bf4cd": "一部の環境でデバイス設定を保存できませんでした",
   "1fa14cc049b3d8bc": [["environments"], " を更新できませんでした。"],
   "b54d5742ca89d371": "更新",
@@ -17216,7 +17321,7 @@
       "c": "詳細"
     }
   ],
-  "b98758fde5f1896b": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。T3 Code を開いている間、このデバイスに適用されます。",
+  "a563d8db199595bf": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。yuchao-code を開いている間、このデバイスに適用されます。",
   "8f3543ce0f2efc8f": "通知には、HTTPS で接続した対応ブラウザーかデスクトップアプリが必要です。「サウンドのみ」は引き続き使用できます。",
   "ef17f1556922239b": "このブラウザーでは通知を利用できません。「サウンドのみ」は引き続き使用できます。",
   "9ee6f063bf6f5ed6": "ブラウザーまたはシステムの設定で通知を許可してから、このオプションをもう一度選択してください。「サウンドのみ」は引き続き使用できます。",
@@ -17224,7 +17329,7 @@
   "75d104c5531c40e6": "Could not change open at login",
   "c4fa48398bada9ed": "Update the desktop app to use this setting.",
   "d81b5097a4c7958d": "Works only in the installed macOS and Windows app.",
-  "7b325be8217a0eb4": "Start T3 Code when you sign in to this computer.",
+  "6ac999cddb59b920": "Start yuchao-code when you sign in to this computer.",
   "e63f5a9b370d030a": "Open at login",
   "09b131a81b2a523b": "OpenRouter へのサインインを開始できませんでした。もう一度お試しください。",
   "02157f2744ed96c4": "OpenRouter がこのサインインを受け付けませんでした。もう一度サインインしてください。",
@@ -17371,7 +17476,6 @@
   "b7820a37d8ff1918": "このフォルダー内のリポジトリは、そこに置かれた時点でプロジェクトの一部になります。別の場所にあるリポジトリを取り込むには、フォルダーを追加してください。",
   "111a44209dc6e701": "削除",
   "daafb41c2b3c066f": "ワークスペースファイルに記載",
-  "2c5c798252f91fdc": "追加",
   "7e4d1ce9725c2327": "このプロジェクトのマシン上の任意の場所にあるリポジトリまたはフォルダーを追跡します。",
   "477d4252dc7c3df4": "フォルダーのパス",
   "d00aa47a947923ee": "フォルダーを読み込んでいます…",
@@ -17629,7 +17733,6 @@
     ]
   ],
   "984d1a8ef47aef2a": "一致するモデルはありません。",
-  "a75d7b59cdac8aa8": "このプロバイダーから報告されたモデルはまだありません。",
   "3771eea5f0948aef": "すべて",
   "b6fe0eff47b6e3ff": "選択メニューに非表示",
   "97b6b88a5ee56086": "追加",
@@ -17915,7 +18018,7 @@
   "a7ed9f047a895afc": "読み上げ時にコードブロックをスキップ",
   "c4bc14284dfb850e": "プレビュー",
   "327315889483ee44": "選択した音声プロバイダーで短いサンプルを再生します。",
-  "184c28e16922152d": "T3 Code です。エージェントの応答を読み上げる準備ができました。",
+  "c7b168008cac951d": "yuchao-code です。エージェントの応答を読み上げる準備ができました。",
   "95be9183d2878d55": "プレビューを停止",
   "92d17671e6a4dff8": "プレビューを再生",
   "41713934f94f2521": [
@@ -20878,7 +20981,11 @@
   "f34631dc72469d74": ["Needs you (", ["count"], ")"],
   "579545fd31e608a0": "Add agent or group",
   "48fd5559566d388a": "通知を閉じる",
-  "4b4347a583a51a97": "要対応",
+  "f2c2d92538d121a6": "失敗",
+  "3289313a9cc92802": "完了",
+  "a64bf8a49e0b84ca": "作業中",
+  "9842880493c5d4b3": "待機中",
+  "82314b249f26ba16": ["New chat with ", ["name"]],
   "b83ae9118902361e": ["Agent options for ", ["name"]],
   "0c03bc558e0e0f29": ["Edit ", ["file"]],
   "db46cb1c86731dbc": "Agents now live in local folders with SOUL.md and MEMORY.md. Previous browser bindings are no longer used.",
@@ -20887,6 +20994,8 @@
   "e1c1a27cc4859d60": "Agents unavailable right now.",
   "4e9ba7fe9baec5cd": "Agents registry could not be loaded. Fix registry.json before creating agents.",
   "b899b9176cdfc951": "Create your first agent",
+  "da9ea5b042584463": "New chat",
+  "cbc9f4990b30e1ca": "Start a fresh home chat",
   "3056f36a80c1dde2": "Settings & schedules",
   "598c6413fa2ce598": "、対応が必要",
   "b5b648668b1c567b": "、失敗",
@@ -20988,15 +21097,11 @@
   "5b43574dce682f85": "エラーが発生しました",
   "9440a93941cd8f94": "セットアップ中",
   "9d97a7f9e1151ede": "ゴール",
-  "a64bf8a49e0b84ca": "作業中",
-  "9842880493c5d4b3": "待機中",
   "4e36ecfa529e06a6": "承認待ち",
   "853f8ef3cf7eddc8": "入力待ち",
   "6a2627f2d443b9d1": "リクエスト",
   "4e2cda7e59c8b279": "上限",
-  "f2c2d92538d121a6": "失敗",
   "615d2fdc0a93bb24": "再開",
-  "3289313a9cc92802": "完了",
   "5a16521760474a77": "Group parent archived",
   "2e2e901882e8b1ea": ["Under ", ["parent"]],
   "915c92ecde05b381": "保留中",
@@ -21464,8 +21569,8 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": [["minutes"], " 分経っても復帰しません"],
   "2d7f09fb99b5c4a9": "更新は適用されませんでした",
-  "03deefc7f37055c1": [
-    "T3 Code はまだ ",
+  "d0bf0a44bfeee193": [
+    "yuchao-code はまだ ",
     ["current"],
     " です。更新ボタンからもう一度 ",
     ["version"],

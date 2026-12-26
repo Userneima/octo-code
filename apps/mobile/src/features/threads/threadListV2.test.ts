@@ -1569,6 +1569,30 @@ describe("named thread groups", () => {
       `v2-thread:${environmentId}:t2`,
       `v2-thread:${environmentId}:t3`,
     ]);
+    // An old display parent does not nest anything in or under a named group.
+    const nested = buildThreadListV2Items({
+      threads: [
+        t1,
+        { ...t2, lineage: { ...t2.lineage, groupParentThreadId: t1.id } },
+        { ...t3, lineage: { ...t3.lineage, groupParentThreadId: t1.id } },
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      threadGroups: [group],
+      collapsedThreadGroupIds: new Set(),
+    });
+    const flat = buildThreadListV2Items({
+      threads: [t1, t2, t3],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      threadGroups: [group],
+      collapsedThreadGroupIds: new Set(),
+    });
+    expect(nested.items.map((item) => item.groupDepth)).toEqual(
+      flat.items.map((item) => item.groupDepth),
+    );
     const memberRow = expandedRows[2];
     expect(memberRow?.type === "v2-thread" ? memberRow.item.groupDepth : -1).toBe(1);
     const headerRow = expandedRows[1];

@@ -16,12 +16,13 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { scopedThreadKey } from "../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
 } from "./pending-thread-creation";
+import { environmentProjects } from "./projects";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 import { environmentPresentations } from "./presentation";
@@ -117,7 +118,22 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   snapshotAtom: steadyShells.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
-export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
+const agentsProjectKeysAtom = Atom.make((get) =>
+  get(environmentProjects.projectsAtom)
+    .filter((project) => project.isAgents)
+    .map((project) => scopedProjectKey(project.environmentId, project.id))
+    .join("\n"),
+).pipe(Atom.withLabel("mobile-agents-project-keys"));
+/** The list's threads. Agents are left out: the agents section above the list shows them. */
+export const steadyNavigationThreadShellsAtom = Atom.make((get) => {
+  const shells = get(steadyNavigationShells.navigationThreadShellsAtom);
+  const agentsProjects = get(agentsProjectKeysAtom);
+  if (agentsProjects === "") return shells;
+  const hidden = new Set(agentsProjects.split("\n"));
+  return shells.filter(
+    (shell) => !hidden.has(scopedProjectKey(shell.environmentId, shell.projectId)),
+  );
+}).pipe(Atom.withLabel("mobile-steady-navigation-threads"));
 /** Search lists read the live rows, so a match that arrives while searching shows. */
 export const searchThreadShellsAtom = environmentThreadShells.liveNavigationThreadShellsAtom;
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({

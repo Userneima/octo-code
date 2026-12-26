@@ -56,7 +56,7 @@ export function OpenAtLoginSettingsRow() {
           ? gt`Update the desktop app to use this setting.`
           : state?.available === false
             ? gt`Works only in the installed macOS and Windows app.`
-            : gt`Start T3 Code when you sign in to this computer.`
+            : gt`Start yuchao-code when you sign in to this computer.`
       }
       control={
         <Switch

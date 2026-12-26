@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 import {
   IsoDateTime,
   MessageId,
+  NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -43,6 +45,9 @@ export type AgentIconId = typeof AgentIconId.Type;
 export const AgentDocumentName = Schema.Literals(["SOUL.md", "MEMORY.md"]);
 export type AgentDocumentName = typeof AgentDocumentName.Type;
 
+export const AgentMemoryTidyUpSchedule = Schema.Literals(["nightly", "weekly", "off"]);
+export type AgentMemoryTidyUpSchedule = typeof AgentMemoryTidyUpSchedule.Type;
+
 export const AgentProfile = Schema.Struct({
   id: AgentId,
   name: TrimmedNonEmptyString,
@@ -54,12 +59,15 @@ export const AgentProfile = Schema.Struct({
   presetId: Schema.NullOr(AgentPresetId),
   icon: AgentIconId,
   projectId: ProjectId,
+  /** The Home Chat. The agent's other chats are the listed threads that work in `folderPath`. */
   threadId: ThreadId,
   folderPath: TrimmedNonEmptyString,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   /** True for scratch-created agents until their SOUL.md is personalized. */
   onboardingPending: Schema.Boolean,
+  /** How often MEMORY.md is tidied overnight; absent means nightly. */
+  memoryTidyUp: Schema.optional(AgentMemoryTidyUpSchedule),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -101,9 +109,71 @@ export const AgentGroup = Schema.Struct({
 });
 export type AgentGroup = typeof AgentGroup.Type;
 
+/** Work an agent owes its owner, kept apart from what it remembers. */
+export const AgentItemStatus = Schema.Literals([
+  "planned",
+  "working",
+  "waiting",
+  "needs_you",
+  "done",
+  "canceled",
+]);
+export type AgentItemStatus = typeof AgentItemStatus.Type;
+
+export const AGENT_ITEM_TITLE_MAX_LENGTH = 160;
+const AGENT_ITEM_TEXT_MAX_LENGTH = 1_000;
+const AgentItemTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(AGENT_ITEM_TITLE_MAX_LENGTH));
+const AgentItemText = Schema.String.check(Schema.isMaxLength(AGENT_ITEM_TEXT_MAX_LENGTH));
+
+export const AgentItem = Schema.Struct({
+  agentId: AgentId,
+  /** Counts up per agent and is never reused. */
+  number: PositiveInt,
+  title: AgentItemTitle,
+  description: AgentItemText,
+  /** How the owner will know it is finished. */
+  doneMeans: AgentItemText,
+  status: AgentItemStatus,
+  /** What it waits on, what it needs from the owner, or how it ended. */
+  note: AgentItemText,
+  /** The chat that last worked on it. */
+  threadId: Schema.NullOr(ThreadId),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type AgentItem = typeof AgentItem.Type;
+
+/** The latest change a tidy-up made to an agent's MEMORY.md. */
+export const AgentMemoryTidyUp = Schema.Struct({
+  agentId: AgentId,
+  /** The latest tidy-up that moved something. */
+  last: Schema.NullOr(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      finishedAt: IsoDateTime,
+      /** How many lines left MEMORY.md; `AgentFilesSnapshot` has their text. */
+      movedLines: NonNegativeInt,
+      undone: Schema.Boolean,
+    }),
+  ),
+  /** Set while the latest overnight tidy-up failed. */
+  failure: Schema.NullOr(
+    Schema.Struct({
+      message: Schema.String,
+      /** Failures in a row turned the schedule off. */
+      turnedOff: Schema.Boolean,
+    }),
+  ),
+});
+export type AgentMemoryTidyUp = typeof AgentMemoryTidyUp.Type;
+
 export const AgentsSnapshot = Schema.Struct({
   agents: Schema.Array(AgentProfile),
   groups: Schema.Array(AgentGroup),
+  /** Every open item and the most recently closed ones. Absent from older servers. */
+  items: Schema.optional(Schema.Array(AgentItem)),
+  /** Each agent's latest tidy-up. Absent from older servers, which cannot open more chats either. */
+  tidyUps: Schema.optional(Schema.Array(AgentMemoryTidyUp)),
   agentsRoot: TrimmedNonEmptyString,
   loadError: Schema.optional(Schema.NullOr(Schema.String)),
 });
@@ -121,6 +191,10 @@ export const AgentFilesSnapshot = Schema.Struct({
   folderPath: TrimmedNonEmptyString,
   soul: AgentDocumentState,
   memory: AgentDocumentState,
+  /** What the tidy-up with this id moved to the agent's `memory/` folder. Absent from older servers. */
+  tidied: Schema.optional(
+    Schema.NullOr(Schema.Struct({ id: Schema.String, lines: Schema.Array(Schema.String) })),
+  ),
 });
 export type AgentFilesSnapshot = typeof AgentFilesSnapshot.Type;
 
@@ -150,6 +224,7 @@ export const AgentUpdateInput = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   runtimeMode: Schema.optional(RuntimeMode),
   onboardingPending: Schema.optional(Schema.Boolean),
+  memoryTidyUp: Schema.optional(AgentMemoryTidyUpSchedule),
 });
 export type AgentUpdateInput = typeof AgentUpdateInput.Type;
 
@@ -169,6 +244,51 @@ export const AgentDeleteResult = Schema.Struct({
   deleted: Schema.Boolean,
 });
 export type AgentDeleteResult = typeof AgentDeleteResult.Type;
+
+/** `side` opens another chat; `home` opens a fresh Home Chat and keeps the old one as a side chat. */
+export const AgentChatKind = Schema.Literals(["side", "home"]);
+export type AgentChatKind = typeof AgentChatKind.Type;
+
+export const AgentStartChatInput = Schema.Struct({
+  agentId: AgentId,
+  kind: AgentChatKind,
+  title: Schema.optional(TrimmedNonEmptyString),
+});
+export type AgentStartChatInput = typeof AgentStartChatInput.Type;
+
+export const AgentStartChatResult = Schema.Struct({
+  agent: AgentProfile,
+  threadId: ThreadId,
+});
+export type AgentStartChatResult = typeof AgentStartChatResult.Type;
+
+export const AgentSaveItemInput = Schema.Struct({
+  agentId: AgentId,
+  /** Omit to add an item, which then needs a title. */
+  number: Schema.optional(PositiveInt),
+  title: Schema.optional(AgentItemTitle),
+  description: Schema.optional(AgentItemText),
+  doneMeans: Schema.optional(AgentItemText),
+  status: Schema.optional(AgentItemStatus),
+  note: Schema.optional(AgentItemText),
+});
+export type AgentSaveItemInput = typeof AgentSaveItemInput.Type;
+
+export const AgentSaveItemResult = Schema.Struct({ item: AgentItem });
+export type AgentSaveItemResult = typeof AgentSaveItemResult.Type;
+
+export const AgentTidyMemoryInput = Schema.Struct({
+  agentId: AgentId,
+  /** `undo` puts back the lines the latest tidy-up moved. */
+  action: Schema.Literals(["run", "undo"]),
+});
+export type AgentTidyMemoryInput = typeof AgentTidyMemoryInput.Type;
+
+export const AgentTidyMemoryResult = Schema.Struct({
+  /** Lines moved out of MEMORY.md, or put back by an undo. */
+  changedLines: NonNegativeInt,
+});
+export type AgentTidyMemoryResult = typeof AgentTidyMemoryResult.Type;
 
 export const AgentReadFilesInput = Schema.Struct({
   agentId: AgentId,

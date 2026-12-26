@@ -11,7 +11,7 @@ import {
 
 const environmentId = EnvironmentId.make("env-composer");
 
-it("references projects by their host folder, leaving out other machines, archives and scratch", () => {
+it("references projects by their host folder, leaving out other machines, archives, scratch and agents", () => {
   const project: ComposerProjectCandidate = {
     id: ProjectId.make("common"),
     environmentId,
@@ -23,6 +23,7 @@ it("references projects by their host folder, leaving out other machines, archiv
     { ...project, id: ProjectId.make("remote"), environmentId: EnvironmentId.make("other") },
     { ...project, id: ProjectId.make("archived"), archivedAt: "2026-10-01T00:00:00.000Z" },
     { ...project, id: ProjectId.make("scratch"), isScratch: true as const },
+    { ...project, id: ProjectId.make("agents"), isAgents: true as const },
   ];
   const expected = [
     {

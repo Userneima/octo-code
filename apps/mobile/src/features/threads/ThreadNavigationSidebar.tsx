@@ -1,5 +1,5 @@
 import { threadGroupEnvironmentId } from "@t3tools/shared/threadGrouping";
-import { AgentShelf } from "../home/AgentShelf";
+import { AgentShelves } from "../home/AgentShelf";
 import { folderAwareMove } from "./folderAwareMove";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -26,7 +26,7 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
 import { use, useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
@@ -799,7 +799,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
-      accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
+      accessibilityLabel={gt`${{ appName: "yuchao-code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       search={{
@@ -838,18 +838,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.hasConnectingEnvironment;
   const agentShelf =
     !selectionMode && !props.searchQuery && !selectedProjectKey ? (
-      <>
-        {environments
-          .filter((env) => searchEnvironmentIds.includes(env.environmentId))
-          .map((env) => (
-            <AgentShelf
-              key={env.environmentId}
-              environmentId={env.environmentId}
-              label={searchEnvironmentIds.length > 1 ? env.label : ""}
-              onOpenThread={props.onOpenThread}
-            />
-          ))}
-      </>
+      <AgentShelves
+        environments={environments}
+        connectedEnvironmentIds={searchEnvironmentIds}
+        selectedEnvironmentId={options.selectedEnvironmentId}
+        pane="sidebar"
+        selectedThreadKey={selectedThreadKey}
+        onOpenThread={props.onOpenThread}
+      />
     ) : null;
   const listEmpty = (
     <View>
@@ -961,7 +957,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <ScrollView
+            contentContainerStyle={{
+              flexGrow: 1,
+              paddingTop: 6,
+              paddingBottom: androidListPaddingBottom,
+            }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {agentShelf}
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </ScrollView>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>

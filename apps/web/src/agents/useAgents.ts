@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
+  type AgentChatKind,
   type AgentGroupId,
   type AgentId,
   type AgentPresetId,
@@ -8,13 +10,26 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { agentChats, isUnusedAgentChat } from "@t3tools/client-runtime/state/agents";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { isAgentChat } from "@t3tools/shared/agentChats";
+import { useNavigate } from "@tanstack/react-router";
+import { msg } from "gt-react";
 import { create } from "zustand";
 
+import { toastManager } from "../components/ui/toast";
+import { m } from "../i18n/messages";
+import { readThreadShells, useQuietThreadShell } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
+import { useAtomCommand } from "../state/use-atom-command";
+import { buildThreadRouteParams } from "../threadRoutes";
 
-export type AgentProfileDialogTab = "soul" | "memory" | "settings";
+export type AgentProfileDialogTab = "soul" | "memory" | "items" | "settings";
 
 export type ActiveAgentDialog =
   | { readonly kind: "closed" }
@@ -136,8 +151,48 @@ export function useAgentForThread(
   threadId: ThreadId | null,
 ): AgentProfile | null {
   const { snapshot } = useAgentsSnapshot(environmentId);
+  const thread = useQuietThreadShell(
+    environmentId === null || threadId === null ? null : scopeThreadRef(environmentId, threadId),
+  );
   if (threadId === null) return null;
-  return snapshot.agents.find((agent) => agent.threadId === threadId) ?? null;
+  return (
+    snapshot.agents.find((agent) =>
+      thread === null ? agent.threadId === threadId : isAgentChat(agent, thread),
+    ) ?? null
+  );
+}
+
+/** Opens a chat with an agent: a separate one, or a fresh Home Chat in place of the current one. */
+export function useStartAgentChat(environmentId: EnvironmentId): {
+  readonly permitted: boolean;
+  readonly start: (agent: AgentProfile, kind: AgentChatKind) => Promise<void>;
+} {
+  const navigate = useNavigate();
+  const permitted = useAtomValue(serverEnvironment.startAgentChat.permissionAtom(environmentId));
+  const startChat = useAtomCommand(serverEnvironment.startAgentChat, { reportFailure: false });
+  const start = async (agent: AgentProfile, kind: AgentChatKind) => {
+    const open = (threadId: ThreadId) =>
+      navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
+      });
+    if (kind === "side") {
+      const unused = agentChats(environmentId, agent, readThreadShells()).active.find(
+        isUnusedAgentChat,
+      );
+      if (unused !== undefined) return open(unused.id);
+    }
+    const result = await startChat({ environmentId, input: { agentId: agent.id, kind } });
+    if (result._tag === "Success") return open(result.value.threadId);
+    if (isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not open a new chat")),
+      description: error instanceof Error ? error.message : m(msg("An error occurred.")),
+    });
+  };
+  return { permitted, start };
 }
 
 export function usePrimaryAgentThreadKeys(): ReadonlySet<string> {

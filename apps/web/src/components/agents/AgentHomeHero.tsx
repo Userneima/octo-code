@@ -14,16 +14,20 @@ const MEMORY_LABEL = "MEMORY.md";
 export function AgentHomeHero({
   environmentId,
   agent,
+  isHomeChat,
   bottomInset,
   onUseStarter,
 }: {
   readonly environmentId: EnvironmentId;
   readonly agent: AgentProfile;
+  readonly isHomeChat: boolean;
   readonly bottomInset: number;
   readonly onUseStarter: (prompt: string) => void;
 }) {
   const resolve = useMessages();
-  const starters = resolvePresetStarters(agent.presetId, agent.onboardingPending, resolve);
+  const starters = isHomeChat
+    ? resolvePresetStarters(agent.presetId, agent.onboardingPending, resolve)
+    : [];
 
   return (
     <div
@@ -43,7 +47,14 @@ export function AgentHomeHero({
           {agent.bio ? <p className="max-w-md text-sm text-muted-foreground">{agent.bio}</p> : null}
         </div>
 
-        {agent.onboardingPending ? (
+        {!isHomeChat ? (
+          <p className="max-w-md text-xs text-muted-foreground">
+            <T>
+              A separate chat for one topic. It shares SOUL.md, MEMORY.md and items with the home
+              chat, and starts without its conversation.
+            </T>
+          </p>
+        ) : agent.onboardingPending ? (
           <div className="flex max-w-md items-start gap-2 rounded-xl border border-primary/25 bg-primary/6 px-3.5 py-2.5 text-left text-xs text-foreground">
             <BotIcon className="mt-0.5 size-4 shrink-0 text-primary" />
             <span>

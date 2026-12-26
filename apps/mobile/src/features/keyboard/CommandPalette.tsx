@@ -414,7 +414,7 @@ export function CommandPalette(props: {
     const activeProject = activeThread
       ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
       : null;
-    if (activeProject) {
+    if (activeProject && !activeProject.isAgents) {
       actions.unshift({
         key: "newThread",
         kind: "action",
@@ -491,7 +491,7 @@ export function CommandPalette(props: {
       }
     }
     const projectItems: CommandPaletteItem[] = sidebarOrderedProjects
-      .filter((project) => project.archivedAt == null)
+      .filter((project) => project.archivedAt == null && !project.isAgents)
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
         return {

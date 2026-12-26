@@ -12,13 +12,24 @@ import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
-import { startOpeningEnvironmentThread } from "./threads";
+import { startOpeningEnvironmentThread, steadyNavigationThreadShellsAtom } from "./threads";
 
 const loads = vi.hoisted(() => [] as string[]);
 
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
+vi.mock("./projects", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentProjects: {
+      projectsAtom: Atom.make([
+        { environmentId: "environment-1", id: "app" },
+        { environmentId: "environment-1", id: "agents", isAgents: true },
+      ]),
+    },
+  };
+});
 vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   const stateAtom = Atom.family((key: string) =>
@@ -33,7 +44,13 @@ vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
     createOlderSettledThreadAtoms: () => ({}),
     createThreadEnvironmentAtoms: () => ({}),
     createEnvironmentThreadDetailAtoms: () => ({}),
-    createEnvironmentThreadShellAtoms: () => ({}),
+    createEnvironmentThreadShellAtoms: () => ({
+      navigationThreadShellsAtom: Atom.make([
+        { environmentId: "environment-1", id: "chat", projectId: "app" },
+        { environmentId: "environment-1", id: "agent", projectId: "agents" },
+        { environmentId: "environment-2", id: "same-id", projectId: "agents" },
+      ]),
+    }),
     createEnvironmentThreadStateAtoms: () => ({
       stateAtom: (environmentId: string, threadId: string) =>
         stateAtom(`${environmentId}:${threadId}`),
@@ -99,4 +116,10 @@ describe("startOpeningEnvironmentThread", () => {
     startOpeningEnvironmentThread(environmentId, otherThreadId);
     expect(loads).toEqual([threadKey, `${environmentId}:${otherThreadId}`]);
   });
+});
+
+it("lists threads without the agents, which have their own section", () => {
+  expect(
+    appAtomRegistry.get(steadyNavigationThreadShellsAtom).map((thread) => String(thread.id)),
+  ).toEqual(["chat", "same-id"]);
 });

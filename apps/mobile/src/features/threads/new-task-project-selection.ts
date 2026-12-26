@@ -202,6 +202,7 @@ export function resolveDraftProjectSelection(
           (project) =>
             project.environmentId === draft.lastProject?.environmentId &&
             project.id === draft.lastProject.projectId &&
+            !project.isAgents &&
             project.archivedAt == null,
         );
   if (last) {
@@ -252,7 +253,10 @@ export function newTaskDestination(options: {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
     options.projects.find(
-      (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
+      (project) =>
+        !project.isAgents &&
+        project.environmentId === ref.environmentId &&
+        project.id === ref.projectId,
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);

@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
 } from "@t3tools/contracts";
+import { agentChats, agentsSupportChats } from "@t3tools/client-runtime/state/agents";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -16,6 +17,7 @@ import {
   CopyIcon,
   FileTextIcon,
   FolderOpenIcon,
+  ListChecksIcon,
   NotebookPenIcon,
   Settings2Icon,
   Trash2Icon,
@@ -42,7 +44,7 @@ import { mergeEnvironmentSettings, useClientSettings } from "../../hooks/useSett
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders } from "../../state/environments";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfigs, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -67,6 +69,8 @@ import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { AgentAvatar, AgentIconGlyph } from "./AgentIcon";
+import { AgentItemsPanel } from "./AgentItemsPanel";
+import { AgentMemoryTidyUpPanel } from "./AgentMemoryTidyUpPanel";
 
 const SOUL_DOC: AgentDocumentName = "SOUL.md";
 const MEMORY_DOC: AgentDocumentName = "MEMORY.md";
@@ -111,10 +115,16 @@ export function AgentProfileDialog({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
     resolve,
   );
-  const boundTasks =
-    agent === null
-      ? []
-      : (tasksQuery.data?.tasks ?? []).filter((task) => task.threadId === agent.threadId);
+  const threads = useVisibleThreadShells();
+  const chats = agent === null ? null : agentChats(environmentId, agent, threads);
+  const chatIds = new Set([
+    ...(agent === null ? [] : [agent.threadId]),
+    ...[...(chats?.active ?? []), ...(chats?.settled ?? [])].map((thread) => thread.id),
+  ]);
+  const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
+    (task) => task.threadId !== null && chatIds.has(task.threadId),
+  );
+  const supportsChats = agentsSupportChats(snapshot);
 
   const [tab, setTab] = useState<AgentProfileDialogTab>(initialTab);
   const [loadedState, setLoadedState] = useState<{
@@ -407,7 +417,12 @@ export function AgentProfileDialog({
               value={[tab]}
               onValueChange={(values) => {
                 const next = values[0];
-                if (next === "soul" || next === "memory" || next === "settings") {
+                if (
+                  next === "soul" ||
+                  next === "memory" ||
+                  next === "items" ||
+                  next === "settings"
+                ) {
                   setTab(next);
                   setConfirmDelete(false);
                 }
@@ -423,6 +438,12 @@ export function AgentProfileDialog({
                 <span>{MEMORY_DOC}</span>
                 {memoryDirty ? <span className="size-1.5 rounded-full bg-primary" /> : null}
               </Toggle>
+              {supportsChats ? (
+                <Toggle value="items">
+                  <ListChecksIcon className="size-3.5" />
+                  <T>Items</T>
+                </Toggle>
+              ) : null}
               <Toggle value="settings">
                 <Settings2Icon className="size-3.5" />
                 <T>Settings</T>
@@ -508,7 +529,25 @@ export function AgentProfileDialog({
                     {gt`Save ${{ file: activeDoc }}`}
                   </Button>
                 </div>
+
+                {tab === "memory" && supportsChats ? (
+                  <AgentMemoryTidyUpPanel
+                    environmentId={environmentId}
+                    agent={agent}
+                    tidyUp={snapshot.tidyUps?.find((tidyUp) => tidyUp.agentId === agent.id)}
+                    tidied={files?.tidied ?? null}
+                    memoryDirty={memoryDirty}
+                    onMemoryChanged={() => void handleReloadFiles(MEMORY_DOC)}
+                  />
+                ) : null}
               </div>
+            ) : tab === "items" ? (
+              <AgentItemsPanel
+                environmentId={environmentId}
+                agent={agent}
+                items={snapshot.items ?? []}
+                chatIds={chatIds}
+              />
             ) : (
               <div className="grid gap-5">
                 <div className="grid gap-3">
@@ -674,7 +713,11 @@ export function AgentProfileDialog({
                       onCheckedChange={(checked) => setArchiveThread(checked === true)}
                     />
                     <span>
-                      <T>Archive home chat thread</T>
+                      {supportsChats ? (
+                        <T>Archive all of its chats</T>
+                      ) : (
+                        <T>Archive home chat thread</T>
+                      )}
                     </span>
                   </label>
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">

@@ -2914,8 +2914,14 @@ effectIt.effect(
   "injects persistent agent profile context on normal turns without pending context handoffs",
   () =>
     Effect.gen(function* () {
+      let acceptances = 0;
+      const accepted = Effect.sync(() => void (acceptances += 1));
       const resolveForThread = vi.fn(() =>
-        Effect.succeed('<t3_agent_profile name="Ops">SOUL</t3_agent_profile>'),
+        Effect.succeed({
+          text: '<t3_agent_profile name="Ops">SOUL</t3_agent_profile>',
+          accepted,
+          dropped: Effect.void,
+        }),
       );
       const harness = makeLocalCommandHarness({
         text: "Draft our weekly status",
@@ -2925,9 +2931,11 @@ effectIt.effect(
       yield* harness.start;
 
       expect(resolveForThread).toHaveBeenCalledExactlyOnceWith({
-        threadId: harness.projection().thread.id,
+        thread: expect.objectContaining({ id: harness.projection().thread.id }),
         modelSelection: harness.projection().runs.at(-1)?.modelSelection,
+        heldContextKey: expect.anything(),
       });
+      expect(acceptances).toBe(1);
       expect(harness.startTurn).toHaveBeenCalledWith(
         expect.objectContaining({
           message: expect.objectContaining({

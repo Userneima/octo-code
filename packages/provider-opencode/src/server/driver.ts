@@ -243,6 +243,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
+    generateAgentMemoryTidyUp: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateAgentMemoryTidyUp(input),
+        v2: v2.generateAgentMemoryTidyUp(input),
+      }),
   };
 }
 

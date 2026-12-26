@@ -45,6 +45,24 @@ function makeThread(
 }
 
 describe("home project scopes", () => {
+  it("leaves out the agents' internal project", () => {
+    const environmentId = EnvironmentId.make("local");
+    const scopes = buildHomeProjectScopes({
+      projects: [
+        makeProject({ environmentId, id: ProjectId.make("app"), title: "App" }),
+        makeProject({
+          environmentId,
+          id: ProjectId.make("agents"),
+          title: "Agents",
+          isAgents: true,
+        }),
+      ],
+      environmentId: null,
+      projectGroupingMode: "separate",
+    });
+    expect(scopes.map((scope) => scope.title)).toEqual(["App"]);
+  });
+
   it("filters threads across both scratch hosts while retaining the selected environment boundary", () => {
     const localEnvironmentId = EnvironmentId.make("local");
     const remoteEnvironmentId = EnvironmentId.make("remote");

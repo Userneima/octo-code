@@ -1658,6 +1658,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const { agentsDir } = yield* ServerConfig.ServerConfig;
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
@@ -1689,6 +1690,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
         listProjects: projects.listShells(),
         latestSequence: applicationEvents.latestApplicationSequence,
+        agentsWorkspaceRoot: agentsDir,
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
@@ -2843,7 +2845,10 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
           loadOlderSettledThreadsPage({
             sql,
-            listThreads: threadManagement.listOlderSettledThreads(input),
+            listThreads: threadManagement.listOlderSettledThreads({
+              ...input,
+              untrimmedWorkspaceRoot: config.agentsDir,
+            }),
             readThreads: (threadIds) =>
               threadManagement.readShellSnapshot({ location: "active", threadIds }),
             latestSequence: applicationEvents.latestApplicationSequence,
@@ -3230,6 +3235,9 @@ export const layerWsRpc = (
         [WS_METHODS.agentsCreate]: (input) => agents.createAgent(input),
         [WS_METHODS.agentsUpdate]: (input) => agents.updateAgent(input),
         [WS_METHODS.agentsDelete]: (input) => agents.deleteAgent(input),
+        [WS_METHODS.agentsStartChat]: (input) => agents.startChat(input),
+        [WS_METHODS.agentsSaveItem]: (input) => agents.saveItem(input),
+        [WS_METHODS.agentsTidyMemory]: (input) => agents.tidyMemory(input),
         [WS_METHODS.agentsReadFiles]: (input) => agents.readFiles(input),
         [WS_METHODS.agentsWriteFile]: (input) => agents.writeFile(input),
         [WS_METHODS.agentsUpsertGroup]: (input) => agents.upsertGroup(input),

@@ -623,9 +623,10 @@ export function defaultScheduledTaskProjectId<
     readonly id: ProjectId;
     readonly pinnedAt?: string | null | undefined;
     readonly archivedAt?: string | null | undefined;
+    readonly isAgents?: true;
   },
 >(scopedProjects: ReadonlyArray<TProject>, scope: ResolvedSettingsScope): ProjectId | "" {
-  const open = scopedProjects.filter((project) => project.archivedAt == null);
+  const open = scopedProjects.filter((project) => project.archivedAt == null && !project.isAgents);
   const scopedToProject = scope.kind === "project" || scope.kind === "checkout";
   return (
     (

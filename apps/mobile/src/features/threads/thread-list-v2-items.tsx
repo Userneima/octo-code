@@ -1666,9 +1666,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     threadCanStartHandoff(thread.handoff) &&
     thread.archivedAt === null;
   // Fork: grouping is display-only; real subagents and side chats cannot join a group.
+  // A named group lists its members flat, so a member has no thread to go under either.
   const canGroup =
     canOperateThread &&
     !props.preview &&
+    !namedThreadGroupForKey(namedThreadGroups ?? [], `${thread.environmentId}:${thread.id}`) &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
     thread.lineage.sideChat !== true;

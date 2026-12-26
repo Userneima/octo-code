@@ -47,20 +47,23 @@ export {
   ExternalLauncherUnsupportedTargetError,
 } from "@t3tools/contracts";
 export type { LaunchEditorInput };
+/** `"briefly"` is for launchers that can keep running as long as the app they opened. */
+type WaitForExit = boolean | "briefly";
+
 interface EditorLaunch {
   readonly editor: EditorId;
   readonly target: string;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly detached?: boolean;
-  readonly waitForExit?: boolean;
+  readonly waitForExit?: WaitForExit;
 }
 
 interface ProcessLaunch {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly options: ChildProcess.CommandOptions;
-  readonly waitForExit?: boolean;
+  readonly waitForExit?: WaitForExit;
 }
 
 interface TargetPathAndPosition {
@@ -678,6 +681,26 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
+      waitForExit: true,
+    };
+  }
+
+  if (command === "explorer.exe") {
+    // Explorer exits 1 even when it opens the target, so a missing one has to be caught here.
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(target)
+      .pipe(Effect.orElseSucceed(() => true));
+    if (!exists) {
+      return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
+    }
+    return {
+      editor: editorDef.id,
+      target,
+      command,
+      args:
+        env.WSL_DISTRO_NAME === undefined
+          ? [target]
+          : [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)],
     };
   }
 
@@ -685,10 +708,9 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     editor: editorDef.id,
     target,
     command,
-    args:
-      command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
-        ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
-        : [target],
+    args: [target],
+    // A missing file or a type without an app is reported only through the exit status.
+    waitForExit: platform === "darwin" ? true : "briefly",
   };
 });
 
@@ -993,6 +1015,24 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
     env: { ...env, ...launch.options.env },
     extendEnv: false,
   });
+
+  if (launch.waitForExit === "briefly") {
+    const exitCode = yield* Effect.gen(function* () {
+      const handle = yield* spawner.spawn(command);
+      // Closing the scope, also by an interrupt while waiting, would otherwise end the opened app.
+      yield* Effect.asVoid(handle.unref);
+      const exited = yield* handle.exitCode.pipe(Effect.timeoutOption("2 seconds"));
+      return Option.getOrElse(exited, () => 0);
+    }).pipe(
+      Effect.scoped,
+      Effect.mapError(onError),
+      Effect.catchDefect((cause) => Effect.fail(onError(cause))),
+    );
+    if (exitCode !== 0) {
+      return yield* onError(new Error(`${launch.command} exited with status ${exitCode}`));
+    }
+    return;
+  }
 
   if (launch.waitForExit) {
     const exitCode = yield* spawner.exitCode(command).pipe(

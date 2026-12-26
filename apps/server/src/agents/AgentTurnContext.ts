@@ -1,20 +1,37 @@
-import type { ModelSelection, ThreadId } from "@t3tools/contracts";
+import type { ModelSelection, OrchestrationV2AppThread } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+export interface AgentTurnContextResult {
+  /** Empty when the session already holds everything this turn would tell it. */
+  readonly text: string;
+  /** Run once the provider accepted the turn, so a refused turn's text is sent again. */
+  readonly accepted: Effect.Effect<void>;
+  /** Run when an accepted turn's prompt was dropped after all: the session never got this text. */
+  readonly dropped: Effect.Effect<void>;
+}
+
 export interface AgentTurnContextProviderShape {
   /**
-   * Returns inline agent identity/memory context for a turn running inside an agent's Home Chat,
-   * or `undefined` for ordinary (non-agent) threads.
+   * Returns the inline agent context for a turn in one of an agent's chats, or `undefined` for
+   * ordinary (non-agent) threads.
    */
   readonly resolveForThread: (input: {
-    readonly threadId: ThreadId;
+    readonly thread: Pick<
+      OrchestrationV2AppThread,
+      "id" | "projectId" | "worktreePath" | "lineage"
+    >;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<string | undefined>;
+    /**
+     * Names the provider session's context; it changes when the session loses earlier turns. Null
+     * when that cannot be known, and then every turn carries the full context.
+     */
+    readonly heldContextKey: Effect.Effect<string | null>;
+  }) => Effect.Effect<AgentTurnContextResult | undefined>;
 }
 
 /**
- * Optional turn-start hook so `ProviderTurnStartService` stays decoupled from `AgentService`
+ * Optional turn-start hook so `ProviderTurnStartService` stays decoupled from the agent store
  * and existing orchestration tests do not need an agent store layer.
  */
 export class AgentTurnContextProvider extends Context.Reference<AgentTurnContextProviderShape>(

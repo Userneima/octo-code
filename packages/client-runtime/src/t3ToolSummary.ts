@@ -601,6 +601,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "agent-item-save": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated ${{ count }} item`,
+                other: part`Updated ${{ count }} items`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update ${{ count }} item`,
+                other: part`Tried to update ${{ count }} items`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "agent-item-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read its items ${{ count }} time`,
+                other: part`Read its items ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read its items ${{ count }} time`,
+                other: part`Tried to read its items ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "agent-chat-start": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Opened ${{ count }} chat`,
+                other: part`Opened ${{ count }} chats`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to open ${{ count }} chat`,
+                other: part`Tried to open ${{ count }} chats`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "worktree-handoff": {
       const count = countEntities(entityIds("worktreePath"));
       label = done

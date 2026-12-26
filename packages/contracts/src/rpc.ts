@@ -511,6 +511,12 @@ import {
   AgentGroupUpsertInput,
   AgentGroupUpsertResult,
   AgentReadFilesInput,
+  AgentSaveItemInput,
+  AgentSaveItemResult,
+  AgentStartChatInput,
+  AgentStartChatResult,
+  AgentTidyMemoryInput,
+  AgentTidyMemoryResult,
   AgentsSnapshot,
   AgentsSubscribeInput,
   AgentUpdateInput,
@@ -743,6 +749,9 @@ export const WS_METHODS = {
   agentsCreate: "agents.create",
   agentsUpdate: "agents.update",
   agentsDelete: "agents.delete",
+  agentsStartChat: "agents.startChat",
+  agentsSaveItem: "agents.saveItem",
+  agentsTidyMemory: "agents.tidyMemory",
   agentsReadFiles: "agents.readFiles",
   agentsWriteFile: "agents.writeFile",
   agentsUpsertGroup: "agents.upsertGroup",
@@ -2764,6 +2773,24 @@ const WsAgentsDeleteRpc = Rpc.make(WS_METHODS.agentsDelete, {
   error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
 });
 
+const WsAgentsStartChatRpc = Rpc.make(WS_METHODS.agentsStartChat, {
+  payload: AgentStartChatInput,
+  success: AgentStartChatResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsSaveItemRpc = Rpc.make(WS_METHODS.agentsSaveItem, {
+  payload: AgentSaveItemInput,
+  success: AgentSaveItemResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
+const WsAgentsTidyMemoryRpc = Rpc.make(WS_METHODS.agentsTidyMemory, {
+  payload: AgentTidyMemoryInput,
+  success: AgentTidyMemoryResult,
+  error: Schema.Union([AgentError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentsReadFilesRpc = Rpc.make(WS_METHODS.agentsReadFiles, {
   payload: AgentReadFilesInput,
   success: AgentFilesSnapshot,
@@ -2927,6 +2954,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentsCreateRpc,
   WsAgentsUpdateRpc,
   WsAgentsDeleteRpc,
+  WsAgentsStartChatRpc,
+  WsAgentsSaveItemRpc,
+  WsAgentsTidyMemoryRpc,
   WsAgentsReadFilesRpc,
   WsAgentsWriteFileRpc,
   WsAgentsUpsertGroupRpc,

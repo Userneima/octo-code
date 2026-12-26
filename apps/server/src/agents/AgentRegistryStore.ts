@@ -34,9 +34,7 @@ import {
   deriveAgentSlugBase,
   deriveUniqueAgentHandle,
   isScratchSoulUnedited,
-  renderAgentTurnContext,
 } from "./AgentTemplates.ts";
-import * as AgentTurnContext from "./AgentTurnContext.ts";
 
 const REGISTRY_FILE_NAME = "registry.json";
 const MAX_GROUP_POSTS = 200;
@@ -62,6 +60,8 @@ const EMPTY_REGISTRY: PersistedAgentsRegistry = {
   groups: [],
   retiredSlugs: [],
 };
+
+const isAgentError = Schema.is(AgentError);
 
 const ioError = (message: string, cause?: unknown) =>
   new AgentError({
@@ -140,10 +140,21 @@ export interface AgentRegistryStoreShape {
     threadId: ThreadId,
     modelSelection: ModelSelection,
   ) => Effect.Effect<void>;
-  readonly resolveTurnContext: (input: {
-    readonly threadId: ThreadId;
-    readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<string | undefined>;
+  /** What a turn tells the agent of its files; null for a file that could not be read. */
+  readonly readTurnDocuments: (agent: AgentProfile) => Effect.Effect<{
+    readonly soul: string | null;
+    readonly memory: string | null;
+    readonly onboardingPending: boolean;
+  }>;
+  /** The Markdown files directly in the agent's `memory/` folder, named without `.md`. */
+  readonly readMemoryNotes: (
+    agent: AgentProfile,
+  ) => Effect.Effect<ReadonlyArray<{ readonly name: string; readonly text: string }>, AgentError>;
+  readonly editMemoryNote: (
+    agent: AgentProfile,
+    name: string,
+    edit: (text: string) => string,
+  ) => Effect.Effect<void, AgentError>;
 }
 
 export class AgentRegistryStore extends Context.Service<
@@ -922,6 +933,7 @@ const make = Effect.gen(function* () {
     return updatedSnapshot.files;
   });
 
+  // Only the Home Chat's model is the agent's default; side chats keep their own.
   const syncThreadModelSelection: AgentRegistryStoreShape["syncThreadModelSelection"] = Effect.fn(
     "AgentRegistryStore.syncThreadModelSelection",
   )(function* (threadId, modelSelection) {
@@ -944,15 +956,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const resolveTurnContext: AgentRegistryStoreShape["resolveTurnContext"] = Effect.fn(
-    "AgentRegistryStore.resolveTurnContext",
-  )(function* ({ threadId, modelSelection }) {
-    const existing = yield* getAgentByThreadId(threadId);
-    if (Option.isNone(existing)) return undefined;
-    const agent = existing.value;
-    if (!modelSelectionsEqual(agent.modelSelection, modelSelection)) {
-      yield* syncThreadModelSelection(threadId, modelSelection);
-    }
+  const readTurnDocuments: AgentRegistryStoreShape["readTurnDocuments"] = Effect.fn(
+    "AgentRegistryStore.readTurnDocuments",
+  )(function* (agent) {
     const files = yield* readFilesForAgent(agent).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not read agent files for turn context", {
@@ -961,10 +967,8 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(null)),
       ),
     );
-    const soulContent = files?.soul.content ?? "";
-    const memoryContent = files?.memory.content ?? "";
     let onboardingPending = agent.onboardingPending;
-    if (onboardingPending && files?.soul.exists && !isScratchSoulUnedited(soulContent)) {
+    if (onboardingPending && files?.soul.exists && !isScratchSoulUnedited(files.soul.content)) {
       onboardingPending = false;
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* updateAgent(agent.id, (current) => ({
@@ -973,14 +977,80 @@ const make = Effect.gen(function* () {
         updatedAt: now,
       })).pipe(Effect.ignore);
     }
-    return renderAgentTurnContext({
-      agent,
-      soulPath: path.join(agent.folderPath, "SOUL.md"),
-      memoryPath: path.join(agent.folderPath, "MEMORY.md"),
-      soulContent,
-      memoryContent,
+    return {
+      soul: files?.soul.content ?? null,
+      memory: files?.memory.content ?? null,
       onboardingPending,
-    });
+    };
+  });
+
+  const memoryNotesFolder = Effect.fn("AgentRegistryStore.memoryNotesFolder")(function* (
+    agent: AgentProfile,
+  ) {
+    const realFolder = yield* assertManagedFolder(agent.folderPath);
+    const notesFolder = path.join(realFolder, "memory");
+    const info = yield* fs.lstat(notesFolder).pipe(Effect.option);
+    if (Option.isSome(info) && info.value.type !== "Directory") {
+      return yield* new AgentError({
+        reason: "invalid",
+        message: "The agent's memory folder must be a real directory, not a symbolic link.",
+      });
+    }
+    return { notesFolder, exists: Option.isSome(info) };
+  });
+
+  const readMemoryNotes: AgentRegistryStoreShape["readMemoryNotes"] = Effect.fn(
+    "AgentRegistryStore.readMemoryNotes",
+  )(function* (agent) {
+    const { notesFolder, exists } = yield* memoryNotesFolder(agent);
+    if (!exists) return [];
+    const names = yield* fs
+      .readDirectory(notesFolder)
+      .pipe(Effect.mapError((cause) => ioError("Could not list the agent's notes", cause)));
+    const notes = yield* Effect.forEach(
+      names.filter((name) => name.endsWith(".md")).toSorted(),
+      (fileName) => {
+        const notePath = path.join(notesFolder, fileName);
+        return fs.lstat(notePath).pipe(
+          Effect.flatMap((info) =>
+            info.type === "File" ? fs.readFileString(notePath) : Effect.succeed(null),
+          ),
+          Effect.map((text) => (text === null ? null : { name: fileName.slice(0, -3), text })),
+          Effect.mapError((cause) => ioError(`Could not read memory/${fileName}`, cause)),
+        );
+      },
+    );
+    return notes.filter((note) => note !== null);
+  });
+
+  const editMemoryNote: AgentRegistryStoreShape["editMemoryNote"] = Effect.fn(
+    "AgentRegistryStore.editMemoryNote",
+  )(function* (agent, name, edit) {
+    const { notesFolder } = yield* memoryNotesFolder(agent);
+    const notePath = path.join(notesFolder, `${name}.md`);
+    const tempPath = path.join(notesFolder, `.${name}.tmp.${yield* nextUuid()}`);
+    yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(notesFolder, { recursive: true });
+      const info = yield* fs.lstat(notePath).pipe(Effect.option);
+      if (Option.isSome(info) && info.value.type !== "File") {
+        return yield* new AgentError({
+          reason: "invalid",
+          message: `memory/${name}.md must be a regular file inside the agent folder.`,
+        });
+      }
+      const text = Option.isNone(info) ? "" : yield* fs.readFileString(notePath);
+      const next = edit(text);
+      if (next === text) return;
+      yield* fs.writeFileString(tempPath, next);
+      yield* fs
+        .rename(tempPath, notePath)
+        .pipe(Effect.tapError(() => fs.remove(tempPath).pipe(Effect.ignore)));
+    }).pipe(
+      Effect.mapError((cause) =>
+        isAgentError(cause) ? cause : ioError(`Could not save memory/${name}.md`, cause),
+      ),
+      writeLock.withPermits(1),
+    );
   });
 
   return AgentRegistryStore.of({
@@ -1004,15 +1074,10 @@ const make = Effect.gen(function* () {
     readAgentFiles,
     writeAgentFile,
     syncThreadModelSelection,
-    resolveTurnContext,
+    readTurnDocuments,
+    readMemoryNotes,
+    editMemoryNote,
   });
 });
 
 export const layer = Layer.effect(AgentRegistryStore, make);
-
-export const layerTurnContext = Layer.effect(
-  AgentTurnContext.AgentTurnContextProvider,
-  Effect.map(AgentRegistryStore, (store) => ({
-    resolveForThread: store.resolveTurnContext,
-  })),
-);
